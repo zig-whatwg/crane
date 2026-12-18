@@ -400,6 +400,12 @@ pub export fn crane_browser_create(options: ?*const BrowserOptions, out: ?*?*CBr
             .dark => .dark,
         };
         if (o.js_memory_limit != 0) config.js_memory_limit = std.math.cast(usize, o.js_memory_limit) orelse break :blk .invalid_argument;
+        // The back/forward cache (GitHub #591): 0 keeps the defaults - 8
+        // pages, 600 s - so a zeroed struct is Crane's; the switch turns it
+        // off.
+        if (o.back_forward_cache_size != 0) config.back_forward_cache_size = o.back_forward_cache_size;
+        if (o.back_forward_cache_ttl_seconds != 0) config.back_forward_cache_ttl_seconds = o.back_forward_cache_ttl_seconds;
+        if (o.disable_back_forward_cache) config.back_forward_cache_size = 0;
         // Kept for the Browser's life, as every string the options borrow.
         config.profile_dir = self.keep(o.profile_dir) catch break :blk .out_of_memory;
         config.user_agent = self.keep(o.user_agent) catch break :blk .out_of_memory;

@@ -712,6 +712,15 @@ pub const Table = struct {
         return id;
     }
 
+    /// The id of the record of exactly (`namespace_uri`, `prefix`,
+    /// `local_name`) if the table holds one, else null: `intern` without the
+    /// record or the reference (module `find`).
+    pub fn find(self: *const Table, namespace_uri: ?[]const u8, prefix: ?[]const u8, local_name: []const u8) ?NameId {
+        const key: Key = .{ .namespace_uri = namespace_uri, .prefix = prefix, .local_name = local_name };
+        const found = self.records.getKeyAdapted(key, KeyAdapter{}) orelse return null;
+        return @fromBackingInt(@intCast(found.id));
+    }
+
     /// One more reference to dynamic `id`'s record: its count, checked for
     /// overflow in every build (string_cache's count overflow became a
     /// use-after-free: review oss/report.md R8).
@@ -836,6 +845,22 @@ pub fn intern(scope: *runtime.BrowserScope, namespace_uri: ?[]const u8, prefix: 
     element_name.checkOwnerThread(scope);
     const table = try scope.table(.attribute_names, Table);
     return table.intern(namespace_uri, prefix, local_name);
+}
+
+/// The id an attribute named exactly (`namespace_uri`, `prefix`,
+/// `local_name`) has in `scope`'s Browser now - the static one, or the
+/// interned record's - or null when no attribute of the Browser can have
+/// that name (no static table has it and no record of it is interned). No
+/// record is made and NO reference taken: the id is good only while no
+/// attribute of the Browser is added, renamed or removed, so only for a
+/// reader comparing ids within one step that runs no script (the selector
+/// matcher's query operands: dom.selector_matching `AttributeOperands`).
+/// Blink compares the selector's QualifiedName with each attribute's the
+/// same way, by pointer (Attribute::Matches, core/dom/attribute.h).
+pub fn find(scope: *runtime.BrowserScope, namespace_uri: ?[]const u8, prefix: ?[]const u8, local_name: []const u8) ?NameId {
+    if (staticId(namespace_uri, prefix, local_name)) |id| return id;
+    const table = tableOf(scope) orelse return null;
+    return table.find(namespace_uri, prefix, local_name);
 }
 
 /// One more reference to `id` (nothing for a static id): a holder that

@@ -48,6 +48,15 @@
 //!   moderate notice, which starts an incremental collection).
 //! - normal: nothing in any of them but bookkeeping.
 //!
+//! The back/forward cache hears every level (GitHub #590, [ruling bfm1-1];
+//! back_forward_cache.zig `moderate_pressure_size` reads the three
+//! engines): it keeps the level as state, gives back every cached page at
+//! critical and all but the newest 3 at a warning, and keeps no more than
+//! that until the level changes - its task runs first, so that a critical
+//! event's collection frees the realms of the pages it evicted. A release
+//! of memory that is no pressure - a Browser whose last tab closed,
+//! `releaseMemory` - leaves the cache's level alone.
+//!
 //! The collection comes first, and what it freed is given back by the same
 //! event (lane mempress1): Chrome's critical collection is memory-reducing,
 //! and a memory-reducing collection releases the memory it frees before it
@@ -89,6 +98,7 @@ const platform = @import("platform");
 const html = @import("html");
 const dom = @import("dom");
 const EventLoop = @import("event_loop.zig").EventLoop;
+const back_forward_cache = @import("back_forward_cache.zig");
 
 pub const PlatformEvents = struct {
     /// The scope's allocator, thread-safe: what an event's task carries is
@@ -151,17 +161,10 @@ pub const PlatformEvents = struct {
         const self: *PlatformEvents = @ptrCast(@alignCast(context orelse return));
         switch (event.kind) {
             .memory_pressure => {
-                // A Browser of a Profile: the Profile's thread answers it too,
-                // for what the Profile keeps - its HTTP cache gives memory
-                // back at the warning and critical levels (lane conc1 B5c-1;
-                // HttpCache.releaseMemory).
-                if (self.scope) |scope| if (scope.profile != null) if (scope.existing(@import("profile_thread.zig").ProfileThread)) |thread| thread.relieve(event.memory_pressure);
-                switch (event.memory_pressure) {
-                    .critical => self.postCritical(),
-                    // No browser collects script memory for these on a
-                    // desktop but Chromium at its moderate level (the header).
-                    .warning, .normal => {},
-                }
+                // The back/forward cache's level first: its evictions come
+                // before the collection (the header).
+                self.postCachePressure(event.memory_pressure);
+                self.answerPressure(event.memory_pressure);
             },
             .visibility_changed => self.postSystemVisibility(event.tab, event.visibility),
             .window_rect_changed => self.postWindowRect(event.tab, event.rect),
@@ -171,6 +174,67 @@ pub const PlatformEvents = struct {
             // platform posts them).
             else => {},
         }
+    }
+
+    /// Give memory back as critical memory pressure has it given back - the
+    /// collection, the heap's relief and the allocator's release, the
+    /// workers', the Profile's caches - with no memory-pressure level: the
+    /// Browser is not left under pressure, and its back/forward cache keeps
+    /// its size. For a Browser whose last tab closed
+    /// (Browser.releaseIfNoTabLeft, GH #138): the memory its closed pages
+    /// held is garbage, and nothing says the system is short of memory.
+    /// Any thread.
+    pub fn releaseMemory(self: *PlatformEvents) void {
+        self.answerPressure(.critical);
+    }
+
+    /// What memory pressure at `level` asks of the Browser besides its
+    /// back/forward cache's level. Any thread.
+    fn answerPressure(self: *PlatformEvents, level: platform.MemoryPressureLevel) void {
+        // A Browser of a Profile: the Profile's thread answers it too, for
+        // what the Profile keeps - its HTTP cache gives memory back at the
+        // warning and critical levels (lane conc1 B5c-1;
+        // HttpCache.releaseMemory).
+        if (self.scope) |scope| if (scope.profile != null) if (scope.existing(@import("profile_thread.zig").ProfileThread)) |thread| thread.relieve(level);
+        switch (level) {
+            .critical => self.postCritical(),
+            // No browser collects script memory for these on a desktop but
+            // Chromium at its moderate level (the header).
+            .warning, .normal => {},
+        }
+    }
+
+    /// The memory-pressure level is `level`: one task for the window's
+    /// loop, which tells the back/forward cache
+    /// (back_forward_cache.pressureChangedIn). Any thread.
+    fn postCachePressure(self: *PlatformEvents, level: platform.MemoryPressureLevel) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        const sink = if (self.sink) |held| held.retain() else null;
+        std.Io.Threaded.mutexUnlock(&self.mutex);
+        const held = sink orelse return;
+        defer held.release();
+        const scope = self.scope orelse return;
+        // One task per level, its data the scope: a task runs only inside
+        // its loop's turn, and a loop that ends closes its sink, which drops
+        // the task without touching the data.
+        const run: *const fn (?*anyopaque) void = switch (level) {
+            .normal => cachePressureNormal,
+            .warning => cachePressureWarning,
+            .critical => cachePressureCritical,
+        };
+        _ = held.post(.{ .run = run, .drop = dropNothing, .data = scope, .source = .internal });
+    }
+
+    fn cachePressureNormal(data: ?*anyopaque) void {
+        back_forward_cache.pressureChangedIn(@ptrCast(@alignCast(data.?)), .normal);
+    }
+
+    fn cachePressureWarning(data: ?*anyopaque) void {
+        back_forward_cache.pressureChangedIn(@ptrCast(@alignCast(data.?)), .warning);
+    }
+
+    fn cachePressureCritical(data: ?*anyopaque) void {
+        back_forward_cache.pressureChangedIn(@ptrCast(@alignCast(data.?)), .critical);
     }
 
     /// `window_rect_changed(tab, rect)`: one task for the window's loop,

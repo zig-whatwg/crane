@@ -53,6 +53,49 @@
 //! satisfy multiple requests". The records are in a map of their own beside
 //! the stored responses, under the same mutex; each is counted, its waiters
 //! and its writer each holding a reference, and read without the lock.
+//!
+//! Keys whose responses are not worth waiting for (GitHub #583, [ruling
+//! hc2-1]): a waiter cannot know before its writer's headers whether the
+//! response will answer it, so the first pair of requests for a key waits
+//! that long - Chrome and Firefox too. When the headers say the response
+//! could not answer the request that waited (not stored, stale on arrival,
+//! no-cache, Vary: *, too big), the cache remembers the key (`ReuseMemo`):
+//! its next writers register nothing, so later requests for it overlap
+//! rather than queueing behind each other's headers every round, until a
+//! response of the key that can be reused forgets it. The three browsers,
+//! measured with Promise.all of two fetch()es of one URL whose headers come
+//! after 1 s, with no freshness and no validators (Chrome 159.0.8154.60,
+//! Firefox 161.0.1, Safari 27.3, 2026-12-17; lane hc2's probe):
+//! - Chrome: 2016 ms, the second request sent when the first's headers came
+//!   (+1010 ms) - every round: the cache lock holds each transaction behind
+//!   the entry's headers transaction (net/http/http_cache.cc
+//!   AddTransactionToEntry, DoneWithResponseHeaders, ProcessDoneHeadersQueue;
+//!   20 s bound, http_cache_transaction.cc AddCacheLockTimeoutHandler, at
+//!   159.0.8154.60), and an uncacheable response leaves no trace of itself.
+//! - Firefox: 2056 ms, the same order: no consumer gets an entry being
+//!   written before its metadata are (netwerk/cache2/CacheEntry.cpp
+//!   InvokeCallback, "callback bypassed"), and a body that is not resumable
+//!   is waited for to its end (nsHttpChannel::OnCacheEntryCheck,
+//!   RECHECK_AFTER_WRITE_FINISHED; FIREFOX_161_0_1_RELEASE).
+//! - Safari: 1006 ms, both at once: WebKit's cache never waits
+//!   (Source/WebKit/NetworkProcess/cache/NetworkCache.cpp Cache::retrieve,
+//!   WebKit c43a27df7998), and so never collapses a cacheable pair either.
+//! Crane keeps the wait (a cacheable pair costs one request, as in Chrome
+//! and Firefox) and adds the memo: a pair of polls of one uncacheable URL -
+//! two tabs of an app long-polling, two components fetching one API at
+//! once - pays the first round's wait only, not every round's (up to the
+//! 20 s bound in Chrome). RFC 9111 4 makes collapsing a MAY, so neither
+//! choice departs from it. A key wrongly remembered (a tag collision, or a
+//! key whose responses became cacheable) costs one request more than a
+//! collapse, never a wrong answer.
+//!
+//! Every GET write that may be stored is registered, whether requests may
+//! wait for it or not (`InFlight.waitable`): the records of one key form a
+//! list, newest first, and an unsafe request's invalidation (RFC 9111 4.4)
+//! dooms each of them (GitHub #571) - a doomed write stores nothing, and its
+//! waiters ask the network at once. Chromium dooms the active entry from
+//! the unsafe transaction's invalidation (net/http/http_cache.cc
+//! DoomActiveEntry, at 159.0.8154.60), and its queued transactions restart.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -107,6 +150,21 @@ pub const InFlight = struct {
     /// Bumped with its headers and with each chunk of its body (relaxed): a
     /// waiter that sees it unchanged for `stall_ms` stops waiting.
     progress: std.atomic.Value(u32) = .init(0),
+    /// A request waited for it (`noteWaiter`): if its response turns out
+    /// not to be reusable, its key is remembered (`HttpCache.ReuseMemo`).
+    waited: std.atomic.Value(bool) = .init(false),
+    /// An unsafe request to its URL succeeded while it was on its way
+    /// (`HttpCache.invalidate`; GitHub #571): what it brings is not stored.
+    /// Set and read under the cache's mutex, where it decides; atomic for
+    /// the waiters' reads without it.
+    doomed: std.atomic.Value(bool) = .init(false),
+    /// Requests for its key may wait for it: false for a key the cache
+    /// remembers (`HttpCache.ReuseMemo`) or when waits are off. Fixed
+    /// before the record is registered.
+    waitable: bool = true,
+    /// Under the cache's mutex: the next older record of its key, while
+    /// both are registered (`HttpCache.in_flight`).
+    next_writer: ?*InFlight = null,
     /// Who registered it (its request's address): a fetch never waits for
     /// its own response - a 401's or a 421's retry runs the cache step
     /// again with the same request.
@@ -156,6 +214,10 @@ pub const InFlight = struct {
         return self.settled.load(.acquire);
     }
 
+    pub fn isDoomed(self: *const InFlight) bool {
+        return self.doomed.load(.acquire);
+    }
+
     pub fn hasHead(self: *const InFlight) bool {
         return self.headed.load(.acquire);
     }
@@ -175,6 +237,11 @@ pub const InFlight = struct {
         _ = self.progress.fetchAdd(1, .monotonic);
     }
 
+    /// A request waits for it (transaction.zig `Begin.wait`).
+    pub fn noteWaiter(self: *InFlight) void {
+        self.waited.store(true, .release);
+    }
+
     fn settle(self: *InFlight) void {
         self.settled.store(true, .release);
     }
@@ -189,6 +256,18 @@ pub const InFlight = struct {
 pub fn keyUrl(url: []const u8) []const u8 {
     return url[0 .. std.mem.indexOfScalar(u8, url, '#') orelse url.len];
 }
+
+/// How a write of a key ended, for its waiters' sake (`HttpCache.endWriteAs`).
+pub const WriteOutcome = enum {
+    /// A response stored that a request may use without validation.
+    reusable,
+    /// A response came that a request could not use without validation, or
+    /// not at all: not stored, stale on arrival, no-cache, Vary: *, too big.
+    not_reusable,
+    /// No response, or one that says nothing of the key's next one: a
+    /// network error, the request terminated, a body that failed.
+    unknown,
+};
 
 pub const HttpCache = struct {
     allocator: Allocator,
@@ -214,9 +293,9 @@ pub const HttpCache = struct {
     /// How many responses are stored: read without the lock, so a lookup in
     /// an empty cache takes none.
     count: std.atomic.Value(usize) = .init(0),
-    /// Under `mutex`: the responses on their way, one registered per key -
-    /// the newest writer's (`beginWrite`). Each value holds a reference; the
-    /// keys are the records' own strings.
+    /// Under `mutex`: the responses on their way, a list per key, newest
+    /// first (`beginWrite`, through `InFlight.next_writer`). The list holds
+    /// a reference to each record; a key's strings are its newest record's.
     in_flight: std.HashMapUnmanaged(Key, *InFlight, KeyContext, 80) = .empty,
     /// Under `mutex`: `in_flight`'s tombstones (`guard`'s reason: every
     /// write that settles is a removal).
@@ -224,11 +303,55 @@ pub const HttpCache = struct {
     /// How many are registered: read without the lock, so a lookup while
     /// nothing is on its way probes nothing more.
     in_flight_count: std.atomic.Value(usize) = .init(0),
+    /// Under `mutex` (its count read without): the keys whose last response
+    /// could not answer a request that waited for it - their writers
+    /// register nothing (the module's comment; GitHub #583).
+    reuse_memo: ReuseMemo = .{},
     /// The second level under this one in the Browser's profile directory,
     /// when it has one (`attachProfile`; persistence.zig). Set once at
     /// Browser.init, before any request; called after `mutex` is released,
     /// never under it. Null: the cache is in memory alone.
     persistence: ?*Persistence = null,
+
+    /// A fixed set of key tags (`KeyContext.hash`), the oldest replaced
+    /// when it is full: no allocation, no strings kept. A tag shared by two
+    /// keys makes the other one remembered too - which costs a collapse,
+    /// never a wrong answer. The cache calls it under its mutex.
+    pub const ReuseMemo = struct {
+        /// Tag 0 marks an empty slot (`tagOf` never answers 0).
+        slots: [len]u64 = @splat(0),
+        /// The slot the next new tag takes: the oldest.
+        next: usize = 0,
+        /// How many slots hold a tag: read without the cache's lock, so a
+        /// cache that remembers nothing takes none for it.
+        count: std.atomic.Value(usize) = .init(0),
+
+        /// 64 keys: the ones that had requests waiting on each other with
+        /// nothing to show for it - few on any page.
+        pub const len = 64;
+
+        pub fn tagOf(partition: []const u8, url: []const u8, credentialed: bool) u64 {
+            const h = KeyContext.hash(.{}, .{ .partition = partition, .url = url, .credentialed = credentialed });
+            return if (h == 0) 1 else h;
+        }
+
+        pub fn contains(self: *const ReuseMemo, tag: u64) bool {
+            return std.mem.indexOfScalar(u64, &self.slots, tag) != null;
+        }
+
+        pub fn remember(self: *ReuseMemo, tag: u64) void {
+            if (self.contains(tag)) return;
+            if (self.slots[self.next] == 0) _ = self.count.fetchAdd(1, .release);
+            self.slots[self.next] = tag;
+            self.next = (self.next + 1) % len;
+        }
+
+        pub fn forget(self: *ReuseMemo, tag: u64) void {
+            const i = std.mem.indexOfScalar(u64, &self.slots, tag) orelse return;
+            self.slots[i] = 0;
+            _ = self.count.fetchSub(1, .release);
+        }
+    };
 
     const Key = struct {
         partition: []const u8,
@@ -306,7 +429,7 @@ pub const HttpCache = struct {
     /// it wrote (the Browser flushed it first) and writes nothing here.
     pub fn close(self: *HttpCache) void {
         var gone: ?*Node = null;
-        var flights: @FieldType(HttpCache, "in_flight") = .empty;
+        var flights: ?*InFlight = null;
         {
             lock(self);
             defer unlock(self);
@@ -320,19 +443,27 @@ pub const HttpCache = struct {
             self.count.store(0, .release);
             // The responses on their way: nothing is stored from here, so
             // each settles (below, after the lock) - a waiter looks again and
-            // finds no cache to wait on.
-            flights = self.in_flight;
-            self.in_flight = .empty;
+            // finds no cache to wait on. Their lists are joined into one;
+            // no one else reads a record's `next_writer` once its key is out
+            // of the map (`unlink` finds nothing).
+            var lists = self.in_flight.valueIterator();
+            while (lists.next()) |head| {
+                var last = head.*;
+                while (last.next_writer) |older| last = older;
+                last.next_writer = flights;
+                flights = head.*;
+            }
+            self.in_flight.clearRetainingCapacity();
             self.in_flight_guard.reset();
             self.in_flight_count.store(0, .release);
         }
         freeNodes(self.allocator, gone);
-        var records = flights.valueIterator();
-        while (records.next()) |record| {
-            record.*.settle();
-            record.*.release();
+        while (flights) |record| {
+            flights = record.next_writer;
+            record.next_writer = null;
+            record.settle();
+            record.release();
         }
-        flights.deinit(self.allocator);
         if (self.persistence) |persistence| persistence.destroy();
         self.persistence = null;
         self.release();
@@ -377,7 +508,7 @@ pub const HttpCache = struct {
         const persistence = self.persistence orelse return found;
         const loaded = persistence.load(self.allocator, partition, url, credentialed) orelse return found;
         loaded.retain();
-        _ = self.insert(loaded, null);
+        _ = self.insert(loaded, null, null);
         found.stored = loaded;
         return found;
     }
@@ -408,7 +539,9 @@ pub const HttpCache = struct {
         // map's (`endWrite`), and the map's is let go only after the removal
         // (docs/lessons/architecture-a-hold-is-put-under-the-lock-that-
         // removes-its-holder-and-let-go-after-the-removal.md).
-        if (flying) if (self.in_flight.get(key)) |record| {
+        // The newest write is the one to wait for - unless no request may
+        // wait for it, or it already said it will answer none.
+        if (flying) if (self.in_flight.get(key)) |record| if (record.waitable and !record.isSettled()) {
             record.retain();
             found.in_flight = record;
         };
@@ -416,94 +549,186 @@ pub const HttpCache = struct {
     }
 
     /// The request of `owner` (its address) for the key is out to the
-    /// network, and its response may be stored: register it, so that a
-    /// request for the key meanwhile waits for it (transaction.zig
-    /// `Begin.wait`). The newest registration is the one later requests
-    /// wait for; one it replaces stays with its writer and its waiters until
-    /// its writer settles it. Returns the writer's reference, which
-    /// `endWrite` settles - or null, when no one is to wait: waits are off
-    /// (`Config.in_flight_wait_ms` 0), the cache is closed, or there is no
-    /// memory for the record.
+    /// network, and its response may be stored: register it, newest first
+    /// in its key's list, so that an unsafe request's invalidation dooms it
+    /// (`invalidate`) and - when it is `waitable` - a request for the key
+    /// meanwhile waits for it (transaction.zig `Begin.wait`). Requests wait
+    /// only for the newest. Not waitable: waits are off
+    /// (`Config.in_flight_wait_ms` 0), or the key's last response could not
+    /// answer a request that waited for it (`ReuseMemo`). Returns the
+    /// writer's reference, which `endWrite` settles - or null when the
+    /// cache is closed or there is no memory for the record.
     pub fn beginWrite(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool, owner: usize) ?*InFlight {
-        if (self.config.in_flight_wait_ms == 0) return null;
         const record = InFlight.create(self.allocator, partition, url, credentialed, owner, self.config) catch return null;
-        var replaced: ?*InFlight = null;
-        defer if (replaced) |old| old.release();
+        const remembering = self.reuse_memo.count.load(.acquire) != 0;
         lock(self);
         defer unlock(self);
         if (self.closed) {
             record.release();
             return null;
         }
+        record.waitable = self.config.in_flight_wait_ms != 0 and
+            !(remembering and self.reuse_memo.contains(ReuseMemo.tagOf(partition, url, credentialed)));
         self.in_flight_guard.beforeInsert(&self.in_flight);
         const slot = self.in_flight.getOrPut(self.allocator, record.key()) catch {
             record.release();
             return null;
         };
         if (slot.found_existing) {
-            replaced = slot.value_ptr.*;
+            record.next_writer = slot.value_ptr.*;
         } else {
             _ = self.in_flight_count.fetchAdd(1, .release);
         }
-        // The key's strings are the record's own, whichever was there.
+        // The key's strings are the newest record's.
         slot.key_ptr.* = record.key();
         slot.value_ptr.* = record;
-        // The map's reference; the one it was made with is the writer's.
+        // The list's reference; the one it was made with is the writer's.
         record.retain();
         return record;
     }
 
     /// The writer of `record` is done with it: its response was stored -
-    /// published before this - or never will be. Its registration goes, if
-    /// it is still its key's, then it settles (its waiters look again), and
-    /// the writer's reference goes with it.
+    /// published before this - or never will be. It leaves its key's list,
+    /// then settles (its waiters look again), and the writer's reference
+    /// goes with it.
     pub fn endWrite(self: *HttpCache, record: *InFlight) void {
         var removed = false;
         {
             lock(self);
             defer unlock(self);
-            if (self.in_flight.get(record.key())) |current| if (current == record) {
-                _ = self.in_flight.remove(record.key());
-                self.in_flight_guard.noteRemoval(&self.in_flight);
-                _ = self.in_flight_count.fetchSub(1, .release);
-                removed = true;
-            };
+            removed = self.unlinkWrite(record);
         }
         record.settle();
         if (removed) record.release();
         record.release();
     }
 
+    /// `settleWrite`, then `endWrite`.
+    pub fn endWriteAs(self: *HttpCache, record: *InFlight, outcome: WriteOutcome) void {
+        self.settleWrite(record, outcome);
+        self.endWrite(record);
+    }
+
+    /// The writer of `record` knows how its write ends (`outcome`) - at its
+    /// headers, when its response cannot answer a request, while its body
+    /// still arrives to be stored - and its waiters look again now; the
+    /// record stays registered until `endWrite`, so an invalidation still
+    /// dooms it. A response that could not be reused, which a request
+    /// waited for, has its key remembered (the `ReuseMemo`: the key's next
+    /// writers are not waited for); a reusable one has it forgotten.
+    pub fn settleWrite(self: *HttpCache, record: *InFlight, outcome: WriteOutcome) void {
+        const memo = self.memoChange(outcome, record.waited.load(.acquire));
+        if (memo != .none) {
+            lock(self);
+            defer unlock(self);
+            self.changeMemo(memo, ReuseMemo.tagOf(record.partition, record.url, record.credentialed));
+        }
+        record.settle();
+    }
+
+    /// Under `mutex`: take `record` out of its key's list, if it is in it -
+    /// a closed cache has emptied the lists. Whether it was.
+    fn unlinkWrite(self: *HttpCache, record: *InFlight) bool {
+        const slot = self.in_flight.getEntry(record.key()) orelse return false;
+        if (slot.value_ptr.* == record) {
+            if (record.next_writer) |older| {
+                // The key's strings become the next record's.
+                slot.key_ptr.* = older.key();
+                slot.value_ptr.* = older;
+            } else {
+                self.in_flight.removeByPtr(slot.key_ptr);
+                self.in_flight_guard.noteRemoval(&self.in_flight);
+                _ = self.in_flight_count.fetchSub(1, .release);
+            }
+            record.next_writer = null;
+            return true;
+        }
+        var previous = slot.value_ptr.*;
+        while (previous.next_writer) |current| : (previous = current) {
+            if (current != record) continue;
+            previous.next_writer = record.next_writer;
+            record.next_writer = null;
+            return true;
+        }
+        return false;
+    }
+
+    /// Whether the key is remembered as one whose writers make no one wait.
+    pub fn remembersNotReusable(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool) bool {
+        lock(self);
+        defer unlock(self);
+        return self.reuse_memo.contains(ReuseMemo.tagOf(partition, url, credentialed));
+    }
+
+    const MemoChange = enum { none, remember, forget };
+
+    /// What a write's `outcome` does to the memo: a response that could not
+    /// be reused is remembered only if a request `waited` for it (a key
+    /// nobody waits on costs nothing to register); a reusable one is
+    /// forgotten - when anything is remembered at all (read without the
+    /// lock: a key remembered meanwhile is forgotten by its next reusable
+    /// response).
+    fn memoChange(self: *const HttpCache, outcome: WriteOutcome, waited: bool) MemoChange {
+        return switch (outcome) {
+            .not_reusable => if (waited) .remember else .none,
+            .reusable => if (self.reuse_memo.count.load(.acquire) != 0) .forget else .none,
+            .unknown => .none,
+        };
+    }
+
+    /// Under `mutex`.
+    fn changeMemo(self: *HttpCache, change: MemoChange, tag: u64) void {
+        switch (change) {
+            .remember => self.reuse_memo.remember(tag),
+            .forget => self.reuse_memo.forget(tag),
+            .none => {},
+        }
+    }
+
     /// Store `entry` (its one reference taken), replacing what its key has,
     /// then evict the least recently used responses past the cap. A response
     /// over the entry cap, or a cache closed, keeps nothing.
     pub fn publish(self: *HttpCache, entry: *StoredResponse) void {
-        self.insertAndPersist(entry, null);
+        self.insertAndPersist(entry, null, null);
+    }
+
+    /// `publish`, for the write `record` registered (`beginWrite`; null:
+    /// none): nothing is stored if an invalidation doomed it - decided under
+    /// the lock `invalidate` dooms it under, so the two never cross.
+    pub fn publishWrite(self: *HttpCache, entry: *StoredResponse, record: ?*const InFlight) void {
+        self.insertAndPersist(entry, null, record);
     }
 
     /// RFC 9111 4.3.4: `updated`, a 304's freshening of `old`, takes `old`'s
     /// place - if `old` is still the response its key has. Another stored
     /// since is newer, and is kept. (`updated`'s reference is taken.)
     pub fn replace(self: *HttpCache, old: *const StoredResponse, updated: *StoredResponse) void {
-        self.insertAndPersist(updated, old);
+        self.insertAndPersist(updated, old, null);
+    }
+
+    /// `replace`, for the revalidation `record` registered (null: none):
+    /// nothing is stored if an invalidation doomed it.
+    pub fn replaceWrite(self: *HttpCache, old: *const StoredResponse, updated: *StoredResponse, record: ?*const InFlight) void {
+        self.insertAndPersist(updated, old, record);
     }
 
     /// `insert`, and what it stored queued for the disk level.
-    fn insertAndPersist(self: *HttpCache, entry: *StoredResponse, only_if: ?*const StoredResponse) void {
+    fn insertAndPersist(self: *HttpCache, entry: *StoredResponse, only_if: ?*const StoredResponse, write: ?*const InFlight) void {
         const persistence = self.persistence orelse {
-            _ = self.insert(entry, only_if);
+            _ = self.insert(entry, only_if, write);
             return;
         };
         // A reference for the disk level, taken while the entry is surely
         // alive: once stored, another thread may evict and release it.
         entry.retain();
-        if (self.insert(entry, only_if)) {
+        if (self.insert(entry, only_if, write)) {
             persistence.recordPut(entry);
         } else entry.release();
     }
 
-    /// Store `entry`, taking its reference: whether it was stored.
-    fn insert(self: *HttpCache, entry: *StoredResponse, only_if: ?*const StoredResponse) bool {
+    /// Store `entry`, taking its reference: whether it was stored. Not when
+    /// `write`, the write that brought it, was doomed (`invalidate`).
+    fn insert(self: *HttpCache, entry: *StoredResponse, only_if: ?*const StoredResponse, write: ?*const InFlight) bool {
         if (entry.size > self.maxEntryBytes() or entry.size > self.config.max_bytes) {
             entry.release();
             return false;
@@ -521,7 +746,7 @@ pub const HttpCache = struct {
         }
         lock(self);
         defer unlock(self);
-        if (self.closed) {
+        if (self.closed or (write != null and write.?.isDoomed())) {
             self.allocator.destroy(node);
             entry.release();
             return false;
@@ -561,22 +786,30 @@ pub const HttpCache = struct {
     /// target URI", so the responses of credentialed and uncredentialed
     /// requests both.
     ///
-    /// A response on its way for the URL (`in_flight`) is not doomed here:
-    /// it is still stored when its body ends, as before the records came
-    /// (Chromium dooms the active entry, HttpCache::DoomActiveEntry: GitHub
-    /// #571).
+    /// The responses on their way for the URL (`in_flight`) are doomed
+    /// too (GitHub #571): each would otherwise be stored when its body
+    /// ends, after this. Chromium dooms the active entry from the unsafe
+    /// transaction's invalidation (net/http/http_cache.cc DoomActiveEntry,
+    /// at 159.0.8154.60). A doomed write stores nothing (`publishWrite`,
+    /// `replaceWrite`), and its waiters look again at once - and ask the
+    /// network.
     pub fn invalidate(self: *HttpCache, partition: []const u8, url: []const u8) void {
         // The disk level's copies go too (after the lock, as every call to it).
         defer if (self.persistence) |persistence| {
             persistence.recordDelete(partition, url, true);
             persistence.recordDelete(partition, url, false);
         };
-        if (self.entryCount() == 0) return;
+        if (self.entryCount() == 0 and self.in_flight_count.load(.acquire) == 0) return;
         var gone: ?*Node = null;
         {
             lock(self);
             defer unlock(self);
             for ([_]bool{ true, false }) |credentialed| {
+                var record = self.in_flight.get(.{ .partition = partition, .url = url, .credentialed = credentialed });
+                while (record) |r| : (record = r.next_writer) {
+                    r.doomed.store(true, .release);
+                    r.settle();
+                }
                 if (self.map.fetchRemove(.{ .partition = partition, .url = url, .credentialed = credentialed })) |kv| {
                     self.guard.noteRemoval(&self.map);
                     self.unlink(kv.value);

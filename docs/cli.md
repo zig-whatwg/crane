@@ -23,9 +23,11 @@ Ctrl-C (SIGINT) or SIGTERM stops it cleanly.
 
 `crane --help` lists every switch:
 
-- **Chrome's:** `--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, ...
+- **Chrome's:** `--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, `--disable-back-forward-cache`, ...
 - **chrome-devtools-mcp's:** `--slim`, `--categoryNetworkMocks`, `--memoryDebugging`, `--workspace`, `--isolated`, `--viewport`, ...
 - **Crane's:** `--mcp`, `--mcp-port`, `--mcp-host`, `--mcp-tls`, `--mcp-token-file`, `--user-agent`, `--ca-bundle`, `--check-leaks`.
+
+`--disable-back-forward-cache` keeps no page in the back/forward cache, in every Browser crane makes (each CDP or MCP browser context's too): a page left is destroyed, and going back loads it again, its `notRestoredReasons` saying `masked`, as in Chrome. Without it a Browser keeps up to 8 pages its tabs left, for 600 s, and gives them back under memory pressure (all at the OS's critical level, all but 3 at its warning). A crawler or an agent that never goes back can turn it off to save that memory; Playwright launches Chrome with it.
 
 A release and a nightly listen on the same default ports, so to run both at once give one of them others: `--remote-debugging-port=0 --mcp-port=0` takes any free ports and prints them.
 
