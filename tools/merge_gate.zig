@@ -330,6 +330,20 @@
 //! leaves the run refused, and a run with a FLAKY is never a per-suite
 //! floor reference. Each cleared test is printed with its ruling.
 //!
+//! A flake in a chained gate (lane mgtool3, GitHub #614): a job whose steps
+//! are chained with `&&` stops at the flaky step and exits 1, so the job's
+//! exit was read as a failure of every step before the verdicts were. The
+//! command's chain is now run as the shell runs it over the log's own Build
+//! Summaries (`chainRun`: `&&`, `||`, `;`, newlines and `set -e`); when every
+//! section is accounted for and the step whose status the job exited with is
+//! a test or test-browser step that failed only by such verdicts
+//! (`flakyStop`), the exit is that step's: each step that ran is judged by
+//! its own Build Summary, the flaky one by its `flaky` rulings, and each step
+//! the chain then skipped is no run - never the gate of its kind, and MISSING
+//! with where the chain stopped unless another run of it stands. A chain with
+//! a compound command or a negation, a job cut short, or any exit but 1 is
+//! refused as before.
+//!
 //! Every count it accepts is printed with the line it matched (lesson
 //! workflow-a-count-is-a-claim-about-its-pattern...). Exit: 0 every gate has
 //! its evidence; 1 refused (each MISSING / REFUSED line says why); 2 an input
@@ -2141,9 +2155,18 @@ fn setErrexit(words: []const []const u8) ?bool {
 /// A chain with a compound command or a negation is not read: its statuses
 /// are not its steps'.
 pub fn flakyStop(arena: Allocator, file: []const u8, chain: CommandChain, seg_inv: []const ?usize, invs: []const Invocation, parts: []const Section) !?FlakyStop {
-    // mgtool3 red: the chain is not read yet.
-    _ = .{ arena, file, chain, seg_inv, invs, parts };
-    return null;
+    for (chain.segments) |w| if (w.len > 0 and isCompoundWord(w[0])) return null;
+    const failed = try arena.alloc(bool, parts.len);
+    for (parts, 0..) |sec, j| failed[j] = !sec.summary.ok() or findLine(sec.text, sec.first_line, isFailureLine) != null;
+    const run = try chainRun(arena, chain, seg_inv, invs.len, failed);
+    if (!run.complete or run.consumed != parts.len or !run.failed) return null;
+    const k = run.status_from orelse return null;
+    const inv = invs[k];
+    if (!inv.hasStep("test") and !inv.hasStep("test-browser")) return null;
+    const sec = parts[run.part[k].?];
+    _ = (try flakyVerdicts(arena, file, sec)) orelse return null;
+    const why = try std.fmt.allocPrint(arena, "the chain stopped after the `{s}` step, which failed only by FLAKY or ORDER-DEPENDENT verdicts ({s}) - a ruled flake clears that step, and a step the chain skipped needs its own run", .{ try mem.join(arena, " ", inv.steps), try shownLine(arena, file, .{ .line_no = sec.summary.line_no, .line = sec.summary.line }) });
+    return .{ .part = run.part, .why = why };
 }
 
 pub const FlakyStop = struct { part: []const ?usize, why: []const u8 };
