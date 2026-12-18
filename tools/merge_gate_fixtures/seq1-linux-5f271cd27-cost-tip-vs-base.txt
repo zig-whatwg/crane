@@ -1,0 +1,108 @@
+perf_bench: 3598 records from 1 journals
+perf_bench: 280 records from 1 journals
+perf_bench cost: tip 5f271cd276ebf1a40a096e5605bbdbf2d88ed118 against base 02ca7b0ca6; the bar is 1.03 (tip / base)
+  default pass /home/bcardarella/crane-work/seq1-cost-l-bins/cost-linux-5f271cd27/default: 257 rows, 7 launches of the tip and 7 of the base
+  memory pass: none - MEMORY IS NOT JUDGED (the bar is read on a memory-only pass with the allocator's ring off; the default pass's memory figures are for information)
+  judged: instructions; time is reported, never judged (an instruction verdict)
+GEOMETRIC MEANS (tip / base, over the headline's workloads)
+  default pass: time 1.0028 (n=212) cpu 1.0009 (n=203) instructions 1.0030 (n=209) steady 0.9741 (n=215) peak 0.9816 (n=215)
+TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart; a row on two levels both sides reached is read level against level, rule (a) - [ruling tools2-6])
+  none
+TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL
+  none
+TIME ABOVE THE BAR, REPORTED - NOT JUDGED (an instruction verdict: a job's time on a shared host)
+  dom.setter-loop  time: 1.042 (tip 39.063 ms | base 37.500 ms)
+      launches, ms   tip:  38.250 38.375 39.000 39.063 39.688 39.750 97.125
+                     base: 36.250 36.438 36.438 37.500 38.000 40.938 100.125
+      levels of both sides together: 38.313 and 98.625 ms; tip 6 low / 1 high, base 6 low / 1 high; level against level: low 1.056 high 0.970; the chance of these shares from one coin 1.000
+  dom.set-get-attribute  time: 1.139 (tip 17.375 ms | base 15.250 ms)
+      launches, ms   tip:  17.000 17.125 17.375 17.375 17.500 18.875 25.375
+                     base: 14.875 15.000 15.000 15.250 16.125 16.375 39.750
+  dom.document-read  time: 1.333 (tip 0.250 ms | base 0.188 ms)
+      launches, ms   tip:  0.125 0.188 0.188 0.250 0.250 0.250 0.250
+                     base: 0.125 0.125 0.188 0.188 0.250 0.250 0.250
+  query.get-element-by-id-hit-small  time: 1.046 (tip 8.500 ms | base 8.125 ms)
+      launches, ms   tip:  8.125 8.188 8.250 8.500 8.500 8.813 18.625
+                     base: 8.000 8.000 8.125 8.125 8.188 8.625 19.813
+      levels of both sides together: 8.188 and 19.219 ms; tip 6 low / 1 high, base 6 low / 1 high; level against level: low 1.031 high 0.940; the chance of these shares from one coin 1.000
+  query.get-elements-by-name-small  time: 1.143 (tip 1.000 ms | base 0.875 ms)
+      launches, ms   tip:  0.875 0.938 0.938 1.000 1.000 1.000 1.875
+                     base: 0.875 0.875 0.875 0.875 0.875 1.625 1.875
+      levels of both sides together: 0.875 and 1.875 ms; tip 6 low / 1 high, base 5 low / 2 high; level against level: low 1.107 high 1.071; the chance of these shares from one coin 1.000
+  query.get-element-by-id-miss-large  time: 1.038 (tip 8.625 ms | base 8.313 ms)
+      launches, ms   tip:  8.375 8.500 8.625 8.625 9.688 9.750 10.500
+                     base: 8.188 8.250 8.250 8.313 8.500 9.250 17.563
+  query.get-elements-by-name-large  time: 1.071 (tip 0.938 ms | base 0.875 ms)
+      launches, ms   tip:  0.875 0.938 0.938 0.938 1.000 1.125 1.625
+                     base: 0.875 0.875 0.875 0.875 0.875 0.875 1.750
+      levels of both sides together: 0.875 and 1.688 ms; tip 6 low / 1 high, base 6 low / 1 high; level against level: low 1.071 high 0.929; the chance of these shares from one coin 1.000
+  query.get-elements-by-name-mutated-large  time: 1.031 (tip 14.688 ms | base 14.250 ms)
+      launches, ms   tip:  14.375 14.375 14.500 14.688 14.750 16.500 17.125
+                     base: 14.063 14.125 14.188 14.250 14.500 16.188 42.500
+  query.qsa-nth-of-type-large  time: 1.055 (tip 39.250 ms | base 37.188 ms)
+      launches, ms   tip:  35.375 36.750 37.625 39.250 39.250 45.750 45.938
+                     base: 35.875 37.000 37.125 37.188 37.750 42.000 45.875
+  query.qsa-where-large  time: 1.036 (tip 39.875 ms | base 38.500 ms)
+      launches, ms   tip:  38.563 38.625 38.813 39.875 40.000 45.500 92.125
+                     base: 37.625 37.750 38.500 38.500 38.813 43.000 46.875
+  query.matches-relational-large  time: 1.067 (tip 38.063 ms | base 35.688 ms)
+      launches, ms   tip:  35.750 35.875 36.000 38.063 38.125 39.563 41.188
+                     base: 35.250 35.625 35.625 35.688 36.313 39.438 40.938
+  query.agent-by-label-large  time: 1.039 (tip 38.625 ms | base 37.188 ms)
+      launches, ms   tip:  36.375 38.125 38.313 38.625 38.750 42.188 49.500
+                     base: 35.813 36.188 36.750 37.188 38.500 43.938 44.438
+  style.geometry-read-toggle-300  time: 1.036 (tip 3.625 ms | base 3.500 ms)
+      launches, ms   tip:  3.500 3.500 3.563 3.625 3.688 3.750 3.875
+                     base: 3.500 3.500 3.500 3.500 3.625 5.563 7.750
+  style.geometry-read-same-class-3000  time: 1.071 (tip 1.875 ms | base 1.750 ms)
+      launches, ms   tip:  1.813 1.875 1.875 1.875 1.875 1.875 2.375
+                     base: 1.750 1.750 1.750 1.750 1.750 1.875 2.313
+      levels of both sides together: 1.844 and 2.344 ms; tip 6 low / 1 high, base 6 low / 1 high; level against level: low 1.071 high 1.027; the chance of these shares from one coin 1.000
+  observers.intersection-construct  time: 1.115 (tip 32.625 ms | base 29.250 ms)
+      launches, ms   tip:  28.438 29.625 29.750 32.625 33.250 36.563 37.313
+                     base: 27.625 27.875 28.688 29.250 29.250 33.375 36.938
+  blob.slice  time: 1.269 (tip 22.688 ms | base 17.875 ms)
+      launches, ms   tip:  14.000 14.375 17.250 22.688 23.000 23.625 25.375
+                     base: 14.063 15.813 16.500 17.875 23.688 24.688 24.688
+  storage.cookie-set-get  time: 1.039 (tip 6.625 ms | base 6.375 ms)
+      launches, ms   tip:  6.500 6.500 6.625 6.625 6.688 6.750 7.500
+                     base: 6.375 6.375 6.375 6.375 6.500 6.500 7.375
+  url.anchor-href-set  time: 1.112 (tip 27.375 ms | base 24.625 ms)
+      launches, ms   tip:  27.000 27.125 27.125 27.375 27.375 27.625 29.688
+                     base: 24.313 24.375 24.438 24.625 24.813 25.375 27.125
+  url.anchor-search-get  time: 1.059 (tip 13.500 ms | base 12.750 ms)
+      launches, ms   tip:  13.250 13.250 13.438 13.500 13.500 13.625 14.500
+                     base: 12.625 12.625 12.750 12.750 12.875 12.875 14.000
+  xhr.loopback-small  time: 1.157 (tip 16.125 ms | base 13.938 ms)
+      launches, ms   tip:  13.500 14.563 14.688 16.125 17.063 17.563 18.125
+                     base: 13.125 13.188 13.563 13.938 14.125 14.313 17.125
+  load.app  time: 1.039 (tip 19.750 ms | base 19.000 ms)
+      launches, ms   tip:  17.938 18.313 18.625 19.750 20.000 20.563 21.500
+                     base: 18.563 18.813 18.875 19.000 19.250 19.938 22.688
+TIME AND INSTRUCTIONS NEAR THE BAR, READ A SECOND TIME (second read: /home/bcardarella/crane-work/seq1-cost-l-bins/cost-linux-5f271cd27/second; a row over the bar by its medians at most 1.065 is read again at the full launch count in the same window, and is over only if the second read is over too - [ruling nearbar1-1])
+  dom.getter-loop  instructions: first read 1.038, second read 1.028: CLEARED BY SECOND READ
+    first read:
+  dom.getter-loop  instructions: 1.038 (tip 2729.7 M | base 2630.1 M)
+      launches, M    tip:  2696.7 2699.2 2729.1 2729.7 2734.0 2735.7 2737.3
+                     base: 2614.8 2625.1 2630.0 2630.1 2638.4 2646.9 2651.1
+    second read:
+  dom.getter-loop  instructions: 1.028 (tip 2700.6 M | base 2626.9 M)
+      launches, M    tip:  2698.4 2699.1 2700.2 2700.6 2701.0 2701.1 2736.2
+                     base: 2623.4 2625.0 2626.4 2626.9 2627.5 2654.6 2659.7
+  query.agent-by-test-id-large  instructions: first read 1.051, second read 0.930: CLEARED BY SECOND READ
+    first read:
+  query.agent-by-test-id-large  instructions: 1.051 (tip 8.7 M | base 8.3 M)
+      launches, M    tip:  8.3 8.3 8.6 8.7 9.5 10.7 12.8
+                     base: 8.2 8.3 8.3 8.3 8.3 8.3 8.3
+    second read:
+  query.agent-by-test-id-large  instructions: 0.930 (tip 8.7 M | base 9.4 M)
+      launches, M    tip:  8.6 8.7 8.7 8.7 9.2 9.5 10.1
+                     base: 8.3 8.3 8.3 9.4 9.4 10.1 12.8
+MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+  not judged: no memory pass
+[mgtool3 fixture: 531 lines of the report cut here]
+SPREAD (mean / median |tip / base - 1| over the headline's rows): default pass time 0.0241 / 0.0129 (n=212), instructions 0.0055 / 0.0019 (n=209)
+SUMMARY: time 0 and instructions 0 rows over the bar (0 and 0 above it, cleared level against level); memory (the memory pass) 0 steady or peak figures above it - 0 cleared by (a) common levels within the bar, 0 cleared by (b) the collected figure, 0 NOT CLEARED; 0 memory figures whose sides share no level; 40 default-pass memory figures above the bar, for information
+SECOND READ: 0 time and 2 instruction rows over the bar in the default pass were cleared by the second read; the rows over above are over in both reads, or are not near the bar
+TIME REPORTED: 21 time rows above the bar, reported and not judged (an instruction verdict)
+VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)

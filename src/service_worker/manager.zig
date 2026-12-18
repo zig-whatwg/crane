@@ -308,6 +308,22 @@ pub const Delivery = union(enum) {
     resolve_cookie_subscriptions: struct { promise: u64, subscriptions: []cookiestore.ChangeSubscription },
     /// The registration's update via cache mode changed.
     update_via_cache: struct { registration: u64, mode: registry_mod.UpdateViaCache },
+    /// The client's page is in the back/forward cache and `cause` evicts it
+    /// (Registry.CachedEviction).
+    cached_eviction: registry_mod.CachedEviction,
+    /// The realm side's own (realm.zig, never the registry's): the
+    /// deliveries its realm held while the back/forward cache kept its page
+    /// run now, the next one in this task. Also what a taken delivery
+    /// leaves behind (`take`): it owns nothing.
+    run_held,
+
+    /// This delivery, moved out (the caller owns it); `run_held`, which owns
+    /// nothing, is left in its place.
+    pub fn take(self: *Delivery) Delivery {
+        const taken = self.*;
+        self.* = .run_held;
+        return taken;
+    }
 
     /// The task source of the task that carries this delivery to its realm:
     /// Client.postMessage adds its task to the client's client message
@@ -347,6 +363,7 @@ pub const Delivery = union(enum) {
             .controller_change => |m| .{ .controller_change = if (m) |w| try WorkerInfo.of(allocator, w) else null },
             .ready => |snapshot| .{ .ready = try infoOfSnapshot(allocator, registry, snapshot) },
             .update_via_cache => |m| .{ .update_via_cache = .{ .registration = m.registration, .mode = m.mode } },
+            .cached_eviction => |cause| .{ .cached_eviction = cause },
         };
     }
 

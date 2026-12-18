@@ -1,0 +1,52 @@
+crane-remote: flk605-lg placed on linux-1 (build slot 2; waited 1s; est 95 min from steps history)
+crane-remote: job pid 1466676 on linux-1; its output: /home/bcardarella/crane-work/flk605-lg/tmp/crane-remote-1461370.log (printed when it ends)
+crane-remote: tree a75bd75f0d5298b6b16f4b3f65649e45db0e87b3 clean
+crane-remote: host linux-1 os linux mirror flk605-lg job 20261218T124821-21755-2947 at 7:48 AM ET 2026-12-18
+crane-remote: command: zig build test -Dlaunch-seed=random -j2 --summary line && zig build test-browser -j2 --summary line && zig build wpt-runner -j2 --summary line && zig build test-verify -Dverify-files=tests/devtools/busynav1_busy_page_navigation_test.zig -j2 --summary line && zig build test-verify -Dverify-files=tests/devtools/busynav1_busy_page_navigation_test.zig -Dsanitize-thread -j2 --summary line
+[mgtool3 fixture: 406 lines of the job's output cut here]
+global state: 230 variables, none above the baseline (227).
+  by kind: TL 2 G 198 C++G 26 C++TL 4
+  by class: ? 3 C 4 D 8 H 161 I/engine 10 P-const 2 P-res 42
+  by rule: H by type 160, process-wide 64, per-thread 6, unmarked 0, misplaced 0
+global state: the shipped CLI tools (3 files outside src/, not inventoried): 10 variables, each reviewed.
+[mgtool3 fixture: 46 lines of the job's output cut here]
+engine boundary: 0 references in 0 files, none above the baseline.
+[mgtool3 fixture: 134 lines of the job's output cut here]
+
+test
++- test tests-devtools 665 pass, 2 skip, 1 fail (668 total)
+test_launcher: tests-devtools: seed 0x5401a3d51e03fc7a, batch 10: PASS 665 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 40.6 s, child CPU 193.6 s, 70 processes, peak child RSS 660 MB
+  replay: test_launcher /home/bcardarella/crane-caches/flk605-lg/o/b25e1801906c31ef4a9a5a1e4d8bc589/tests-devtools --seed=0x5401a3d51e03fc7a --batch=10
+error: 'fw2_navigate_holds_commands_test.test.a session's held commands are dropped, unanswered, when it detaches' failed:
+       FLAKY fw2_navigate_holds_commands_test.test.a session's held commands are dropped, unanswered, when it detaches (first run: fail, batch 5 position 8, seed 0x5401a3d51e03fc7a; alone: pass pass; after the tests before it in its process (from position 0): pass)
+       
+       ====== expected this output: =========
+       none␃
+       
+       ======== instead found this: =========
+       yes␃
+       
+       ======================================
+       First difference occurs on line 1:
+       expected:
+       none
+       ^ ('\x6e')
+       found:
+       yes
+       ^ ('\x79')
+       the test failed: error.TestExpectedEqual
+       /home/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/testing.zig:696:9: 0x43c4225 in expectEqualStrings (std.zig)
+               return error.TestExpectedEqual;
+               ^
+       /home/bcardarella/crane-work/flk605-lg/tests/devtools/fw2_navigate_holds_commands_test.zig:352:5: 0xb704c1c in test.a session's held commands are dropped, unanswered, when it detaches (.all_tests.zig)
+           try testing.expectEqualStrings("none", try setup.stringResult(try setup.sendEvaluate(second, "localStorage.getItem('ran') || 'none'")));
+           ^
+       /home/bcardarella/crane-caches/flk605-lg/o/dfaa79c87be735522fd0809732975b34/runner.zig:365:5: 0x3faf6b4 in runOne (runner.zig)
+           return result;
+           ^
+failed command: cd . && /home/bcardarella/crane-caches/flk605-lg/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/flk605-lg/o/b25e1801906c31ef4a9a5a1e4d8bc589/tests-devtools --name=tests-devtools --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-devtools.jsonl --timings=tmp/test-launch/tests-devtools.jsonl --cache-dir=/home/bcardarella/crane-caches/flk605-lg --seed=0xb726dbc7 --listen=-
+[mgtool3 fixture: 431 lines of the job's output cut here]
+
+Build Summary: 1374/1376 steps succeeded (1 failed); 21113/21169 tests passed (55 skipped, 1 failed)
+crane-remote: memory: peak 7735 MB resident in the job's processes, the largest 5138 MB, -j4 from the zig shim's memory ledger
+crane-remote: exit 1 at 8:11 AM ET 2026-12-18
