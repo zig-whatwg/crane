@@ -12,6 +12,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>  // engine.scriptStream* (lane orb1)
 #include <cstdlib>
 #include <mutex>
 #include <new>
@@ -191,6 +192,11 @@ struct PlatformStart {
     /// start is the only way a test can change the flags every later test of
     /// its process runs with.
     int64_t flag_writes = 0;
+    /// How many streaming parses (engine.scriptStream*, lane orb1) hold one
+    /// of the process's kScriptStreamSlots: claimed by v8_ScriptStream_New,
+    /// freed by v8_ScriptStream_Delete after the parse's thread is joined -
+    /// so at most that many parse threads exist ([ruling orb1-18]).
+    std::atomic<int> script_streams = 0;
 };
 // process-wide: V8's platform - V8::InitializePlatform once per process, never again after V8::Dispose; its start, flags and end are ordered by its own mutex, and `started` is read with acquire.
 static PlatformStart g_platform;
@@ -23884,6 +23890,239 @@ int v8_RegExpBuiltinExecCaptures(Isolate* isolate, PatternMatcher* matcher, cons
 
 } // extern "C"
 // ---- end lane: regexop ----
+
+// ---- lane: orb1 (Fetch's opaque-response-safelist check, whatwg/fetch#1755) ----
+
+extern "C" {
+
+/// engine.parseTextAsScript: ECMAScript ParseText(`source`, Script) for its
+/// answer, `source` being `source_len` bytes of UTF-8 (WTF-8). Compiled with
+/// ScriptCompiler::CompileUnboundScript - a full parse, context-independent,
+/// nothing run - in the agent's utility context (RegExpContext: a plain
+/// global of the adapter's own, made on first use), so that the SyntaxError
+/// a list of errors becomes is made where no page can reach it, and caught
+/// and dropped here: no message listener, inspector or page hears it, and no
+/// realm of the agent need exist. Gecko parses ORB's bodies the same way,
+/// with no realm of the page's (dom/ipc/JSValidatorChild.cpp ShouldAllowJS:
+/// JS::CompileGlobalScriptToStencil on a FrontendContext); Chromium's ORB
+/// parses none (services/network/public/cpp/orb/orb_impl.cc). The unbound
+/// script is let go with its handle scope. 1: a Parse Node; 0: a list of
+/// errors; -2: no context or string could be made (the heap is exhausted);
+/// -3: the isolate is terminating (rethrown). A native step: no kAuto
+/// microtask checkpoint.
+int v8_ParseTextAsScript(Isolate* isolate, PatternMatcher* matcher, const char* source, int source_len) {
+    if (isolate->IsExecutionTerminating()) return -3;
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    Local<Context> context = RegExpContext(isolate, matcher);
+    if (context.IsEmpty()) return -2;
+    Context::Scope context_scope(context);
+    TryCatch try_catch(isolate);
+    Local<String> text = String::Empty(isolate);
+    if (source_len > 0 && !String::NewFromUtf8(isolate, source, NewStringType::kNormal, source_len).ToLocal(&text)) return -2;
+    ScriptCompiler::Source script_source(text);
+    Local<UnboundScript> script;
+    if (ScriptCompiler::CompileUnboundScript(isolate, &script_source, ScriptCompiler::kNoCompileOptions).ToLocal(&script)) return 1;
+    if (try_catch.HasTerminated()) {
+        try_catch.ReThrow();
+        return -3;
+    }
+    try_catch.Reset();
+    return 0;
+}
+
+} // extern "C"
+
+/// engine.scriptStream*: ParseText(sourceText, Script) on a text that arrives
+/// in pieces - Fetch's opaque-response-safelist check, step 15, over a body
+/// still arriving ([rulings orb1-17, orb1-18]; whatwg/fetch#1755; the
+/// whole-body parse never answers a body that never ends,
+/// web-platform-tests/wpt#66863). V8's script streaming, as Blink feeds it
+/// (bindings/core/v8/script_streamer.cc: ScriptCompiler::StartStreaming, the
+/// task run off the main thread, a SourceStream whose GetMoreData blocks for
+/// the network's next chunk): the parse runs on a thread of the adapter's
+/// (protocol_script_stream.zig), its GetMoreData waiting on this stream's
+/// queue. V8 parks the thread's LocalHeap for the whole parse - GetMoreData
+/// included (Parser::ParseOnBackground runs inside
+/// ParkIfOnBackgroundAndExecute) - so a parse waiting for text never holds up
+/// a collection.
+///
+/// The parser reads only what it needs, so a task that returns before it was
+/// handed the text's end stopped on an error the whole text has too
+/// ("rejected"); one that read the end ("ended") is answered by
+/// ScriptCompiler::Compile of the streamed source (`Finish`). Cancelling is
+/// V8's documented way: the next GetMoreData returns 0 (ExternalSourceStream,
+/// v8-script.h: "The streaming task will return as soon as V8 has parsed the
+/// data it received so far").
+struct CraneScriptStream;
+
+class CraneScriptSourceStream final : public ScriptCompiler::ExternalSourceStream {
+ public:
+    explicit CraneScriptSourceStream(CraneScriptStream* owner) : owner_(owner) {}
+    size_t GetMoreData(const uint8_t** src) override;
+
+ private:
+    CraneScriptStream* owner_;
+};
+
+struct CraneScriptStream {
+    /// Orders everything below between the agent's thread and the parse's.
+    std::mutex mutex;
+    std::condition_variable cv;
+    /// Text pushed and not yet handed to V8, each chunk new[]'d (V8 takes it
+    /// and delete[]s it).
+    std::deque<std::pair<std::unique_ptr<uint8_t[]>, size_t>> chunks;
+    /// No more text comes: the text ended, or the parse is cancelled.
+    bool input_ended = false;
+    /// GetMoreData answered 0: the parser read the text's end.
+    bool end_delivered = false;
+    /// ScriptStreamingTask::Run returned: the parse stopped.
+    bool run_returned = false;
+    std::unique_ptr<ScriptCompiler::StreamedSource> source;
+    std::unique_ptr<ScriptCompiler::ScriptStreamingTask> task;
+};
+
+size_t CraneScriptSourceStream::GetMoreData(const uint8_t** src) {
+    std::unique_lock<std::mutex> lock(owner_->mutex);
+    owner_->cv.wait(lock, [this] { return !owner_->chunks.empty() || owner_->input_ended; });
+    if (!owner_->chunks.empty()) {
+        auto chunk = std::move(owner_->chunks.front());
+        owner_->chunks.pop_front();
+        *src = chunk.first.release();
+        return chunk.second;
+    }
+    owner_->end_delivered = true;
+    *src = nullptr;
+    return 0;
+}
+
+/// At most this many streaming parses in the process ([ruling orb1-18]).
+static constexpr int kScriptStreamSlots = 4;
+
+extern "C" {
+
+/// A streaming parse of a classic Script in `isolate` (entered), its task
+/// made and not yet run. `*status`: 1 made; -1 busy (kScriptStreamSlots
+/// parses hold the process's slots); -2 out of memory.
+CraneScriptStream* v8_ScriptStream_New(Isolate* isolate, int* status) {
+    int used = g_platform.script_streams.load(std::memory_order_relaxed);
+    do {
+        if (used >= kScriptStreamSlots) {
+            *status = -1;
+            return nullptr;
+        }
+    } while (!g_platform.script_streams.compare_exchange_weak(used, used + 1, std::memory_order_acq_rel));
+    auto* stream = new (std::nothrow) CraneScriptStream();
+    if (!stream) {
+        g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+        *status = -2;
+        return nullptr;
+    }
+    stream->source = std::make_unique<ScriptCompiler::StreamedSource>(
+        std::make_unique<CraneScriptSourceStream>(stream), ScriptCompiler::StreamedSource::UTF8);
+    {
+        HandleScope handle_scope(isolate);
+        stream->task.reset(ScriptCompiler::StartStreaming(isolate, stream->source.get(), ScriptType::kClassic));
+    }
+    if (!stream->task) {
+        stream->source.reset();
+        delete stream;
+        g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+        *status = -2;
+        return nullptr;
+    }
+    *status = 1;
+    return stream;
+}
+
+/// The parse, start to stop: on the parse's own thread, once.
+void v8_ScriptStream_Run(CraneScriptStream* stream) {
+    stream->task->Run();
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    stream->run_returned = true;
+    stream->cv.notify_all();
+}
+
+/// More text, copied; dropped once the input ended. 1 queued; -2 out of
+/// memory.
+int v8_ScriptStream_Push(CraneScriptStream* stream, const uint8_t* data, size_t len) {
+    if (len == 0) return 1;
+    std::unique_ptr<uint8_t[]> copy(new (std::nothrow) uint8_t[len]);
+    if (!copy) return -2;
+    memcpy(copy.get(), data, len);
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    if (stream->input_ended) return 1;
+    stream->chunks.emplace_back(std::move(copy), len);
+    stream->cv.notify_all();
+    return 1;
+}
+
+/// The input's end, after what was queued - or, with `drop_queued` (a
+/// cancel), at once: text V8 has not taken yet is dropped.
+void v8_ScriptStream_EndInput(CraneScriptStream* stream, bool drop_queued) {
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    stream->input_ended = true;
+    if (drop_queued) stream->chunks.clear();
+    stream->cv.notify_all();
+}
+
+/// 0 parsing; 1 rejected (the parse stopped before the text's end); 2 ended
+/// (it read the end).
+int v8_ScriptStream_State(CraneScriptStream* stream) {
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    if (!stream->run_returned) return 0;
+    return stream->end_delivered ? 2 : 1;
+}
+
+/// Whether the parse has stopped, waiting up to `ms` for it.
+bool v8_ScriptStream_WaitReturned(CraneScriptStream* stream, uint32_t ms) {
+    std::unique_lock<std::mutex> lock(stream->mutex);
+    return stream->cv.wait_for(lock, std::chrono::milliseconds(ms), [stream] { return stream->run_returned; });
+}
+
+/// Once the parse read the end (state 2): whether `source` - exactly the text
+/// pushed, `source_len` bytes of UTF-8 - is a Script, by
+/// ScriptCompiler::Compile of the streamed source in the agent's utility
+/// context, as v8_ParseTextAsScript compiles a whole one: its SyntaxError
+/// caught and dropped, nothing run. 1 a Script; 0 a list of errors; -2 no
+/// context or string could be made; -3 the isolate is terminating.
+int v8_ScriptStream_Finish(Isolate* isolate, PatternMatcher* matcher, CraneScriptStream* stream, const char* source, int source_len) {
+    if (isolate->IsExecutionTerminating()) return -3;
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    Local<Context> context = RegExpContext(isolate, matcher);
+    if (context.IsEmpty()) return -2;
+    Context::Scope context_scope(context);
+    TryCatch try_catch(isolate);
+    Local<String> text = String::Empty(isolate);
+    if (source_len > 0 && !String::NewFromUtf8(isolate, source, NewStringType::kNormal, source_len).ToLocal(&text)) return -2;
+    ScriptOrigin origin(String::Empty(isolate));
+    Local<Script> script;
+    if (ScriptCompiler::Compile(context, stream->source.get(), text, origin).ToLocal(&script)) return 1;
+    if (try_catch.HasTerminated()) {
+        try_catch.ReThrow();
+        return -3;
+    }
+    try_catch.Reset();
+    return 0;
+}
+
+/// Free `stream` and its slot: its parse has stopped and its thread is
+/// joined, or it never ran.
+void v8_ScriptStream_Delete(CraneScriptStream* stream) {
+    stream->task.reset();
+    stream->source.reset();
+    delete stream;
+    g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+/// How many of the process's slots streaming parses hold (tests).
+int v8_ScriptStream_SlotsInUse() {
+    return g_platform.script_streams.load(std::memory_order_acquire);
+}
+
+} // extern "C"
+// ---- end lane: orb1 ----
 // ---- lane: wasmweb1 (WebAssembly Web API 2: compileStreaming, instantiateStreaming) ----
 //
 // V8 defines WebAssembly.compileStreaming and instantiateStreaming itself, on
@@ -25144,3 +25383,252 @@ void v8_ReplSession_Dispatch(CraneReplSession* session, int group, const uint8_t
 
 } // extern "C"
 // ---- end lane: console1 ----
+
+// ---- lane docfast1: cached Window accessors and Document named shadows ----
+// (GitHub #556, #559.) V8 never inline-caches an API getter whose holder has
+// dictionary properties (ic.cc LoadIC::ComputeHandler: LoadIC_SlowStub), and
+// a realm's global object always has them, so every `document` read ran
+// Window's getter through the runtime. A getter made by
+// FunctionTemplate::NewWithCache names a private property that V8 reads in its
+// place (lookup.cc LookupIterator::LookupCachedProperty: the access becomes a
+// data load of the private on the holder, which LoadGlobalIC caches as a
+// property cell) - Blink's [CachedAccessor] (core/frame/window.idl;
+// local_window_proxy.cc SetupWindowPrototypeChain and UpdateDocumentProperty,
+// Chromium 157.0.8103.51). The getter itself still runs for a call of it
+// (`Object.getOwnPropertyDescriptor(window, "document").get.call(w)`) and for
+// a read whose receiver is not the global (lookup start != holder).
+//
+// Document's named properties that shadow a built-in ([LegacyOverrideBuiltIns]
+// on a name its prototype chain has) are own native data properties of each of
+// the document's wrappers, installed and removed as the name comes and goes -
+// Blink's LocalWindowProxy::NamedItemAdded / NamedItemRemoved (crbug.com/614559)
+// - so that no read of a document runs a masking interceptor.
+
+/// WebIDL 3.9.2 [[Set]] for a Document named property held as an own native
+/// data property (lane docfast1): [[Set]] ignores named properties
+/// (OrdinarySetWithOwnDescriptor with LegacyPlatformObjectGetOwnProperty(O,
+/// P, true)), so P is looked up on O's prototype chain. The first object
+/// that has it decides: an accessor with a setter is called with O as this -
+/// `document.title = x` beside <img name=title> sets the title - and
+/// anything else (an accessor with no setter, a data property, no property at
+/// all) ends at O's own named property, which is not writable: false (a
+/// TypeError in strict code, which V8 throws for a false). V8 calls this only
+/// when O is the receiver (objects.cc SetPropertyInternal: an AccessorInfo
+/// whose holder is not the receiver is not called).
+static void DocumentNamedShadowSetter(Local<Name> property, Local<Value> value, const PropertyCallbackInfo<Boolean>& info) {
+    Isolate* isolate = info.GetIsolate();
+    Local<Context> ctx = isolate->GetCurrentContext();
+    Local<Object> holder = info.Holder();
+    Local<String> get_key = String::NewFromUtf8Literal(isolate, "get");
+    Local<String> set_key = String::NewFromUtf8Literal(isolate, "set");
+    Local<Value> proto = holder->GetPrototype();
+    while (proto->IsObject()) {
+        Local<Object> object = proto.As<Object>();
+        Local<Value> desc;
+        if (!object->GetOwnPropertyDescriptor(ctx, property).ToLocal(&desc)) return;
+        if (!desc->IsUndefined()) {
+            Local<Object> descriptor = desc.As<Object>();
+            bool is_accessor = false;
+            if (!descriptor->HasOwnProperty(ctx, get_key).To(&is_accessor)) return;
+            if (is_accessor) {
+                Local<Value> setter;
+                if (!descriptor->Get(ctx, set_key).ToLocal(&setter)) return;
+                if (setter->IsFunction()) {
+                    // An exception the setter throws propagates.
+                    (void)setter.As<Function>()->Call(ctx, holder, 1, &value);
+                    return;
+                }
+            }
+            break;
+        }
+        proto = object->GetPrototype();
+    }
+    info.GetReturnValue().Set(false);
+}
+
+extern "C" {
+
+/// v8_Object_SetAccessorPropertyChecked, with a getter V8 never calls for a
+/// property read: the private property `cache_key` (Private::ForApi) of the
+/// holder answers it. The holder must have that private from before any
+/// script can read the property - V8 CHECKs that the restarted lookup finds
+/// it (lookup.cc LookupCachedProperty) - so its caller sets it first.
+bool v8_Object_SetCachedAccessorPropertyChecked(
+    Global<Object>* object,
+    Global<Context>* context,
+    Global<String>* name,
+    FunctionCallback getter,
+    FunctionCallback setter,
+    bool getter_accepts_any_receiver,
+    bool setter_accepts_any_receiver,
+    int attributes,
+    const char* cache_key,
+    int cache_key_len
+) {
+    Isolate* isolate = Isolate::GetCurrent();
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    if (!object || !context || !name || !getter || !cache_key) return false;
+    Local<Object> obj = object->Get(isolate);
+    Local<Context> ctx = context->Get(isolate);
+    Local<String> key = name->Get(isolate);
+    Context::Scope context_scope(ctx);
+    Local<String> cache_name;
+    if (!String::NewFromUtf8(isolate, cache_key, NewStringType::kInternalized, cache_key_len).ToLocal(&cache_name)) return false;
+    Local<Private> cache = Private::ForApi(isolate, cache_name);
+
+    String::Utf8Value prop_name_utf8(isolate, key);
+    const char* prop_name = *prop_name_utf8;
+
+    // The getter: "get <name>", length 0 (WebIDL 3.7.6), backed by the cache.
+    Local<FunctionTemplate> getter_tpl = FunctionTemplate::NewWithCache(isolate, getter, cache);
+    std::string getter_name = std::string("get ") + prop_name;
+    Local<String> getter_name_str;
+    if (!String::NewFromUtf8(isolate, getter_name.c_str(), NewStringType::kNormal).ToLocal(&getter_name_str)) return false;
+    getter_tpl->SetClassName(getter_name_str);
+    getter_tpl->SetLength(0);
+    getter_tpl->SetAcceptAnyReceiver(getter_accepts_any_receiver);
+    Local<Function> getter_func;
+    if (!getter_tpl->GetFunction(ctx).ToLocal(&getter_func)) return false;
+
+    // The setter, as v8_Object_SetAccessorPropertyChecked makes it.
+    Local<Value> setter_value = Undefined(isolate).As<Value>();
+    if (setter != nullptr) {
+        Local<FunctionTemplate> setter_tpl = FunctionTemplate::New(isolate, setter);
+        std::string setter_name = std::string("set ") + prop_name;
+        Local<String> setter_name_str;
+        if (!String::NewFromUtf8(isolate, setter_name.c_str(), NewStringType::kNormal).ToLocal(&setter_name_str)) return false;
+        setter_tpl->SetClassName(setter_name_str);
+        setter_tpl->SetLength(1);
+        setter_tpl->SetAcceptAnyReceiver(setter_accepts_any_receiver);
+        Local<Function> setter_func;
+        if (!setter_tpl->GetFunction(ctx).ToLocal(&setter_func)) return false;
+        setter_value = setter_func;
+    }
+
+    PropertyDescriptor desc(Local<Value>(getter_func), setter_value);
+    desc.set_enumerable((attributes & DontEnum) == 0);
+    desc.set_configurable((attributes & DontDelete) == 0);
+    return obj->DefineProperty(ctx, key.As<Name>(), desc).FromMaybe(false);
+}
+
+/// Whether `context`'s global proxy is attached to `context`'s own global
+/// object - its creation context is `context` (JSReceiver::GetCreationContext
+/// reads the proxy map's meta map, src/objects/js-objects-inl.h at
+/// 15.7.112.43) - so that a property set through the proxy lands on that
+/// global. False once a navigation handed the proxy on to a later context's
+/// global (Factory::ReinitializeJSGlobalProxy gives it that context's map)
+/// or detached it (Isolate::DetachGlobal makes its map contextless).
+static bool GlobalIsAttachedTo(Isolate* isolate, Local<Context> ctx, Local<Object> proxy) {
+    Local<Context> attached;
+    return proxy->GetCreationContext(isolate).ToLocal(&attached) && attached == ctx;
+}
+
+/// Whether `context`'s global proxy reaches `context`'s own global object
+/// (GlobalIsAttachedTo): whether v8_Context_SetGlobalPrivate can set its
+/// privates.
+bool v8_Context_GlobalIsAttached(Global<Context>* context) {
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    if (!context) return false;
+    Local<Context> ctx = context->Get(isolate);
+    if (ctx.IsEmpty()) return false;
+    return GlobalIsAttachedTo(isolate, ctx, ctx->Global());
+}
+
+/// Set the private property `key` (Private::ForApi) of `context`'s global
+/// object - through its proxy, the only path V8 >= 14 leaves an embedder to a
+/// JSGlobalObject - to `value`, or to undefined when `value` is null: what a
+/// cached Window accessor answers (v8_Object_SetCachedAccessorPropertyChecked).
+/// 1: set. 0: nothing set, because the proxy is not attached to `context`'s
+/// global object (GlobalIsAttachedTo). V8 stores a property set through a
+/// JSGlobalProxy on whatever global object the proxy is attached to NOW
+/// (LookupIterator::GetStoreTarget, src/objects/lookup-inl.h at 15.7.112.43),
+/// and a navigated-away context's Global() still answers the proxy its
+/// navigation handed on: such a write landed on the NEW realm's global (lane
+/// docfast1: the old realm's end cleared the new realm's `document`). Blink
+/// writes its cached document only for the frame's current, initialized
+/// context (LocalWindowProxy::UpdateDocument and UpdateDocumentProperty,
+/// local_window_proxy.cc at Chromium 157.0.8103.51) and leaves the old
+/// global's alone at DisposeContext. -1: failed (out of memory).
+int v8_Context_SetGlobalPrivate(Global<Context>* context, const char* key, int key_len, Global<Value>* value) {
+    Isolate* isolate = Isolate::GetCurrent();
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    if (!context || !key) return -1;
+    Local<Context> ctx = context->Get(isolate);
+    if (ctx.IsEmpty()) return -1;
+    Local<Object> proxy = ctx->Global();
+    if (!GlobalIsAttachedTo(isolate, ctx, proxy)) return 0;
+    Local<String> name;
+    if (!String::NewFromUtf8(isolate, key, NewStringType::kInternalized, key_len).ToLocal(&name)) return -1;
+    Local<Value> target = value ? value->Get(isolate) : Local<Value>();
+    if (target.IsEmpty()) target = Undefined(isolate);
+    return proxy->SetPrivate(ctx, Private::ForApi(isolate, name), target).FromMaybe(false) ? 1 : -1;
+}
+
+/// Keep `wrapper`'s own named shadow `name` (ASCII: a name of the Document's
+/// prototype chain) as the document's supported property names say:
+/// `present`, an own native data property whose getter is `getter` and whose
+/// setter is DocumentNamedShadowSetter, unless the wrapper already has an own
+/// property of that name - its shadow, or a property script made, which the
+/// named property visibility algorithm lets hide the named property (WebIDL
+/// 3.9.7 step 2); not `present`, that shadow deleted - and nothing else: a
+/// data property or an accessor script defined in its place stays. Its
+/// attributes: enumerable and configurable (HTML 3.1.7, WebIDL 3.9.1 step
+/// 2.1.7-8), and writable, so that DocumentNamedShadowSetter runs (a stated
+/// deviation: WebIDL's descriptor says writable false). 1: changed, 0:
+/// nothing to do, -1: failed (no memory, or the object refused it).
+int v8_Object_SyncNamedShadow(Global<Object>* wrapper, const char* name, int name_len, bool present, AccessorNameGetterCallback getter) {
+    Isolate* isolate = Isolate::GetCurrent();
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    if (!wrapper || !name || !getter) return -1;
+    Local<Object> obj = wrapper->Get(isolate);
+    if (obj.IsEmpty()) return 0;
+    Local<Context> ctx;
+    if (!obj->GetCreationContext(isolate).ToLocal(&ctx)) return 0;
+    Context::Scope context_scope(ctx);
+    TryCatch try_catch(isolate);
+    Local<String> key;
+    if (!String::NewFromUtf8(isolate, name, NewStringType::kInternalized, name_len).ToLocal(&key)) return -1;
+    bool has_own = false;
+    if (!obj->HasRealNamedProperty(ctx, key).To(&has_own)) return -1;
+    if (present) {
+        if (has_own) return 0;
+        if (!obj->SetNativeDataProperty(ctx, key, getter, DocumentNamedShadowSetter, Local<Value>(), None).FromMaybe(false)) return -1;
+        return 1;
+    }
+    if (!has_own) return 0;
+    bool callback = false;
+    if (!obj->HasRealNamedCallbackProperty(ctx, key).To(&callback)) return -1;
+    if (!callback) return 0;
+    // A native data property describes itself as a data property; an
+    // accessor script defined has a getter.
+    Local<Value> desc;
+    if (!obj->GetOwnPropertyDescriptor(ctx, key).ToLocal(&desc) || !desc->IsObject()) return -1;
+    bool scripts = true;
+    if (!desc.As<Object>()->HasOwnProperty(ctx, String::NewFromUtf8Literal(isolate, "get")).To(&scripts)) return -1;
+    if (scripts) return 0;
+    bool deleted = false;
+    if (!obj->Delete(ctx, key).To(&deleted) || !deleted) return -1;
+    return 1;
+}
+
+/// A Document named shadow's getter, for a name the document no longer
+/// supports (its shadow outlived the name: the maps could not say when it
+/// went): the value the property has on the holder's prototype chain, as if
+/// the shadow were not there (Blink's LocalWindowProxy Getter does the same).
+/// `name` is ASCII.
+void v8_PropertyCallbackInfo_ReturnPrototypeChainValue(const PropertyCallbackInfo<Value>* info, const char* name, int name_len) {
+    Isolate* isolate = info->GetIsolate();
+    HandleScope handle_scope(isolate);
+    Local<Context> ctx = isolate->GetCurrentContext();
+    Local<String> key;
+    if (!String::NewFromUtf8(isolate, name, NewStringType::kInternalized, name_len).ToLocal(&key)) return;
+    Local<Value> value;
+    if (info->Holder()->GetRealNamedPropertyInPrototypeChain(ctx, key).ToLocal(&value)) info->GetReturnValue().Set(value);
+}
+
+} // extern "C"
+// ---- end lane: docfast1 ----

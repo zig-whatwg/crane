@@ -157,6 +157,15 @@ has to end right before the samples.)
 | `dom.event-ctor-dict` | `new Event('x', {bubbles, cancelable})` (a dictionary argument) | dict-loop |
 | `dom.set-get-attribute` | `setAttribute` then `getAttribute` | |
 | `dom.class-list` | `classList.toggle` | |
+| `dom.document-read` | `document` alone: a Window attribute of the global object (GitHub #556; workloads/document-reads.html) | |
+| `dom.document-body` | `d.body` with `d = document` hoisted: a Document attribute read through Document's named-property handling (GitHub #559) | |
+| `dom.document-get-element-by-id` | `document.getElementById(id)`, 16 ids in turn: the global read, the method's lookup and the call (GitHub #551) | |
+| `dom.document-get-element-by-id-hoisted` | the same with `d = document` hoisted | |
+| `dom.window-location` | `window.location`: a Window attribute through the WindowProxy | |
+| `dom.self-read` | `self` | |
+| `dom.document-named-item` | `d.namedform` and `d.namedimage` in turn: a Document named property (a form, an img) | |
+| `dom.document-named-miss` | `d.notNamedA` and `d.notNamedB` in turn: a name the document and its prototype chain lack | |
+| `dom.document-named-shadow` | `d.cookie` beside `<form name="cookie">`: a named property that shadows a Document attribute ([LegacyOverrideBuiltIns]) | |
 | `dom.build-tree` | a 1,000-node tree built with createElement/appendChild/createTextNode, attached and removed | |
 | `dom.insert-remove` | `removeChild` + `insertBefore` in a 100-item list | |
 | `dom.text-content` | reading a subtree's `textContent` and replacing a child's | |

@@ -30,6 +30,7 @@ const context_manager = @import("context_manager.zig");
 const worker_realm = @import("worker_realm.zig");
 const protocol_realms = @import("protocol_realms.zig");
 const protocol_webassembly = @import("protocol_webassembly.zig");
+const protocol_script_stream = @import("protocol_script_stream.zig");
 /// [repl_mode]: the agent's console session (AgentRecord `repl`).
 const protocol_repl = @import("protocol_repl.zig");
 /// The agent's inspector (AgentRecord `inspector`; engine section 4.2b).
@@ -175,6 +176,35 @@ pub fn deinitializeEngine() void {
 // Agents
 // ============================================================================
 
+/// AgentRecord.read_path_counts: Debug builds' counts of the calls the
+/// global's and a Document's read paths make into the binding.
+pub const ReadPathCounts = struct {
+    /// Document's named interceptor getter, run by V8 (WebIDL 3.9.1
+    /// [[Get]] of a legacy platform object): a name neither the document
+    /// nor its prototype chain has.
+    document_named_interceptor_gets: u64 = 0,
+    /// The getters of the Window attributes whose value the realm keeps on
+    /// its global (`document`, `window`, `self`, `frames`): run only for a
+    /// call of the getter itself, never for a property read.
+    window_cached_getter_calls: u64 = 0,
+};
+
+/// Count one call on the current agent's `read_path_counts` - in Debug
+/// builds; nothing at all in the others.
+pub inline fn countReadPath(isolate: *ffi.Isolate, comptime field: []const u8) void {
+    if (comptime @import("builtin").mode != .debug) return;
+    const record = callbackRecordOf(isolate) orelse return;
+    @field(record.read_path_counts, field) += 1;
+}
+
+/// The current isolate's agent's read path counts (diagnostics); zeros
+/// with none.
+pub fn readPathCountsOfCurrent() ReadPathCounts {
+    const isolate = ffi.v8_Isolate_GetCurrent() orelse return .{};
+    const record = callbackRecordOf(isolate) orelse return .{};
+    return record.read_path_counts;
+}
+
 /// What the adapter keeps for an agent it made: the host's hooks.
 pub const AgentRecord = struct {
     isolate: *ffi.Isolate,
@@ -202,6 +232,17 @@ pub const AgentRecord = struct {
     navigation_collection_threshold: ?usize = navigation_collection.threshold,
     /// How many of those collections the agent was sent (tests).
     navigation_collections: u64 = 0,
+    /// What the read paths of the global and of a Document called back
+    /// into the binding for (lane docfast1, GitHub #556 and #559; the
+    /// diagnostics counters of the same names). Counted in Debug builds only,
+    /// where a test asks that an ordinary read made no such call and that the
+    /// call still happens where it must.
+    read_path_counts: ReadPathCounts = .{},
+    /// How many of the agent's realms have a stale cached `document`
+    /// (WrapperCache.document_cache_stale, lane docfast1): above 0, an entry
+    /// into any realm of the agent points them again (realm_entry.enter).
+    /// Read and written on the agent's own thread.
+    stale_document_caches: u32 = 0,
     /// The agent's ShadowRealms (shadow_realm.zig): made with the agent,
     /// freed by its end. Null when ShadowRealm support was not installed.
     shadow_realms: ?*shadow_realm.ShadowRealmCallbackData = null,
@@ -267,6 +308,11 @@ pub const AgentRecord = struct {
     /// (protocol_webassembly.zig); the agent's end ends and frees them,
     /// before the isolate is disposed.
     webassembly_compilations: protocol_webassembly.Compilations,
+    /// engine.scriptStream*: the agent's streaming parses - its owners' and
+    /// the released ones still running (protocol_script_stream.zig); reaped
+    /// on the agent's turn, ended and waited for first at its end, before the
+    /// isolate is disposed ([ruling orb1-18]).
+    script_streams: protocol_script_stream.Streams = .{},
     /// engine.deferTeardowns: the walks holding this agent's teardowns, and
     /// the collected entries waiting for the last of them to end
     /// (wrapper_cache.TeardownHolds). Read and written on the agent's own
@@ -1134,11 +1180,20 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
 /// redesign, tmp/redesign/wrapper-redesign-design.md 4.9).
 pub fn endAgent(agent: *Agent) void {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
-    ffi.v8_Isolate_CloseForegroundTasks(isolate);
     // The record whether or not the end began before this (`forgetAgent`,
     // which this repeats as a no-op): what it holds ends here either way
     // (`endingRecordOf`; GH #526).
     const record = endingRecordOf(isolate);
+    // Its streaming parses first, while the isolate is whole: each ends and
+    // is waited for - a bounded wait, a collection between its slices, as a
+    // parse may wait for this thread to collect - and none of V8's side
+    // outlives the isolate (protocol_script_stream.zig; [ruling orb1-18]).
+    if (record) |r| if (r.script_streams.count != 0) {
+        const entered_for_streams = EnteredIsolate.of(agent);
+        defer entered_for_streams.leave();
+        _ = r.script_streams.endAll(isolate);
+    };
+    ffi.v8_Isolate_CloseForegroundTasks(isolate);
     const allocator = if (record) |r| r.allocator else allocatorOf(isolate);
     const shadow_realms = if (record) |r| r.shadow_realms else null;
     const pattern_matcher = if (record) |r| r.pattern_matcher else null;

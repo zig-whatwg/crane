@@ -4,6 +4,7 @@
     {"page": "memory/idle.html", "kind": "idle", "settle_ms": 3000, "timeout_s": 120, "workloads": ["memory.idle-page"]},
     {"page": "workloads/overhead.html", "kind": "timed", "timeout_s": 120, "workloads": ["overhead.empty"]},
     {"page": "workloads/attributes.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.create-element", "dom.getter-loop", "dom.setter-loop", "dom.method-loop", "dom.event-ctor", "dom.event-ctor-dict", "dom.set-get-attribute", "dom.class-list"]},
+    {"page": "workloads/document-reads.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.document-read", "dom.document-body", "dom.document-get-element-by-id", "dom.document-get-element-by-id-hoisted", "dom.window-location", "dom.self-read", "dom.document-named-item", "dom.document-named-miss", "dom.document-named-shadow"]},
     {"page": "workloads/tree.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.build-tree", "dom.insert-remove", "dom.text-content", "dom.clone-node"]},
     {"page": "workloads/query.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.query-selector", "dom.query-selector-all", "dom.matches", "dom.get-elements-by-class"]},
     {"page": "workloads/query-lookups-small.html", "kind": "timed", "timeout_s": 600, "workloads": ["query.get-element-by-id-hit-small", "query.get-element-by-id-miss-small", "query.get-element-by-id-renamed-small", "query.get-elements-by-tag-live-small", "query.get-elements-by-name-small", "query.get-elements-by-name-mutated-small", "query.closest-hit-small", "query.closest-miss-small"]},

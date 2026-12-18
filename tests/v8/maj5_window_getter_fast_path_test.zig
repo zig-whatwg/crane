@@ -176,6 +176,13 @@ const own_reads_result = "true,true,true,true,true,true,true,true";
 /// page.
 const parent_reads = "[w.self === w, w.window === w, w.frames === w].join()";
 
+/// The parent's calls of the frame's getters: their own steps, run on the
+/// frame's WindowProxy (a property read never runs them since lane docfast1:
+/// V8 reads the value the realm keeps on its global).
+const parent_getter_calls =
+    \\['self', 'window', 'frames'].map((name) => Object.getOwnPropertyDescriptor(w, name).get.call(w) === w).join()
+;
+
 test "self, window and frames on their own global answer the realm's WindowProxy, with no report while access is not monitored" {
     var scope = runtime.BrowserScope.init(std.heap.c_allocator);
     defer scope.deinit();
@@ -201,7 +208,12 @@ test "once the Browser monitors access, the parent's reads are reported each onc
     defer pair.close();
     host.calls.clearRetainingCapacity();
     scope.window_access_monitored.store(true, .monotonic);
+    // A read is not reported: V8 reads the cached value without the getter,
+    // as Blink's [CachedAccessor=kWindowProxy] does ([ruling docfast1-4] D4).
     try expectEval(pair.page, parent_reads, "true,true,true");
+    try expectReported(&host, pair.page, pair.frameWindow(), "");
+    // A call of each getter runs its steps, and reports once.
+    try expectEval(pair.page, parent_getter_calls, "true,true,true");
     try expectReported(&host, pair.page, pair.frameWindow(), "self,window,frames");
     try expectEval(pair.frame.?, own_reads, own_reads_result);
     try expectEval(pair.page, own_reads, own_reads_result);
@@ -273,5 +285,7 @@ test "a destroyed frame's WindowProxy, read from its parent" {
     host.calls.clearRetainingCapacity();
     scope.window_access_monitored.store(true, .monotonic);
     try expectEval(pair.page, reads, "true,true,true,true,true");
-    try expectReported(&host, pair.page, frame_window, "self,window,frames,self,self");
+    // The three reads are the cached accessors' - no getter runs, no report
+    // ([ruling docfast1-4] D4) - and the two calls of the getter report.
+    try expectReported(&host, pair.page, frame_window, "self,self");
 }

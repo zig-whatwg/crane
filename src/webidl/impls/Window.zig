@@ -1358,6 +1358,14 @@ pub fn setDocument(instance: *runtime.Instance, document: *runtime.Instance) voi
     if (internal.browsing_context.getActiveWindow() == @as(?*anyopaque, @ptrCast(instance))) {
         internal.browsing_context.setActiveDocument(@ptrCast(document), @ptrCast(instance));
     }
+    // The engine's realms of this Window read `document` without its getter
+    // (lane docfast1, GitHub #556: Blink's [CachedAccessor=kWindowDocument],
+    // updated by LocalWindowProxy::UpdateDocumentProperty): each now reads
+    // this one - the initial about:blank's replacement included.
+    engine.windowDocumentChanged(instance) catch |err| {
+        // Only memory: the engine tries again before the realm's next script.
+        log.warn("the Window's realms read their new document from their next script on: {s}", .{@errorName(err)});
+    };
 }
 
 /// Get the WindowProxy for this window

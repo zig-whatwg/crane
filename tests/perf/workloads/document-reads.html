@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Reading document and the Window's attributes</title>
+<!-- The global's and the Document's read paths (GitHub #556, #559; lane docfast1): reading `document`
+     itself, a Document attribute and method through it, a Window attribute through `window`, `self`,
+     and the Document's named properties - a named item, a name no element has, and a named item that
+     shadows a Document attribute ([LegacyOverrideBuiltIns]). Each loop goes round 16 ids or names so
+     no engine can hoist the read out of it, and folds what it read into `this.sink`. The page's
+     <form name="cookie"> makes `document.cookie` that form here (HTML 3.1.7, a Document's named
+     properties shadow its built-ins): no row reads the cookie. -->
+<script src="../harness.js"></script>
+<body>
+<div id="host"></div>
+<form name="namedform"></form>
+<img name="namedimage">
+<form name="cookie"></form>
+<script>
+(() => {
+  const host = document.getElementById('host');
+  for (let i = 0; i < 16; i++) {
+    const e = document.createElement('div');
+    e.id = 'r' + i;
+    host.append(e);
+  }
+})();
+const ids = []; for (let i = 0; i < 16; i++) ids.push('r' + i);
+perf.add('dom.document-read', {
+  ops: 500000,
+  run(n) { let k = 0; for (let i = 0; i < n; i++) if (document !== null) k++; this.sink = k; },
+});
+perf.add('dom.document-body', {
+  ops: 500000,
+  run(n) { const d = document; let k = 0; for (let i = 0; i < n; i++) if (d.body !== null) k++; this.sink = k; },
+});
+perf.add('dom.document-get-element-by-id', {
+  ops: 200000,
+  run(n) { let k = 0; for (let i = 0; i < n; i++) if (document.getElementById(ids[i & 15]) !== null) k++; this.sink = k; },
+});
+perf.add('dom.document-get-element-by-id-hoisted', {
+  ops: 200000,
+  run(n) { const d = document; let k = 0; for (let i = 0; i < n; i++) if (d.getElementById(ids[i & 15]) !== null) k++; this.sink = k; },
+});
+perf.add('dom.window-location', {
+  ops: 500000,
+  run(n) { let k = 0; for (let i = 0; i < n; i++) if (window.location !== null) k++; this.sink = k; },
+});
+perf.add('dom.self-read', {
+  ops: 500000,
+  run(n) { let k = 0; for (let i = 0; i < n; i++) if (self !== null) k++; this.sink = k; },
+});
+perf.add('dom.document-named-item', {
+  ops: 200000,
+  run(n) { const d = document; let k = 0; for (let i = 0; i < n; i++) if ((i & 1 ? d.namedform : d.namedimage) !== undefined) k++; this.sink = k; },
+});
+perf.add('dom.document-named-miss', {
+  ops: 200000,
+  run(n) { const d = document; let k = 0; for (let i = 0; i < n; i++) if ((i & 1 ? d.notNamedA : d.notNamedB) === undefined) k++; this.sink = k; },
+});
+perf.add('dom.document-named-shadow', {
+  ops: 200000,
+  run(n) { const d = document; let k = 0; for (let i = 0; i < n; i++) if (d.cookie !== undefined) k++; this.sink = k; },
+});
+</script>
