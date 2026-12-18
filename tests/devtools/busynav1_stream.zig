@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const give_up = @import("give_up");
+const BrowserHost = @import("browser").BrowserHost;
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("busynav1_site.zig");
 
@@ -16,6 +17,22 @@ const site_mod = @import("busynav1_site.zig");
 /// give-up, far past any host's stall, never a claim about how long anything
 /// takes.
 pub const guard_ms: u64 = 30_000;
+
+/// The busynav1 tests' host calls give up on a Browser that STOPPED, not on
+/// one a starved host makes slow (GH #616): a call waits while the
+/// Browser's thread is runnable or uses CPU, fails once it has done neither
+/// for `guard_ms`, and fails at give_up.host_call_limit_ms in all. A busy
+/// page's one rendering update can take most of a minute of wall time at
+/// background QoS (lane flk613's census), so the call's own `timeout_ms`,
+/// real time, is not this file's give-up.
+pub fn giveUpWhenStopped(host: *BrowserHost) void {
+    host.test_give_up = .{ .read = readThread, .quiet_ms = guard_ms, .limit_ms = give_up.host_call_limit_ms };
+}
+
+fn readThread(tid: u64) ?BrowserHost.TestThreadState {
+    const state = give_up.threadState(tid) orelse return null;
+    return .{ .cpu = state.cpu, .runnable = state.runnable };
+}
 
 pub fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
