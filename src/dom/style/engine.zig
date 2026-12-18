@@ -379,6 +379,16 @@ pub const StyleEngine = struct {
         /// exists. A test reads it
         /// (tests/html/load119_ancestor_filter_walk_test.zig).
         ancestor_filter_pushes: usize = 0,
+        /// Debug builds (GitHub #557): the checks of the active sheets
+        /// (`ensureActive`) while this Rare exists. A test reads it
+        /// (tests/html/mdperf1_dump_style_filter_test.zig): a dump's reader
+        /// checks once, not once per read.
+        active_checks: usize = 0,
+        /// Debug builds (GitHub #557): the flat-tree lineage entries the
+        /// reads walked (`resolvedStyleWith`) while this Rare exists. A test
+        /// reads it: a dump's reader walks each read from the nearest
+        /// ancestor it read.
+        lineage_entries: usize = 0,
         /// Debug builds (GitHub #436): the freshness checks of the active
         /// sheets that compared each sheet's contents version
         /// (`contentsFresh`), while this Rare exists. A test reads it
@@ -1139,6 +1149,9 @@ pub const StyleEngine = struct {
 
     /// The active sheets, rebuilt first if anything they depend on moved.
     fn ensureActive(self: *StyleEngine, document: *runtime.Instance) Error!*Active {
+        if (builtin.mode == .debug) if (self.rare) |rare| {
+            rare.active_checks += 1;
+        };
         try self.observeEnvironment(hooks.environmentRevision(document));
         try self.observeTopLayer(@import("../top_layer.zig").revisionOf(document));
         try self.observeFocusVisible(@import("../focus_matching.zig").focusVisibleRevision(document));
@@ -2305,6 +2318,9 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
     while (i > 0) {
         i -= 1;
         const entry = lineage.items[i];
+        if (builtin.mode == .debug) if (engine.rare) |rare| {
+            rare.lineage_entries += 1;
+        };
         const e = instanceOf(entry.node) orelse return null;
         const state = element_style.of(e) orelse return null;
         // The walk's filter holds the ancestors of the element it visits,

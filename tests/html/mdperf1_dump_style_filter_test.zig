@@ -61,10 +61,32 @@ const Page = struct {
     }
 
     fn rejections(self: *Page) !usize {
+        return (try self.counts()).rejections;
+    }
+
+    /// The engine's debug counters a dump moves: the candidates the filter
+    /// rejected, the checks of the active sheets (`ensureActive`), and the
+    /// lineage entries the reads walked.
+    const Counts = struct { rejections: usize, active_checks: usize, lineage_entries: usize };
+
+    fn counts(self: *Page) !Counts {
         const document = self.browser.current_context.?.document_instance.?;
         const engine = dom.style.engine.engineOf(document) orelse return error.NoStyleEngine;
         const rare = engine.rare orelse return error.NoRareState;
-        return rare.ancestor_filter_rejections;
+        return .{ .rejections = rare.ancestor_filter_rejections, .active_checks = rare.active_checks, .lineage_entries = rare.lineage_entries };
+    }
+
+    /// The counters' moves over one dump, and its text.
+    fn dumpCounting(self: *Page, request: page_dump.Request) !struct { text: []u8, moved: Counts } {
+        const before = try self.counts();
+        var result = try page_dump.dumpTraversable(self.browser, self.browser.hostTraversableId().?, testing.allocator, request);
+        errdefer result.deinit(testing.allocator);
+        const after = try self.counts();
+        return .{ .text = result.text, .moved = .{
+            .rejections = after.rejections - before.rejections,
+            .active_checks = after.active_checks - before.active_checks,
+            .lineage_entries = after.lineage_entries - before.lineage_entries,
+        } };
     }
 
     /// The dump's text, and how many candidates the filter rejected while
@@ -109,4 +131,55 @@ test "the link dump reads each link's style with the ancestor filter" {
     try testing.expect(out.rejected >= 199);
     // The page record and 200 links.
     try testing.expectEqual(@as(usize, 201), std.mem.count(u8, out.text, "\n"));
+}
+
+// GitHub #557, the reads' own cost: with every style cached, 40% of a warm
+// get_page_markdown was setup that cannot change while a dump runs (it runs no
+// script) - each read checked the active sheets again (ensureActive: the
+// media values, the environment, the property registry) and rebuilt its
+// element's flat-tree lineage from the root. The reader prepares the first
+// once per dump and walks each read's lineage from the nearest ancestor it
+// already read.
+
+/// `depth` nested divs, 200 spans in the innermost.
+fn deepPage(comptime depth: usize) []const u8 {
+    comptime {
+        @setEvalBranchQuota(200_000);
+        var open: []const u8 = "";
+        var close: []const u8 = "";
+        for (0..depth) |_| {
+            open = open ++ "<div>";
+            close = close ++ "</div>";
+        }
+        var spans: []const u8 = "";
+        for (0..200) |_| spans = spans ++ "<span class=\"item\">x</span> ";
+        return "<!doctype html><head><style>.item { color: rgb(1, 2, 3) }</style>" ++
+            "<script>window.mql = matchMedia('all');</script></head><body>" ++ open ++ spans ++ close ++ "</body>";
+    }
+}
+
+test "a Markdown dump checks the active sheets once, not once per element it reads" {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    var page = try Page.open(comptime itemsPage("<span class=\"item\">x</span>"));
+    defer page.close();
+    const out = try page.dumpCounting(.{ .format = .markdown });
+    defer testing.allocator.free(out.text);
+    if (out.moved.active_checks > 2) std.debug.print("the Markdown dump: {d} checks of the active sheets\n", .{out.moved.active_checks});
+    // About 600 elements read; one check, when the dump's reader prepares.
+    try testing.expect(out.moved.active_checks <= 2);
+    try testing.expectEqual(@as(usize, 200), std.mem.count(u8, out.text, "x\n"));
+}
+
+test "a Markdown dump walks each read's lineage from the nearest ancestor it read, not from the root" {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    var page = try Page.open(comptime deepPage(40));
+    defer page.close();
+    const out = try page.dumpCounting(.{ .format = .markdown });
+    defer testing.allocator.free(out.text);
+    // html, body, 40 divs and 200 spans: 243 reads. From the root each span's
+    // lineage is 43 entries (about 9,500 in all); from its parent, one or two.
+    const reads = 243;
+    if (out.moved.lineage_entries > 3 * reads) std.debug.print("the Markdown dump: {d} lineage entries for {d} reads\n", .{ out.moved.lineage_entries, reads });
+    try testing.expect(out.moved.lineage_entries <= 3 * reads);
+    try testing.expectEqual(@as(usize, 200), std.mem.count(u8, out.text, "x"));
 }
