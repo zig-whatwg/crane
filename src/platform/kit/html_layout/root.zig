@@ -358,4 +358,5 @@ test {
     _ = replaced;
     _ = @import("layout_test.zig");
     _ = @import("incremental_test.zig");
+    _ = @import("inv1_pass_hooks_test.zig");
 }
