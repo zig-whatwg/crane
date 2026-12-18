@@ -1554,6 +1554,15 @@ pub const WrapperCache = struct {
     /// once, when the world realm is made, before its first wrap.
     world: bool = false,
 
+    /// The realm's cached `document` (lane docfast1: Window's cached
+    /// accessor) could not be pointed at its Window's Document - the wrapper
+    /// could not be made, for want of memory - so the next entry into any
+    /// realm of its agent tries again (realm_entry.enter, protocol_realms
+    /// `refreshStaleDocuments`): the agent's count of such realms, which this
+    /// cache adds one to while it is stale (AgentRecord.stale_document_caches,
+    /// which outlives every realm of the agent); null while it is not.
+    document_cache_stale: ?*u32 = null,
+
     /// Whether this cache is on its agent's live caches (`peers`).
     registered: bool = false,
     /// Its agent's live caches (`Caches`, on the agent's record), which it
@@ -2802,6 +2811,10 @@ pub const WrapperCache = struct {
         // trees' line - dom.refcount_teardown).
         if (self.mispredicted != 0 or (self.deaths != 0 and @import("dom").refcount.diagnosticsOn()))
             log.warn("wrapped instances: {d} wrapper(s) found dead by this cache's collections, {d} weak-handle record(s) taken out of the figure while their wrapper lived", .{ self.deaths, self.mispredicted });
+        // A stale cached `document` (lane docfast1) is no longer its agent's
+        // to point.
+        if (self.document_cache_stale) |count| count.* -|= 1;
+        self.document_cache_stale = null;
         self.unregister();
         self.cache.deinit();
         self.pending_before_wrap.deinit(self.allocator);
