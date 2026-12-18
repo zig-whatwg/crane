@@ -13,8 +13,9 @@
 //! provenance of §8.7.2. A function is one row of `functions`: its argument
 //! grammar and its "replace an arbitrary substitution function". var()
 //! (CSS Variables 1 §3), env() (CSS Environment Variables 1 §3), attr()
-//! (Values 5 §8.7), random-item() (Values 5 §9.2) and if() (Values 5 §8.3)
-//! are the rows today; inherit() joins the table the same way.
+//! (Values 5 §8.7), random-item() (Values 5 §9.2), if() (Values 5 §8.3),
+//! inherit() (Values 5 §8.6) and the <dashed-function> call of a custom
+//! function (CSS Mixins 1 §3, custom_functions.zig) are the rows.
 //!
 //! What a replacement reads from the element being styled comes through a
 //! `Host` the caller supplies (the cascade's Builder; a test host in the
@@ -92,6 +93,8 @@ pub const Id = enum {
     /// The UA style sheet's `-internal-auto-base(<auto>, <base>)`: HTML
     /// 15.5.16's base-appearance styles. UA sheets only (`user_agent_table`).
     internal_auto_base,
+    /// CSS Values 5 §8.6.
+    inherit,
     /// CSS Mixins 1 §3: a <dashed-function>, a call of a custom function -
     /// any function token whose name starts with two dashes
     /// (`isDashedFunctionName`), matched by that and never by `name()`.
@@ -105,6 +108,7 @@ pub const Id = enum {
             .@"if" => "if",
             .attr => "attr",
             .internal_auto_base => "-internal-auto-base",
+            .inherit => "inherit",
             // No function token is named this (`*` is no name code point).
             .dashed => "--*",
         };
@@ -147,6 +151,7 @@ pub const functions = [_]Function{
     .{ .id = .random_item, .arguments = randomItemArguments, .replace = replaceRandomItem },
     .{ .id = .@"if", .arguments = if_function.arguments, .replace = if_function.replace },
     .{ .id = .attr, .arguments = attr.arguments, .replace = attr.replace },
+    .{ .id = .inherit, .arguments = varArguments, .replace = replaceInherit },
     .{ .id = .dashed, .arguments = dashedArguments, .replace = replaceDashed },
 };
 
@@ -631,6 +636,50 @@ fn replaceVar(resolver: *Resolver, _: Node, args: []const []const Node) Error!Re
         return .{ .nodes = fallback.nodes, .tainted = tainted or fallback.tainted };
     };
     // §8.7.2: a var() whose value was tainted is tainted as a whole.
+    if (value.taint.len != 0) tainted = true;
+    const nodes = try parseLimited(resolver.allocator, value.text, max_substituted_nodes);
+    return .{ .nodes = nodes, .tainted = tainted };
+}
+
+// ============================================================================
+// inherit() - CSS Values 5 §8.6
+// ============================================================================
+
+/// "To replace an inherit() function, given a list of arguments" (its
+/// argument grammar, `<inherit-args> = inherit( <declaration-value>,
+/// <declaration-value>? )`, is var()'s: `varArguments`). The inherited value
+/// comes from Host.parent_custom_value: the element's parent's computed value
+/// (the initial value at the root), or in a custom function the parent stack
+/// frame's (CSS Mixins 1 §3.1; Blink StyleCascade::ResolveInheritInto reads
+/// function_context->parent).
+fn replaceInherit(resolver: *Resolver, _: Node, args: []const []const Node) Error!Replacement {
+    // 1. "Substitute arbitrary substitution functions in the first
+    // <declaration-value> of arguments, then parse it as a
+    // <custom-property-name>."
+    var result: ?Computed = null;
+    var tainted = false;
+    if (resolver.substituteWithTaint(args[0], false)) |name_argument| {
+        if (name_argument.tainted) tainted = true;
+        const rendered = try render(resolver.allocator, name_argument.nodes);
+        // 2. "If parsing returned a <custom-property-name>, and the inherited
+        // value of that custom property on the element does not contain the
+        // guaranteed-invalid value, return that inherited value."
+        if (try customPropertyName(resolver.allocator, rendered.text)) |name| {
+            if (resolver.host.parent_custom_value) |lookup| result = try lookup(resolver.host.context, name);
+        }
+    } else |err| switch (err) {
+        error.Invalid => {},
+        else => |e| return e,
+    }
+    const value = result orelse {
+        // 3. "Otherwise, if a second <declaration-value>? was passed in
+        // arguments, substitute arbitrary substitution functions in that
+        // argument, and return the result." 4. "Otherwise, return the
+        // guaranteed-invalid value."
+        if (args.len < 2) return error.Invalid;
+        const fallback = try resolver.substituteWithTaint(args[1], false);
+        return .{ .nodes = fallback.nodes, .tainted = tainted or fallback.tainted };
+    };
     if (value.taint.len != 0) tainted = true;
     const nodes = try parseLimited(resolver.allocator, value.text, max_substituted_nodes);
     return .{ .nodes = nodes, .tainted = tainted };
