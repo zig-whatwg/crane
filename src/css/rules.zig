@@ -164,9 +164,12 @@ pub fn isPageMarginRule(name: []const u8) bool {
 /// values nested 10,000 deep.
 pub const max_nested_blocks = 75;
 
-/// The at-rules whose block is a list of rules.
+/// The at-rules whose block is a list of rules - and runs of declarations
+/// between them, which the DOM rule model keeps where its grammar allows
+/// (CSS Mixins 1 §2.1.2: an @function body is declarations and
+/// conditional group rules, every run a CSSFunctionDeclarations).
 fn isGroupRule(name: []const u8) bool {
-    for ([_][]const u8{ "media", "supports", "layer", "container", "scope", "starting-style", "document", "-moz-document", "keyframes", "-webkit-keyframes" }) |group| {
+    for ([_][]const u8{ "media", "supports", "layer", "container", "scope", "starting-style", "document", "-moz-document", "keyframes", "-webkit-keyframes", "function" }) |group| {
         if (std.mem.eql(u8, name, group)) return true;
     }
     return false;
@@ -569,7 +572,10 @@ const Parser = struct {
         // Conditional 5 sections 6 and 9.1: general-enclosed and custom
         // style features keep authored source. Token payloads cannot
         // recover function/url starts, so bound it by stream positions.
-        const authored_prelude = std.mem.eql(u8, name, "container");
+        // CSS Mixins 1 §2.1: the @function prelude is parsed from its
+        // tokens as written (escapes and whitespace decide its grammar:
+        // `--foo (` is no function token).
+        const authored_prelude = std.mem.eql(u8, name, "container") or std.mem.eql(u8, name, "function");
         // (A parse that observes has peeked the prelude's first token.)
         const prelude_start: usize = if (self.peeked) |t| self.offsetOf(t) else self.tokens.pos;
         var prelude_end = prelude_start;

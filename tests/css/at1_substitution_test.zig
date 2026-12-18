@@ -28,13 +28,13 @@ const Host = struct {
         if (std.mem.eql(u8, name, "--extra")) return .{ .text = "data-n, 1px, 2px" };
         return null;
     }
-    fn wouldCycle(context: *anyopaque, kind: sub.GuardKind, name: []const u8) bool {
+    fn wouldCycle(context: *anyopaque, kind: sub.GuardKind, name: []const u8, _: usize) bool {
         std.debug.assert(kind == .attribute);
         const self: *Host = @ptrCast(@alignCast(context));
         for (self.guards.items) |g| if (std.mem.eql(u8, g.key, name)) return true;
         return false;
     }
-    fn guard(context: *anyopaque, kind: sub.GuardKind, name: []const u8) Allocator.Error!usize {
+    fn guard(context: *anyopaque, kind: sub.GuardKind, name: []const u8, _: usize) Allocator.Error!usize {
         std.debug.assert(kind == .attribute);
         const self: *Host = @ptrCast(@alignCast(context));
         const key = try self.allocator.dupe(u8, name);

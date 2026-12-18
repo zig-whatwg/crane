@@ -215,12 +215,13 @@ pub fn installHooks() void {
 /// Protocol 6.9 invalidateLayout for a laid-out document's change
 /// (dom.layout_source.changed, through dom.style.hooks): its Browser's layout lays out what the
 /// change reaches at its next read (GitHub #547).
-fn layoutChanged(document: *runtime.Instance, node: *runtime.Instance, reason: platform.InvalidationReason) void {
+fn layoutChanged(document: *runtime.Instance, node: *runtime.Instance, reason: platform.InvalidationReason, child: ?*runtime.Instance) void {
     if (platform.capabilities.layout == .unsupported) {
         return;
     } else {
         const browser = of(document.ctx) orelse return;
-        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(node), reason);
+        const child_id: platform.LayoutNode = if (child) |c| dom.layout_source.nodeId(c) else .none;
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(node), reason, child_id);
     }
 }
 

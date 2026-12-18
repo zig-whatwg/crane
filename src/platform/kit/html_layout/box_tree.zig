@@ -189,7 +189,18 @@ pub const Flags = packed struct(u16) {
     /// Its last layout met floats in the formatting context it shares
     /// with its parent: where they were placed it (block.cacheHit).
     beside_floats: bool = false,
-    _: u4 = 0,
+    /// Its level (its children) holds an in-flow block-level box: a block,
+    /// or an anonymous block around an inline run. Exact: set where a level
+    /// is fixed up (`Builder.fixupLevel`) and kept by every change made in
+    /// place (incremental.zig's attach and detach) - a collapsible white
+    /// space run inserted into such a level has no box (CSS 2 9.2.1.1).
+    level_block: bool = false,
+    /// Its level holds inline-level flow content: in-flow inline-level
+    /// children, or anonymous blocks around them. May say yes when there is
+    /// none any more (a removal leaves it set): what reads it then takes the
+    /// slow path, never a wrong one.
+    level_inline: bool = false,
+    _: u2 = 0,
 };
 
 pub const Box = struct {
@@ -319,6 +330,16 @@ pub const Tree = struct {
     root: Index = none,
     /// Each node's box.
     by_node: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
+    /// Each display: contents element generated, by id: the node whose box's
+    /// level holds its children's boxes (`levelNode`). A removal read lazily
+    /// finds them through it - by the read, the element may be freed and its
+    /// children moved (incremental.zig `removed`; GitHub #584). The node, not
+    /// the box: that box may be freed since and its slot another box's (an
+    /// anonymous block's, emptied when read as the level: fuzz seed
+    /// 0x22ce696a284c6eb7). An entry goes with the element's removal or a
+    /// whole layout; one left for an element no longer display: contents
+    /// costs a level generated again, never a wrong box.
+    contents: std.AutoArrayHashMapUnmanaged(u64, u64) = .empty,
     /// Each replaced box's natural size; an <input>'s or <textarea>'s
     /// size/cols/rows attribute in `width`/`height` when it has no natural
     /// size of its own (replaced.zig) - beside the boxes, which a replaced
@@ -335,6 +356,11 @@ pub const Tree = struct {
     /// the tree's life: what a test reads to see a change laid out only what
     /// it reached.
     layouts: u64 = 0,
+    /// How many source nodes box generation read (`Builder.childOf`: a
+    /// child's kind, its style, its box), over the tree's life: what a test
+    /// reads to see an insertion generate the inserted node alone, not its
+    /// parent's whole level (GitHub #584).
+    visits: u64 = 0,
 
     /// Frees the lists (`allocator` made them).
     pub fn deinit(self: *Tree, allocator: Allocator) void {
@@ -343,6 +369,7 @@ pub const Tree = struct {
         self.free.deinit(allocator);
         self.fragments.deinit(allocator);
         self.by_node.deinit(allocator);
+        self.contents.deinit(allocator);
         self.positioned.deinit(allocator);
         self.styles.deinit(allocator);
         if (self.paint_order) |order| allocator.free(order);
@@ -362,6 +389,7 @@ pub const Tree = struct {
         self.fragments.clearRetainingCapacity();
         self.fragment_garbage = 0;
         self.by_node.clearRetainingCapacity();
+        self.contents.clearRetainingCapacity();
         self.positioned.clearRetainingCapacity();
         self.invalidatePaintOrder(allocator);
         self.root = none;
@@ -373,6 +401,18 @@ pub const Tree = struct {
 
     pub fn of(self: *const Tree, node: LayoutNode) ?Index {
         return self.by_node.get(node.id);
+    }
+
+    /// The node whose box holds `index`'s level: `index`'s own, or past an
+    /// anonymous box (a customizable select's picker) its nearest
+    /// ancestor's; 0 for none.
+    pub fn levelNode(self: *const Tree, index: Index) u64 {
+        var at = index;
+        while (at != none) : (at = self.get(at).parent) {
+            const node = self.get(at).node;
+            if (node.id != 0) return node.id;
+        }
+        return 0;
     }
 
     pub fn fragmentsOf(self: *const Tree, box: *const Box) []platform.Rect {
@@ -421,6 +461,44 @@ pub const Tree = struct {
             self.get(p.last_child).next_sibling = child;
         }
         p.last_child = child;
+    }
+
+    /// Link `child` (unlinked) under `parent` right after `anchor`, one of
+    /// `parent`'s children - or first when `anchor` is `none`.
+    pub fn linkAfter(self: *Tree, parent: Index, anchor: Index, child: Index) void {
+        const p = self.get(parent);
+        const c = self.get(child);
+        c.parent = parent;
+        if (anchor == none) {
+            c.next_sibling = p.first_child;
+            p.first_child = child;
+            if (p.last_child == none) p.last_child = child;
+            return;
+        }
+        const a = self.get(anchor);
+        c.next_sibling = a.next_sibling;
+        a.next_sibling = child;
+        if (p.last_child == anchor) p.last_child = child;
+    }
+
+    /// Take `child` out of its parent's children (a walk of them: the list
+    /// is singly linked - a box is 224 bytes, and a back link would make it
+    /// 232). Answers the child before it, `none` when it was first.
+    pub fn unlink(self: *Tree, child: Index) Index {
+        const parent = self.get(child).parent;
+        const p = self.get(parent);
+        var before: Index = none;
+        var at = p.first_child;
+        while (at != child) {
+            before = at;
+            at = self.get(at).next_sibling;
+        }
+        const next = self.get(child).next_sibling;
+        if (before == none) p.first_child = next else self.get(before).next_sibling = next;
+        if (p.last_child == child) p.last_child = before;
+        self.get(child).next_sibling = none;
+        self.get(child).parent = none;
+        return before;
     }
 
     /// Free `index` and its subtree: their styles released, their natural
@@ -829,8 +907,9 @@ pub const Builder = struct {
         for (try self.reader.children(node)) |child| try self.childOf(parent, child, parent_style);
     }
 
-    /// The boxes of flat-tree child `child`, under `parent`.
-    fn childOf(self: *Builder, parent: Index, child: LayoutNode, parent_style: *const LayoutStyle) Allocator.Error!void {
+    /// The boxes of flat-tree child `child`, appended under `parent`.
+    pub fn childOf(self: *Builder, parent: Index, child: LayoutNode, parent_style: *const LayoutStyle) Allocator.Error!void {
+        self.tree.visits += 1;
         switch (self.reader.kind(child)) {
             .text => {
                 if (self.reader.text(child).len == 0) return;
@@ -853,7 +932,10 @@ pub const Builder = struct {
                     },
                     .contents => {
                         defer self.tree.styles.release(self.allocator, style);
-                        if (kind == .element) try self.childrenOf(parent, child, style);
+                        if (kind == .element) {
+                            try self.tree.contents.put(self.allocator, child.id, self.tree.levelNode(parent));
+                            try self.childrenOf(parent, child, style);
+                        }
                         return;
                     },
                     else => {},
@@ -969,12 +1051,40 @@ pub const Builder = struct {
             if (promote != box.flags.promoted) moved = true;
             box.flags.promoted = promote;
             box.kind = if (promote) .block else .inline_box;
-            if (!promote) return moved;
+            if (!promote) {
+                setLevelShape(tree, index);
+                return moved;
+            }
         }
         if (box.kind == .atomic_inline or box.kind == .block or box.kind == .anonymous_block) {
             if (has_block and has_inline) try self.wrapInlineRuns(index);
         }
+        setLevelShape(tree, index);
         return moved;
+    }
+
+    /// `index`'s level flags (`Flags.level_block`, `level_inline`) from its
+    /// children as they are: after its inline runs were wrapped, so a run of
+    /// white space that was dropped counts for nothing.
+    fn setLevelShape(tree: *Tree, index: Index) void {
+        var block_level = false;
+        var inline_level = false;
+        var it = tree.children(index);
+        while (it.next()) |child| {
+            const c = tree.get(child);
+            if (!c.inFlow()) continue;
+            if (c.kind == .anonymous_block and c.node.id == 0) {
+                block_level = true;
+                inline_level = true;
+            } else if (c.isBlockLevel()) {
+                block_level = true;
+            } else {
+                inline_level = true;
+            }
+        }
+        const box = tree.get(index);
+        box.flags.level_block = block_level;
+        box.flags.level_inline = inline_level;
     }
 
     /// Wrap each run of inline-level children of `index` (and the

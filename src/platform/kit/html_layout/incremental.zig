@@ -68,10 +68,11 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
     // The reports, in order; reading a style again may report more (a
     // resolution whose values its children inherit moved: `.inherited`),
     // read in the same pass.
+    try pass.planChildChanges();
     var i: usize = 0;
     while (i < doc.reports.items.len) : (i += 1) {
         if (doc.reports_overflowed) return error.Whole;
-        try pass.process(doc.reports.items[i]);
+        try pass.process(doc.reports.items[i], i);
     }
     try pass.layOutRoots();
     try block.layoutPositioned(&pass.ctx);
@@ -94,15 +95,35 @@ const Pass = struct {
     /// again: once each.
     checked: std.AutoHashMapUnmanaged(u64, void) = .empty,
     paint_order_stale: bool = false,
+    /// For each report there was when the pass began: whether it is an
+    /// insertion or removal read one child at a time (`planChildChanges`).
+    alone: []const bool = &.{},
 
-    fn process(self: *Pass, report: root_mod.Report) Error!void {
+    fn process(self: *Pass, report: root_mod.Report, index: usize) Error!void {
         switch (report.reason) {
             .text => try self.textChanged(report.node),
             .tree => try self.childrenChanged(report.node),
+            // A child that makes no box (`.none`: neither an element nor a
+            // Text node, which the source never lists) changes no box. One
+            // that does is attached or detached alone when it is its level's
+            // only change in the batch; otherwise its parent's children are
+            // read as they are now, as a `.tree` report reads them.
+            .inserted => if (report.child.id == 0) {} else if (self.isAlone(index))
+                try self.inserted(report.node, report.child)
+            else
+                try self.childrenChanged(report.node),
+            .removed => if (report.child.id == 0) {} else if (self.isAlone(index))
+                try self.removed(report.node, report.child)
+            else
+                try self.childrenChanged(report.node),
             .style => try self.recheck(report.node),
             .attribute => try self.attributeChanged(report.node),
             .inherited => try self.inheritedChanged(report.node),
         }
+    }
+
+    fn isAlone(self: *const Pass, index: usize) bool {
+        return index < self.alone.len and self.alone[index];
     }
 
     // ------------------------------------------------------------------
@@ -167,6 +188,335 @@ const Pass = struct {
     fn attributeChanged(self: *Pass, node: LayoutNode) Error!void {
         const index = self.tree.of(node) orelse return;
         if (self.tree.get(index).flags.reads_attributes) try self.regenerate(index);
+    }
+
+    // ------------------------------------------------------------------
+    // One child inserted or removed (GitHub #584)
+    // ------------------------------------------------------------------
+    //
+    // The engines attach the one node: Blink builds the inserted node's
+    // LayoutObject alone (Node::AttachLayoutTree through LayoutTreeBuilder-
+    // ForElement / ForText, before the next layout object in the flat tree)
+    // and marks the container chain for layout; Gecko's
+    // nsCSSFrameConstructor::ContentRangeInserted constructs frames for the
+    // new content at its insertion point; WebKit's RenderTreeUpdater creates
+    // the renderer at RenderTreePosition's next sibling. Each falls back to
+    // rebuilding the parent's boxes when the insertion changes the structure
+    // around it (Gecko's WipeContainingBlock, Blink's reattach). Crane's: a
+    // child that makes no box changes nothing (an empty Text node, a comment,
+    // display: none, collapsible white space between blocks - Blink's
+    // Text::TextLayoutObjectIsNeeded); one whose box goes into a level of
+    // blocks alone, or of inline content alone, is generated and linked
+    // after the box of the flat-tree sibling before it; anything that would
+    // add, split or merge an anonymous block, or promote an inline box to a
+    // block, generates the level again (`regenerateLevel`).
+    //
+    // Only for a level the batch changes once ([ruling geo7-5]). The engines
+    // attach and detach inside the DOM change, so the node, its siblings and
+    // the boxes agree when they do. Crane reads its reports at the next
+    // read, against the source as it is then, while the boxes still stand
+    // where the last layout left them for every node whose report is not
+    // read yet: with two changes to one level, the one read first finds the
+    // other's node where it no longer is (an anchor that moved since, a box
+    // that left, a sibling's box not made yet). So an insertion or removal
+    // is read alone only when no other child-list report of the batch
+    // changes its level and no other report names its child (a child moved
+    // is a removal and an insertion); every other one generates its parent's
+    // level again from the source as it is now - the path every child-list
+    // change took before #584 - which reads nothing the boxes say about the
+    // nodes that moved.
+
+    /// What a child-list report changes, as the pass begins: the box whose
+    /// level its child's boxes go into or come out of, or - when there is
+    /// none - the node it names (a box-less parent's report generates
+    /// nothing in place: it is read as the level of its nearest boxed
+    /// ancestor, from the source, `unboxedChanged`).
+    const Level = struct { box: Index = none, node: u64 = 0 };
+
+    /// Which of the batch's insertions and removals are read alone: one whose
+    /// level no other child-list report changes, and whose child no other
+    /// report names. Read once, before the first report - the boxes as the
+    /// last layout left them and the source as it is now (no report read in
+    /// the pass changes the source, and none it adds is a child-list one).
+    fn planChildChanges(self: *Pass) Error!void {
+        const reports = self.doc.reports.items;
+        const any = for (reports) |report| switch (report.reason) {
+            .inserted, .removed => if (report.child.id != 0) break true,
+            else => {},
+        } else false;
+        if (!any) return;
+        const levels = try self.scratch.alloc(Level, reports.len);
+        var changes: std.AutoHashMapUnmanaged(Level, u32) = .empty;
+        var named: std.AutoHashMapUnmanaged(u64, u32) = .empty;
+        for (reports, levels) |report, *level| {
+            level.* = switch (report.reason) {
+                .inserted => if (report.child.id == 0) .{} else self.insertionLevel(report),
+                .removed => if (report.child.id == 0) .{} else self.removalLevel(report),
+                .tree => self.levelOf(report.node),
+                else => .{},
+            };
+            if (level.box == none and level.node == 0) continue;
+            const count = try changes.getOrPut(self.scratch, level.*);
+            count.value_ptr.* = if (count.found_existing) count.value_ptr.* + 1 else 1;
+            if (report.reason == .tree) continue;
+            const times = try named.getOrPut(self.scratch, report.child.id);
+            times.value_ptr.* = if (times.found_existing) times.value_ptr.* + 1 else 1;
+        }
+        const alone = try self.scratch.alloc(bool, reports.len);
+        for (reports, levels, alone) |report, level, *one| one.* = switch (report.reason) {
+            .inserted, .removed => report.child.id != 0 and (changes.get(level) orelse 0) == 1 and (named.get(report.child.id) orelse 0) == 1,
+            else => false,
+        };
+        self.alone = alone;
+    }
+
+    /// The level an inserted child's boxes go into: its flat parent's (the
+    /// parent the report names when it is in no flat tree now).
+    fn insertionLevel(self: *Pass, report: root_mod.Report) Level {
+        const flat = self.reader.parent(report.child);
+        return self.levelOf(if (flat.id == 0) report.node else flat);
+    }
+
+    /// The level a removed child's boxes come out of: the one its box is in
+    /// (past an anonymous box), a display: contents child's children's
+    /// (`Tree.contents`), else its parent's.
+    fn removalLevel(self: *Pass, report: root_mod.Report) Level {
+        const tree = self.tree;
+        if (tree.of(report.child)) |boxed| {
+            const level = self.levelParent(boxed);
+            if (level != none) return .{ .box = level };
+        }
+        if (tree.contents.get(report.child.id)) |node| if (tree.of(.{ .id = node })) |level| return .{ .box = level };
+        return self.levelOf(report.node);
+    }
+
+    fn levelOf(self: *Pass, node: LayoutNode) Level {
+        if (self.tree.of(node)) |boxed| return .{ .box = boxed };
+        return .{ .node = node.id };
+    }
+
+    /// `child` was inserted into `parent`, the batch's only change to its
+    /// level (`planChildChanges`).
+    fn inserted(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
+        const reader = self.reader;
+        const kind = reader.kind(child);
+        switch (kind) {
+            .text, .element => {},
+            // A node the source no longer names: gone since, which its
+            // removal's report would say (that report names it too, so this
+            // one is not read alone) - a guard.
+            .none => return,
+            else => return self.childrenChanged(parent),
+        }
+        const flat = reader.parent(child);
+        // In no flat tree now: a shadow host's child no slot takes (a
+        // slot's report says if one does), or in a subtree taken out since
+        // (that removal's report frees what is there).
+        if (flat.id == 0) return;
+        if (flat.id == self.document.id) return error.Whole;
+        const tree = self.tree;
+        if (tree.of(child)) |existing| {
+            // Generated already: by a report before this one, which read the
+            // source as it is now.
+            if (tree.of(flat)) |at| if (self.levelParent(existing) == at) return;
+            return self.childrenChanged(flat);
+        }
+        const p = tree.of(flat) orelse {
+            // Its flat parent has no box: a display: contents one passes its
+            // children to its nearest boxed ancestor's level; any other
+            // makes none, or makes them with its own (its report).
+            if (try self.producesBoxes(flat)) return self.unboxedChanged(flat, .tree);
+            return;
+        };
+        const parent_box = tree.get(p);
+        if (parent_box.node_kind == .text) return;
+        // A replaced element's children, a hidden content's, a customizable
+        // select's, a block-in-inline's: the level as before.
+        if (parent_box.node_kind != .element or parent_box.replaced != .no or parent_box.style.content_visibility_hidden or parent_box.style.base_select or parent_box.flags.promoted)
+            return self.regenerateLevel(p, none, true);
+        const level_block = parent_box.flags.level_block;
+        const level_inline = parent_box.flags.level_inline;
+        // What box it makes: none, a block-level one or an inline-level one,
+        // in flow or not.
+        var block_level = false;
+        var in_flow = true;
+        if (kind == .text) {
+            const data = reader.text(child);
+            if (data.len == 0) return;
+            // White space alone between blocks: no box (CSS 2 9.2.1.1, CSS
+            // Text 3 4.1.1; box_tree.wrapInlineRuns drops the run).
+            if (level_block and !level_inline and collapsible(parent_box.style, data)) return;
+        } else {
+            var value: LayoutStyle = undefined;
+            if (!reader.style(child, &value)) return;
+            switch (value.display.box) {
+                .none => return,
+                // Its children are this level's.
+                .contents => return self.regenerateLevel(p, none, true),
+                else => {},
+            }
+            const box_kind, const out_of_flow = box_tree.Builder.kindOf(&value, .no, false);
+            in_flow = out_of_flow == .no;
+            block_level = box_kind == .block;
+        }
+        // A level of blocks and anonymous blocks: its runs move.
+        if (level_block and level_inline) return self.regenerateLevel(p, none, true);
+        if (in_flow) {
+            if (block_level) {
+                // Its inline content would be wrapped, or an inline box
+                // would hold a block (block-in-inline).
+                if (level_inline or parent_box.kind == .inline_box) return self.regenerateLevel(p, none, true);
+            } else if (level_block) {
+                // An anonymous block around it, and the white space beside it.
+                return self.regenerateLevel(p, none, true);
+            }
+        }
+        // Where: after the box of the nearest flat-tree sibling before it
+        // that has one.
+        const siblings = try reader.children(flat);
+        const index = position(siblings, child) orelse return self.regenerateLevel(p, none, true);
+        var anchor: Index = none;
+        var k = index;
+        while (k > 0) {
+            k -= 1;
+            const sibling = siblings[k];
+            if (tree.of(sibling)) |boxed| {
+                if (tree.get(boxed).parent != p) return self.regenerateLevel(p, none, true);
+                anchor = boxed;
+                break;
+            }
+            // A display: contents element's children have boxes in this
+            // level: after the last of them.
+            if (reader.kind(sibling) == .element) {
+                var value: LayoutStyle = undefined;
+                if (reader.style(sibling, &value) and value.display.box == .contents) return self.regenerateLevel(p, none, true);
+            }
+        }
+        self.paint_order_stale = true;
+        const last = tree.get(p).last_child;
+        var builder = self.builder;
+        builder.reusable = null;
+        try builder.childOf(p, child, tree.get(p).style);
+        const made = tree.get(p).last_child;
+        if (made == last) return;
+        // Appended: moved after its anchor.
+        if (anchor != last) {
+            tree.get(last).next_sibling = none;
+            tree.get(p).last_child = last;
+            tree.linkAfter(p, anchor, made);
+        }
+        try builder.fixup(made);
+        // An inline box that holds a block is laid out as one: its level's
+        // inline runs are wrapped.
+        if (tree.get(made).isBlockLevel() != block_level) return self.regenerateLevel(p, none, true);
+        if (in_flow) {
+            if (block_level) tree.get(p).flags.level_block = true else tree.get(p).flags.level_inline = true;
+        }
+        try self.markLayout(p);
+    }
+
+    /// `child` was taken out of `parent`, the batch's only change to its
+    /// level (`planChildChanges`). Read lazily: `child` may be freed by now,
+    /// its id naming nothing - its boxes are found by the id they were kept
+    /// under, never through the source.
+    fn removed(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
+        // The parent is what a renderer that keeps no boxes reads (`.tree`
+        // on it); the boxes kept say where the child's were.
+        _ = parent;
+        const tree = self.tree;
+        // The box it had at the last layout, in the level it left (its
+        // parent's, or past a display: contents parent its nearest boxed
+        // ancestor's): it goes. No report of the batch gave it another: it
+        // is in no flat tree now (put back anywhere, another report would
+        // name it), so none read it from the source.
+        if (tree.of(child)) |boxed| return self.detach(boxed);
+        // No box of its own: a display: contents element's children have
+        // theirs in the level it was generated into (`Tree.contents`), which
+        // is generated again; anything else made none (a Text node with no
+        // box, display: none, a node freed since that was neither). The
+        // level is found by its node: the box it had when the entry was made
+        // may be freed, and its slot another box's since.
+        const entry = tree.contents.fetchSwapRemove(child.id) orelse return;
+        const level = tree.of(.{ .id = entry.value }) orelse return;
+        if (tree.get(level).node_kind == .text) return;
+        return self.regenerateLevel(level, none, true);
+    }
+
+    /// Take box `index` out of its level, its subtree freed - or generate
+    /// the level again when its going changes the level's anonymous blocks.
+    fn detach(self: *Pass, index: Index) Error!void {
+        const tree = self.tree;
+        if (index == tree.root) return error.Whole;
+        const up = tree.get(index).parent;
+        if (up == none) return error.Whole;
+        const parent_box = tree.get(up);
+        // Inside an anonymous block: the run it was in may go.
+        if (parent_box.node.id == 0) {
+            const level = self.levelParent(index);
+            if (level == none) return error.Whole;
+            return self.regenerateLevel(level, none, true);
+        }
+        if (parent_box.node_kind != .element or parent_box.replaced != .no or parent_box.style.base_select or parent_box.flags.promoted)
+            return self.regenerateLevel(up, none, true);
+        const box = tree.get(index);
+        if (box.inFlow() and box.isBlockLevel()) {
+            // Between anonymous blocks, which merge; or the last block,
+            // whose going gives the white space beside it boxes.
+            if (parent_box.flags.level_inline or !self.otherBlock(up, index)) return self.regenerateLevel(up, none, true);
+        }
+        self.paint_order_stale = true;
+        _ = tree.unlink(index);
+        tree.freeSubtree(self.allocator, index);
+        try self.markLayout(up);
+    }
+
+    /// Whether box `index` stands for a node that has another box now: one
+    /// made in this pass where the node is now, while this one stands where
+    /// it was until the report of its leaving frees it (a node moved: its
+    /// new level generated first, or its new subtree attached first).
+    fn stale(self: *Pass, index: Index) bool {
+        const node = self.tree.get(index).node;
+        if (node.id == 0) return false;
+        const current = self.tree.of(node) orelse return true;
+        return current != index;
+    }
+
+    /// Whether `level` holds an in-flow block-level box besides `except`.
+    fn otherBlock(self: *Pass, level: Index, except: Index) bool {
+        const tree = self.tree;
+        var it = tree.children(level);
+        while (it.next()) |child| {
+            if (child == except) continue;
+            const c = tree.get(child);
+            if (c.inFlow() and c.isBlockLevel()) return true;
+        }
+        return false;
+    }
+
+    /// Where `child` is in `siblings`, looked for from both ends (an append
+    /// is last, a prepend first).
+    fn position(siblings: []const LayoutNode, child: LayoutNode) ?usize {
+        var front: usize = 0;
+        var back: usize = siblings.len;
+        while (front < back) {
+            if (siblings[front].id == child.id) return front;
+            back -= 1;
+            if (siblings[back].id == child.id) return back;
+            front += 1;
+        }
+        return null;
+    }
+
+    /// Whether text `data` under a box of `style` is white space that
+    /// collapses away (CSS Text 3 4.1.1), as box_tree's
+    /// collapsibleWhiteSpace reads a text box.
+    fn collapsible(style: *const LayoutStyle, data: []const u8) bool {
+        if (style.white_space_collapse != .collapse) return false;
+        for (data) |c| switch (c) {
+            ' ', '\t', '\n', '\r', 0x0c => {},
+            else => return false,
+        };
+        return true;
     }
 
     /// An element's style changed in a value its children inherit or read:
@@ -340,8 +690,17 @@ const Pass = struct {
                     switch (value.display.box) {
                         .none => {
                             // None now, display: contents before: its
-                            // children's boxes (at the ancestor's level) go.
-                            if (last and try self.boxesUnder(link)) return self.regenerateLevel(ancestor, none, true);
+                            // children's boxes go. They are in the level it
+                            // was generated into (`Tree.contents`), read from
+                            // the entry kept for it - a child removed in this
+                            // batch is no longer among its children, and
+                            // still has its box there (GitHub #606) - or, with
+                            // no entry, found through its children.
+                            if (!last) return;
+                            if (self.tree.contents.fetchSwapRemove(link.id)) |entry| {
+                                if (self.tree.of(.{ .id = entry.value })) |level| return self.regenerateLevel(level, none, true);
+                            }
+                            if (try self.boxesUnder(link)) return self.regenerateLevel(ancestor, none, true);
                             return;
                         },
                         .contents => {
@@ -494,6 +853,14 @@ const Pass = struct {
         const box = tree.get(index).*;
         const node = box.node;
         const style = box.style;
+        // A box whose node has another now (`stale`): it stands where its
+        // node was, and the report of the node's leaving frees it -
+        // generating its level from the source would give the node's
+        // children a second box each, and the box map would follow them
+        // into a subtree about to go. A removal read alone reaches one: the
+        // removed child's box is under a node an insertion read before it
+        // gave a new box (the node moved into the inserted subtree).
+        if (self.stale(index)) return;
         if (box.replaced != .no) return self.markLayout(index);
         // The level's old boxes, anonymous blocks taken apart.
         var old: std.ArrayList(Index) = .empty;
@@ -518,6 +885,16 @@ const Pass = struct {
         if (can_reuse) for (old.items) |child| {
             const c = tree.get(child);
             if (c.node_kind != .element or child == exclude) continue;
+            // A box whose node has a newer one (`stale`) is never linked
+            // again: the newer box was generated from the source as it is
+            // now, and linking the old one would leave the map on the newer
+            // box, freed with the subtree it is in (GitHub #606). The source
+            // can ask for it: a node moved out of a display: contents child
+            // of this level into an element this level makes again keeps its
+            // last box here, while a report read earlier gave it a new one in
+            // that element - and the builder offers this level's boxes to
+            // the new element's children too.
+            if (self.stale(child)) continue;
             try reusable.put(self.scratch, c.node.id, child);
             try parents.put(self.scratch, child, c.parent);
         };
@@ -552,7 +929,9 @@ const Pass = struct {
         // The old boxes not linked again: freed with their subtrees.
         for (old.items) |child| {
             const kept = if (tree.get(child).node_kind == .element) blk: {
-                if (!can_reuse or child == exclude) break :blk false;
+                // Never offered (`exclude`, a box whose node has a newer
+                // one): freed.
+                if (!can_reuse or !parents.contains(child)) break :blk false;
                 break :blk !reusable.contains(tree.get(child).node.id);
             } else false;
             if (kept) continue;
