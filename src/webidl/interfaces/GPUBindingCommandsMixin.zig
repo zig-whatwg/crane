@@ -79,7 +79,7 @@ pub const GPUBindingCommandsMixin = struct {
         return try GPUBindingCommandsMixinImpl.call_setImmediates(instance, rangeOffset, data, dataOffset, dataSize);
     }
 
-    pub fn call_setBindGroup(instance: *runtime.Instance, index: GPUIndex32, bindGroup: ?*runtime.Instance, dynamicOffsets: webidl.Opt(runtime.JSValue)) anyerror!void {
+    pub fn call_setBindGroup(instance: *runtime.Instance, index: GPUIndex32, bindGroup: ?*runtime.Instance, dynamicOffsets: webidl.Opt([]const GPUBufferDynamicOffset)) anyerror!void {
         if (comptime !implemented.call_setBindGroup) @compileError("GPUBindingCommandsMixinImpl declares no call_setBindGroup: GPUBindingCommandsMixin.setBindGroup is not implemented");
 
         return try GPUBindingCommandsMixinImpl.call_setBindGroup(instance, index, bindGroup, dynamicOffsets);
@@ -102,6 +102,12 @@ pub const GPUBindingCommandsMixin = struct {
             .{ .function = "call_setBindGroup", .args = &.{ .{ .kinds = &.{.numeric} }, .{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "GPUBindGroup")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").GPUBindGroup.State) } else .other)}, .nullable = true }, .{ .kinds = &.{.sequence}, .optionality = .optional } } },
             .{ .function = "call_setBindGroup__1", .implemented = @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup__1"), .args = &.{ .{ .kinds = &.{.numeric} }, .{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "GPUBindGroup")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").GPUBindGroup.State) } else .other)}, .nullable = true }, .{ .kinds = &.{.{ .typed_array = "Uint32Array" }} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} } } },
         } },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_setBindGroup", 0b100 },
     };
 
     /// WebIDL interface types: the interface each interface-typed argument

@@ -1,53 +1,25 @@
-//! Implementation for CSSFunctionDescriptors interface
-
-const std = @import("std");
+//! CSS Mixins 1 §7.2: a CSSFunctionDeclarations run's descriptors. State
+//! and mutation are the generated CSSStyleDeclaration parent chain's; its
+//! block (the function context, css.declarations) takes only `result` and
+//! custom properties, at every entry point.
+//!
+//! Spec: https://drafts.csswg.org/css-mixins-1/#the-cssfunctiondeclarations-interface
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const CSSFunctionDescriptors = interfaces.CSSFunctionDescriptors;
+const webidl = @import("webidl");
 
-pub const State = CSSFunctionDescriptors.State;
-
-pub const ImplError = error{
-    NotImplemented,
-};
-
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
+pub const State = interfaces.CSSFunctionDescriptors.State;
 pub const InternalState = struct {};
+pub const ImplError = error{InvalidStateError};
 
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
-}
-
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
-}
-
-/// Getter for result
+/// result: the `result` descriptor's value, as getPropertyValue("result").
 pub fn get_result(instance: *runtime.Instance) anyerror!typedefs.CSSOMString {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.CSSStyleDeclaration.call_getPropertyValue(instance, runtime.DOMString.initInterned("result"));
 }
 
-/// Setter for result
+/// result = value ([LegacyNullToEmptyString]): setProperty("result",
+/// value), never important (Blink CSSFunctionDescriptors::setResult).
 pub fn set_result(instance: *runtime.Instance, value: typedefs.CSSOMString) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    return interfaces.CSSStyleDeclaration.call_setProperty(instance, runtime.DOMString.initInterned("result"), value, webidl.Opt(typedefs.CSSOMString).notPassed());
 }

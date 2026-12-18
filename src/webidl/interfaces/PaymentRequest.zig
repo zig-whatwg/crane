@@ -223,10 +223,14 @@ pub const PaymentRequest = struct {
 
     pub const constructor_required_arguments: usize = 2;
 
+    /// WebIDL sequence constructor arguments, converted in their place, never a
+    /// variadic (bit i = argument i).
+    pub const constructor_sequence_arguments: u32 = 0b1;
+
     /// WebIDL constructor
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
-    pub fn call_constructor(ctx: runtime.Context, methodData: runtime.JSValue, details: PaymentDetailsInit, options: webidl.Opt(PaymentOptions)) !*runtime.Instance {
+    pub fn call_constructor(ctx: runtime.Context, methodData: []const PaymentMethodData, details: PaymentDetailsInit, options: webidl.Opt(PaymentOptions)) !*runtime.Instance {
         if (comptime !implemented.call_constructor) @compileError("PaymentRequestImpl declares no call_constructor: PaymentRequest's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PaymentRequestImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing

@@ -538,6 +538,21 @@ fn bumpTreeVersion(counts: *DocumentCounts, mutated: Mutated, layout: LayoutChan
     renderingWatchFired(mutated);
 }
 
+/// `bumpTreeVersion` for an insertion (`.inserted`) or a removal
+/// (`.removed`) of `child` under `parent`: the layout is told both (GitHub
+/// #584: it attaches or detaches the child's boxes, not its parent's level).
+fn bumpTreeVersionChild(counts: *DocumentCounts, parent: *NodeBase, child: *NodeBase, layout: LayoutChange) void {
+    counts.version.tree +%= 1;
+    if (counts.version.layout_watch) layoutChildChanged(parent, child, layout);
+    if (!counts.version.rendering_watch) return;
+    counts.version.rendering_watch = false;
+    renderingWatchFired(.{ .node = parent });
+}
+
+noinline fn layoutChildChanged(parent: *NodeBase, child: *NodeBase, reason: LayoutChange) void {
+    @import("layout_source.zig").childChanged(parent, child, reason);
+}
+
 /// What a tree version move is to the platform's layout.
 const LayoutChange = @import("platform").InvalidationReason;
 
@@ -1145,7 +1160,7 @@ pub fn linkChild(node: *NodeBase, parent: *NodeBase) void {
     // document's either way.
     const reached: ?*NodeBase = if (holds != 0) walkAdd(null, parent, delta) else null;
     const document = if (reached) |r| countsAt(parent, r) else countsOfParent(parent);
-    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent }, .tree);
+    if (document) |counts| bumpTreeVersionChild(counts, parent, node, .inserted);
     // No longer a detached root of its document.
     const own_counts = if (!was_foreign) null else if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
     if (was_foreign) foreignRootLeft(own_counts, node.documentBase());
@@ -1233,7 +1248,7 @@ fn unlink(node: *NodeBase, held: bool) void {
     // they now belong, and before the audit looks at it (defers run last
     // first).
     defer if (held) holdRemovedRoot(node);
-    if (document) |counts| bumpTreeVersion(counts, .{ .node = parent }, .tree);
+    if (document) |counts| bumpTreeVersionChild(counts, parent, node, .removed);
     const tree_root = reached orelse return;
     if (foreign and tree_root.rc_flags.foreign and node.documentKey() == tree_root.documentKey()) return;
     adjustForeign(tree_root, -delta);

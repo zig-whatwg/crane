@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>innerText of a documentation page</title>
+<!-- A class on the root that every element's style reads (an ancestor
+     compound with a universal subject): toggling it makes the next read of
+     each element resolve its style again, as the first read after a load or
+     a style change does. Its declaration changes nothing innerText reads. -->
+<style>.restyled * { outline-offset: 0px }</style>
+<script src="../harness.js"></script>
+</head>
+<body>
+<script>
+// innerText of a whole page (HTML 3.2.7's rendered text collection, which reads
+// the computed style of every element it visits; GitHub #597): the body of the
+// documentation page of the load suite (load/docs.html, 113 KB; its script
+// highlights every code block, so about 7,250 elements). Setup makes this
+// document that page, as workloads/dump.html does.
+//
+//   style.inner-text-docs            body.innerText: the styles the first read
+//                                    resolved are read again
+//   style.inner-text-docs-restyled   the same, after the root's class flips
+//                                    before each read: every element's style is
+//                                    resolved again (the first read after a
+//                                    load or a style change)
+(function () {
+  'use strict';
+  let loaded = null;
+  // The documentation page, once per launch.
+  function loadDocs() {
+    loaded ??= (async () => {
+      const markup = await (await fetch('../load/docs.html', { cache: 'no-store' })).text();
+      const parsed = new DOMParser().parseFromString(markup, 'text/html');
+      const base = document.createElement('base');
+      base.href = new URL('../load/', location.href).href;
+      document.head.prepend(base);
+      const sheets = [];
+      for (const node of [...parsed.head.children]) {
+        if (node.localName === 'script' || node.localName === 'title' || node.localName === 'meta') continue;
+        const copy = document.importNode(node, true);
+        if (copy.localName === 'link') sheets.push(new Promise((resolve) => { copy.onload = copy.onerror = resolve; }));
+        document.head.appendChild(copy);
+      }
+      document.title = parsed.title;
+      const body = document.importNode(parsed.body, true);
+      for (const script of [...body.querySelectorAll('script')]) script.remove();
+      document.body.replaceWith(body);
+      await Promise.all(sheets);
+      // Its script, as the page's load runs it (a parsed script never runs).
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'docs.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('docs.js did not load'));
+        document.head.appendChild(script);
+      });
+    })();
+    return loaded;
+  }
+  perf.add('style.inner-text-docs', {
+    ops: 4,
+    setup: loadDocs,
+    run(n) { let k = 0; for (let i = 0; i < n; i++) k += document.body.innerText.length; this.sink = k; },
+  });
+  perf.add('style.inner-text-docs-restyled', {
+    ops: 1,
+    setup: loadDocs,
+    run(n) {
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        document.documentElement.classList.toggle('restyled');
+        k += document.body.innerText.length;
+      }
+      this.sink = k;
+    },
+  });
+})();
+</script>
+</body>
+</html>

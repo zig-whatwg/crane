@@ -3,7 +3,6 @@
 # resolving some (`-- --list` shows each, with the private declarations of its name). Never edited by hand.
 src/devtools/browser_side.zig 1
 src/devtools/dispatch.zig 2
-src/devtools/fetch_observer.zig 1
 src/devtools/host_bridge.zig 4
 src/devtools/page_session.zig 2
 src/html/execcommand/wrap.zig 1

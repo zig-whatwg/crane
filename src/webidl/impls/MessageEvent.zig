@@ -434,22 +434,22 @@ fn makePortsArray(instance: *runtime.Instance) !void {
 /// read of `type` a read of freed memory and the event's teardown a double
 /// free - four "Double free detected" per run of
 /// html/webappapis/scripting/events/messageevent-constructor.https.html.
-pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), data: webidl.Opt(runtime.JSValue), origin: webidl.Opt(runtime.USVString), lastEventId: webidl.Opt(runtime.DOMString), source: webidl.Opt(?typedefs.MessageEventSource), ports: webidl.Opt(runtime.JSValue)) anyerror!void {
+pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), data: webidl.Opt(runtime.JSValue), origin: webidl.Opt(runtime.USVString), lastEventId: webidl.Opt(runtime.DOMString), source: webidl.Opt(?typedefs.MessageEventSource), ports: webidl.Opt([]const *runtime.Instance)) anyerror!void {
     const allocator = instance.ctx.allocator;
     const state = instance.getState(State);
 
-    // `sequence<MessagePort> ports = []`, converted as WebIDL converts an
-    // argument - before the method's steps, so even for an event being
-    // dispatched: an iterable of MessagePort objects, null, a non-iterable
-    // or an item that is no MessagePort a TypeError (Chrome, Firefox and
-    // Safari: html/webappapis/scripting/events/messageevent-constructor.https.html).
+    // `sequence<MessagePort> ports = []`, converted by the binding in its
+    // place in the argument list (GitHub #505) - before the method's steps,
+    // so even for an event being dispatched: an iterable of MessagePort
+    // objects, null, a non-iterable or an item that is no MessagePort a
+    // TypeError (Chrome, Firefox and Safari:
+    // html/webappapis/scripting/events/messageevent-constructor.https.html).
+    // The event keeps a list of its own.
     var next_ports: []*runtime.Instance = &.{};
     errdefer if (next_ports.len > 0) allocator.free(next_ports);
-    if (ports.was_passed and ports.value != .undefined) {
-        const realm = engine.currentRealm() orelse instance.ctx;
-        const items = try engine.convertToSequenceOfPlatformObjects(realm, ports.value, allocator);
-        if (items.len == 0) allocator.free(items) else next_ports = items;
-        for (next_ports) |port| if (port.vtable != &interfaces.MessagePort.vtable) return error.TypeError;
+    if (ports.was_passed and ports.value.len > 0) {
+        for (ports.value) |port| if (port.vtable != &interfaces.MessagePort.vtable) return error.TypeError;
+        next_ports = try allocator.dupe(*runtime.Instance, ports.value);
     }
 
     // initEvent step 1: an event being dispatched is left as it is.

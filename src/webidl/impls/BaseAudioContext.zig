@@ -117,7 +117,7 @@ pub fn call_createDynamicsCompressor(instance: *runtime.Instance) anyerror!*runt
 }
 
 /// Operation: createPeriodicWave
-pub fn call_createPeriodicWave(instance: *runtime.Instance, real: runtime.JSValue, imag: runtime.JSValue, constraints: webidl.Opt(dictionaries.PeriodicWaveConstraints)) anyerror!*runtime.Instance {
+pub fn call_createPeriodicWave(instance: *runtime.Instance, real: []const f32, imag: []const f32, constraints: webidl.Opt(dictionaries.PeriodicWaveConstraints)) anyerror!*runtime.Instance {
     _ = instance;
     _ = real;
     _ = imag;
@@ -168,7 +168,7 @@ pub fn call_createAnalyser(instance: *runtime.Instance) anyerror!*runtime.Instan
 }
 
 /// Operation: createIIRFilter
-pub fn call_createIIRFilter(instance: *runtime.Instance, feedforward: runtime.JSValue, feedback: runtime.JSValue) anyerror!*runtime.Instance {
+pub fn call_createIIRFilter(instance: *runtime.Instance, feedforward: []const f64, feedback: []const f64) anyerror!*runtime.Instance {
     _ = instance;
     _ = feedforward;
     _ = feedback;

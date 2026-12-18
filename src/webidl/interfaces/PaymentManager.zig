@@ -175,11 +175,17 @@ pub const PaymentManager = struct {
         try PaymentManagerImpl.set_userHint(instance, value);
     }
 
-    pub fn call_enableDelegations(instance: *runtime.Instance, delegations: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_enableDelegations(instance: *runtime.Instance, delegations: []const PaymentDelegation) anyerror!runtime.JSValue {
         if (comptime !implemented.call_enableDelegations) @compileError("PaymentManagerImpl declares no call_enableDelegations: PaymentManager.enableDelegations is not implemented");
 
         return try PaymentManagerImpl.call_enableDelegations(instance, delegations);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_enableDelegations", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

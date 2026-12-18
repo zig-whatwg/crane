@@ -95,6 +95,11 @@ pub const Kind = enum {
     keyframes,
     keyframe,
     view_transition,
+    /// CSS Mixins 1 §2.1: an @function rule (CSSFunctionRule).
+    function,
+    /// CSS Mixins 1 §7.2: a run of declarations in an @function body
+    /// (CSSFunctionDeclarations).
+    function_declarations,
 
     /// CSSOM's CSSRule `type` constant for the kind ("new rule types ...
     /// return 0": the layer rules).
@@ -113,14 +118,14 @@ pub const Kind = enum {
             .namespace => 10,
             .supports => 12,
             .layer_block, .layer_statement, .font_palette_values, .starting_style => 0,
-            .position_try, .property, .nested_declarations, .container, .scope, .view_transition => 0,
+            .position_try, .property, .nested_declarations, .container, .scope, .view_transition, .function, .function_declarations => 0,
         };
     }
 
     /// Whether the kind's rules have child CSS rules.
     pub fn isGroup(self: Kind) bool {
         return switch (self) {
-            .style, .media, .supports, .layer_block, .starting_style, .container, .scope, .page => true,
+            .style, .media, .supports, .layer_block, .starting_style, .container, .scope, .page, .function => true,
             else => false,
         };
     }
@@ -237,6 +242,16 @@ pub const Data = union(Kind) {
     keyframe: struct { selectors: css.keyframe_values.Selectors, block: DeclarationBlock },
     /// CSS View Transitions 2 §8.3: the @view-transition rule's descriptors.
     view_transition: *css.view_transition_rule.Data,
+    /// CSS Mixins 1 §2.1: the prelude's definition (counted: a cascade
+    /// evaluating the function holds it too) and the body - declaration
+    /// runs and conditional group rules, in order.
+    function: struct {
+        definition: *css.custom_functions.Definition,
+        children: std.ArrayList(*Rule) = .empty,
+    },
+    /// CSS Mixins 1 §7.2: the run's descriptors (a block in the function
+    /// context: `result` and local variables).
+    function_declarations: DeclarationBlock,
 };
 
 pub const Rule = struct {
@@ -330,6 +345,11 @@ pub const Rule = struct {
                 m.block.deinit();
             },
             .position_try => |*b| b.deinit(),
+            .function => |*f| {
+                f.definition.unref();
+                releaseChildren(a, &f.children);
+            },
+            .function_declarations => |*b| b.deinit(),
             .property => |registration| registration.unref(),
             .keyframes => |*k| releaseChildren(a, &k.children),
             .keyframe => |*k| {
@@ -371,6 +391,7 @@ pub const Rule = struct {
             .starting_style => |*s| &s.children,
             .keyframes => |*k| &k.children,
             .page => |*p| &p.children,
+            .function => |*f| &f.children,
             else => null,
         };
     }
@@ -384,6 +405,7 @@ pub const Rule = struct {
             .page => |*p| &p.descriptors.block,
             .margin => |*m| &m.block,
             .position_try => |*b| b,
+            .function_declarations => |*b| b,
             .keyframe => |*k| &k.block,
             else => null,
         };
@@ -464,6 +486,30 @@ pub const Rule = struct {
                 }
             },
             .nested_declarations => |*n| try n.block.serialize(out),
+            // CSS Mixins 1 §7.1 "serialize a CSSFunctionRule".
+            .function => |*f| {
+                // 1-5. "@function", the name, the parameters, the return type.
+                try f.definition.serializePrelude(out, allocator);
+                // 6. "A single SPACE (U+0020), followed by a LEFT CURLY
+                // BRACKET (U+007B)."
+                try out.appendSlice(allocator, " {");
+                // 7. "The result of performing serialize a CSS rule on each
+                // rule in cssRules, filtering out empty strings, each
+                // preceded by a single SPACE (U+0020)."
+                for (f.children.items) |child| {
+                    const text = try child.serialize(allocator);
+                    defer allocator.free(text);
+                    if (text.len == 0) continue;
+                    try out.append(allocator, ' ');
+                    try out.appendSlice(allocator, text);
+                }
+                // 8. "A single SPACE (U+0020), followed by a single RIGHT
+                // CURLY BRACKET (U+007D)."
+                try out.appendSlice(allocator, " }");
+            },
+            // §7.2: "like CSSNestedDeclarations, serializes as if its
+            // declaration block had been serialized directly".
+            .function_declarations => |*b| try b.serialize(out),
             .container => |*c| {
                 try out.appendSlice(allocator, "@container ");
                 try out.appendSlice(allocator, self.prelude);
@@ -1018,6 +1064,9 @@ pub const BuildOptions = struct {
     /// Nesting 1 section 3.3: global rules are invalid under ANY style
     /// ancestor, including through @scope (Chrome/Firefox, probe Q36).
     in_style: bool = false,
+    /// Inside an @function body (CSS Mixins 1 §2.1.2): only declaration
+    /// runs and conditional group rules whose bodies are the same.
+    in_function: bool = false,
     /// Hears each rule the sheet keeps with the syntax rule it was built
     /// from (`parseSheetSource`), for DevTools' source ranges; null for
     /// every other build.
@@ -1195,6 +1244,7 @@ pub fn build(options: BuildOptions, parsed: *const css.rules.Rule, position: Pos
         // after make succeeds, as for the other owned rule payloads.
         return make(a, prelude, .{ .property = registration });
     }
+    if (std.mem.eql(u8, name, "function")) return buildFunction(options, parsed);
     if (std.mem.eql(u8, name, "position-try")) {
         // Anchor Position 1 §6.4: exactly one dashed identifier, with a
         // declaration block. Nested rules have no place in this model.
@@ -1335,6 +1385,8 @@ fn buildChildren(options: BuildOptions, parent: *Rule, items: []const css.rules.
     // 2026-10-27). Chrome's text parser currently drops these declarations.
     child_options.nesting = contextInside(parent, options.nesting);
     child_options.in_style = options.in_style or parent.kind() == .style;
+    child_options.in_function = options.in_function or parent.kind() == .function;
+    if (child_options.in_function) return buildFunctionBody(child_options, parent, items);
     for (items) |*item| {
         // Syntax 3 section 5.5.5's at-keyword/invalid-rule branches flush
         // raw runs before CSSOM validation. Dropped rules do not split the
@@ -1365,6 +1417,90 @@ fn buildChildren(options: BuildOptions, parent: *Rule, items: []const css.rules.
         };
         if (options.source_sink) |sink| try sink.kept(sink.context, child, item);
     }
+}
+
+/// CSS Mixins 1 §2.1: an @function rule - its prelude's definition, then
+/// its body. Null when the prelude is invalid or the rule has no block.
+fn buildFunction(options: BuildOptions, parsed: *const css.rules.Rule) Allocator.Error!?*Rule {
+    if (!parsed.has_block) return null;
+    // §4.1: an @function is no rule an @function body takes; Nesting 1
+    // §3.3 keeps it out of style rules (allowedNestedKind).
+    if (options.in_function) return null;
+    const a = options.parse.allocator;
+    const definition = try css.custom_functions.Definition.parse(options.parse, parsed.prelude) orelse return null;
+    var owns_definition = true;
+    errdefer if (owns_definition) definition.unref();
+    // make consumes the prelude, including failure; the definition moves
+    // only once make succeeds.
+    const rule = try make(a, try a.dupe(u8, ""), .{ .function = .{ .definition = definition } });
+    owns_definition = false;
+    errdefer rule.unref();
+    try buildChildren(options, rule, parsed.children);
+    return rule;
+}
+
+/// CSS Mixins 1 §2.1.2 and §4.1: an @function body (or the body of a
+/// conditional group rule inside one) "accepts conditional group rules,
+/// such as @media" and the result and local variable descriptors; every
+/// other rule is dropped. Each run of declarations is a
+/// CSSFunctionDeclarations (§7.1) in the function context; a run whose
+/// every declaration was dropped is no rule, and runs that a dropped rule
+/// alone separates are one (Blink ConsumeBlockContents with
+/// CSSNestingType::kFunction: AllowedNestedRules(kFunction) is the
+/// conditional rules, and wrappers advance only for retained children).
+fn buildFunctionBody(options: BuildOptions, parent: *Rule, items: []const css.rules.Rule) Allocator.Error!void {
+    const list = parent.children().?;
+    const a = options.parse.allocator;
+    for (items) |*item| {
+        if (item.kind == .declarations) {
+            if (list.items.len != 0 and list.items[list.items.len - 1].kind() == .function_declarations) {
+                const previous = list.items[list.items.len - 1];
+                try previous.block().?.appendDeclarations(options.parse, item.declarations);
+                if (options.source_sink) |sink| try sink.joined(sink.context, previous, item);
+                continue;
+            }
+            const run = (try buildFunctionDeclarations(options, item.declarations)) orelse continue;
+            run.parent_rule = parent;
+            list.append(a, run) catch |err| {
+                run.unref();
+                return err;
+            };
+            if (options.source_sink) |sink| try sink.kept(sink.context, run, item);
+            continue;
+        }
+        if (item.kind != .at_rule) continue;
+        const conditional = std.mem.eql(u8, item.name, "media") or std.mem.eql(u8, item.name, "supports") or std.mem.eql(u8, item.name, "container");
+        if (!conditional) continue;
+        const child = (try build(options, item, .nested)) orelse continue;
+        child.parent_rule = parent;
+        list.append(a, child) catch |err| {
+            child.unref();
+            return err;
+        };
+        if (options.source_sink) |sink| try sink.kept(sink.context, child, item);
+    }
+}
+
+/// A CSSFunctionDeclarations rule of `declarations` (CSS Mixins 1 §7.2):
+/// null when none of them is a descriptor of the function context.
+pub fn buildFunctionDeclarations(options: BuildOptions, declarations: []const css.rules.Declaration) Allocator.Error!?*Rule {
+    const a = options.parse.allocator;
+    var block = try DeclarationBlock.fromDeclarationsInContext(options.parse, declarations, .function);
+    var owns_block = true;
+    defer if (owns_block) block.deinit();
+    if (block.length() == 0) return null;
+    const rule = try make(a, try a.dupe(u8, ""), .{ .function_declarations = block });
+    owns_block = false;
+    return rule;
+}
+
+/// Whether `rule` is an @function rule or inside one's body.
+pub fn inFunctionBody(rule: *const Rule) bool {
+    var current: ?*const Rule = rule;
+    while (current) |r| : (current = r.parent_rule) {
+        if (r.kind() == .function) return true;
+    }
+    return false;
 }
 
 /// Nesting 1 section 3.3 allows style rules and at-rules whose bodies

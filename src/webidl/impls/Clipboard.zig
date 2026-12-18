@@ -36,16 +36,11 @@ pub fn call_read(instance: *runtime.Instance, formats: webidl.Opt(dictionaries.C
 }
 
 /// Operation: write
-/// `data` is ClipboardItems, a typedef'd sequence<ClipboardItem>, which the
-/// binding passes unconverted as it does a direct sequence (codegen, lane
-/// clip1 [ruling clip1-3]): WebIDL 3.2.21 converts it here - any iterable,
-/// each element a platform object - and write's steps check each is a
-/// ClipboardItem (3.2.15), as AbortSignal.any does.
-pub fn call_write(instance: *runtime.Instance, data: runtime.JSValue) anyerror!runtime.JSValue {
-    const allocator = instance.ctx.allocator;
-    const items = try engine.convertToSequenceOfPlatformObjects(instance.ctx, data, allocator);
-    defer allocator.free(items);
-    return async_clipboard.write(instance, items);
+/// `data` is ClipboardItems, a typedef'd sequence<ClipboardItem>: the binding
+/// converted it - any iterable, each element a ClipboardItem (WebIDL 3.2.21,
+/// 3.2.15) - in its place in the argument list (GitHub #505).
+pub fn call_write(instance: *runtime.Instance, data: []const *runtime.Instance) anyerror!runtime.JSValue {
+    return async_clipboard.write(instance, data);
 }
 
 /// Operation: readText

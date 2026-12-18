@@ -53,7 +53,7 @@ pub fn set_onmanagedconfigurationchange(instance: *runtime.Instance, value: type
 }
 
 /// Operation: getManagedConfiguration
-pub fn call_getManagedConfiguration(instance: *runtime.Instance, keys: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_getManagedConfiguration(instance: *runtime.Instance, keys: []const runtime.DOMString) anyerror!runtime.JSValue {
     _ = instance;
     _ = keys;
     return error.NotImplemented;

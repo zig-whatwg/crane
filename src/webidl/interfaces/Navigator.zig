@@ -1208,7 +1208,7 @@ pub const Navigator = struct {
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
-    pub fn call_requestMediaKeySystemAccess(instance: *runtime.Instance, keySystem: runtime.DOMString, supportedConfigurations: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_requestMediaKeySystemAccess(instance: *runtime.Instance, keySystem: runtime.DOMString, supportedConfigurations: []const MediaKeySystemConfiguration) anyerror!runtime.JSValue {
         if (comptime !implemented.call_requestMediaKeySystemAccess) @compileError("NavigatorImpl declares no call_requestMediaKeySystemAccess: Navigator.requestMediaKeySystemAccess is not implemented");
 
         return try NavigatorImpl.call_requestMediaKeySystemAccess(instance, keySystem, supportedConfigurations);
@@ -1351,6 +1351,12 @@ pub const Navigator = struct {
             .{ .function = "call_getAutoplayPolicy__1", .implemented = @hasDecl(NavigatorImpl, "call_getAutoplayPolicy__1"), .args = &.{.{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "HTMLMediaElement")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").HTMLMediaElement.State) } else .other)} }} },
             .{ .function = "call_getAutoplayPolicy__2", .implemented = @hasDecl(NavigatorImpl, "call_getAutoplayPolicy__2"), .args = &.{.{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "AudioContext")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").AudioContext.State) } else .other)} }} },
         } },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_requestMediaKeySystemAccess", 0b10 },
     };
 
     /// WebIDL interface types: the interface each interface-typed argument

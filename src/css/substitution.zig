@@ -13,8 +13,9 @@
 //! provenance of §8.7.2. A function is one row of `functions`: its argument
 //! grammar and its "replace an arbitrary substitution function". var()
 //! (CSS Variables 1 §3), env() (CSS Environment Variables 1 §3), attr()
-//! (Values 5 §8.7), random-item() (Values 5 §9.2) and if() (Values 5 §8.3)
-//! are the rows today; inherit() joins the table the same way.
+//! (Values 5 §8.7), random-item() (Values 5 §9.2), if() (Values 5 §8.3),
+//! inherit() (Values 5 §8.6) and the <dashed-function> call of a custom
+//! function (CSS Mixins 1 §3, custom_functions.zig) are the rows.
 //!
 //! What a replacement reads from the element being styled comes through a
 //! `Host` the caller supplies (the cascade's Builder; a test host in the
@@ -92,6 +93,12 @@ pub const Id = enum {
     /// The UA style sheet's `-internal-auto-base(<auto>, <base>)`: HTML
     /// 15.5.16's base-appearance styles. UA sheets only (`user_agent_table`).
     internal_auto_base,
+    /// CSS Values 5 §8.6.
+    inherit,
+    /// CSS Mixins 1 §3: a <dashed-function>, a call of a custom function -
+    /// any function token whose name starts with two dashes
+    /// (`isDashedFunctionName`), matched by that and never by `name()`.
+    dashed,
 
     pub fn name(self: Id) []const u8 {
         return switch (self) {
@@ -101,6 +108,9 @@ pub const Id = enum {
             .@"if" => "if",
             .attr => "attr",
             .internal_auto_base => "-internal-auto-base",
+            .inherit => "inherit",
+            // No function token is named this (`*` is no name code point).
+            .dashed => "--*",
         };
     }
 };
@@ -141,6 +151,8 @@ pub const functions = [_]Function{
     .{ .id = .random_item, .arguments = randomItemArguments, .replace = replaceRandomItem },
     .{ .id = .@"if", .arguments = if_function.arguments, .replace = if_function.replace },
     .{ .id = .attr, .arguments = attr.arguments, .replace = attr.replace },
+    .{ .id = .inherit, .arguments = varArguments, .replace = replaceInherit },
+    .{ .id = .dashed, .arguments = dashedArguments, .replace = replaceDashed },
 };
 
 /// The rows a parse or a substitution uses: `functions`, except in tests
@@ -182,7 +194,59 @@ pub fn functionId(token_value: []const u8) ?Id {
 /// sheet's declarations).
 pub fn functionIdIn(table: Table, token_value: []const u8) ?Id {
     for (table) |f| if (tokens.nameEql(token_value, f.id.name())) return f.id;
+    if (isDashedFunctionName(token_value)) {
+        for (table) |f| if (f.id == .dashed) return .dashed;
+    }
     return null;
+}
+
+/// CSS Mixins 1 §3: "A <dashed-function> is a functional notation whose
+/// function name starts with two dashes (U+002D HYPHEN-MINUS)" - `raw`, a
+/// function token's name as written, decoded: escapes count as the code
+/// points they stand for. The name is a <custom-property-name> (CSS
+/// Variables 1 §2): `--` alone is not one (Blink ResolveTokensInto:
+/// CSSVariableParser::IsValidVariableName).
+pub fn isDashedFunctionName(raw: []const u8) bool {
+    var index: usize = 0;
+    if (!decodedHyphen(raw, &index)) return false;
+    if (!decodedHyphen(raw, &index)) return false;
+    return index < raw.len;
+}
+
+/// Whether the code point at `index.*` of the raw name `raw` is a hyphen,
+/// literal or escaped (CSS Syntax 3 §4.3.7 "consume an escaped code
+/// point"); advances past it when it is.
+fn decodedHyphen(raw: []const u8, index: *usize) bool {
+    const at = index.*;
+    if (at >= raw.len) return false;
+    if (raw[at] == '-') {
+        index.* = at + 1;
+        return true;
+    }
+    if (raw[at] != '\\' or at + 1 >= raw.len) return false;
+    var cursor = at + 1;
+    if (std.ascii.isHex(raw[cursor])) {
+        var value: u32 = 0;
+        var digits: usize = 0;
+        while (cursor < raw.len and digits < 6 and std.ascii.isHex(raw[cursor])) : ({
+            cursor += 1;
+            digits += 1;
+        }) value = value * 16 + (std.fmt.charToDigit(raw[cursor], 16) catch 0);
+        // "If the next input code point is whitespace, consume it as well"
+        // (CR LF counts as one, preprocessed).
+        if (cursor < raw.len and (raw[cursor] == ' ' or raw[cursor] == '\t' or raw[cursor] == '\n' or raw[cursor] == 0x0C)) {
+            cursor += 1;
+        } else if (cursor < raw.len and raw[cursor] == '\r') {
+            cursor += 1;
+            if (cursor < raw.len and raw[cursor] == '\n') cursor += 1;
+        }
+        if (value != '-') return false;
+        index.* = cursor;
+        return true;
+    }
+    if (raw[cursor] != '-') return false;
+    index.* = cursor + 1;
+    return true;
 }
 
 /// Whether `text` contains a function token of an arbitrary substitution
@@ -577,6 +641,50 @@ fn replaceVar(resolver: *Resolver, _: Node, args: []const []const Node) Error!Re
     return .{ .nodes = nodes, .tainted = tainted };
 }
 
+// ============================================================================
+// inherit() - CSS Values 5 §8.6
+// ============================================================================
+
+/// "To replace an inherit() function, given a list of arguments" (its
+/// argument grammar, `<inherit-args> = inherit( <declaration-value>,
+/// <declaration-value>? )`, is var()'s: `varArguments`). The inherited value
+/// comes from Host.parent_custom_value: the element's parent's computed value
+/// (the initial value at the root), or in a custom function the parent stack
+/// frame's (CSS Mixins 1 §3.1; Blink StyleCascade::ResolveInheritInto reads
+/// function_context->parent).
+fn replaceInherit(resolver: *Resolver, _: Node, args: []const []const Node) Error!Replacement {
+    // 1. "Substitute arbitrary substitution functions in the first
+    // <declaration-value> of arguments, then parse it as a
+    // <custom-property-name>."
+    var result: ?Computed = null;
+    var tainted = false;
+    if (resolver.substituteWithTaint(args[0], false)) |name_argument| {
+        if (name_argument.tainted) tainted = true;
+        const rendered = try render(resolver.allocator, name_argument.nodes);
+        // 2. "If parsing returned a <custom-property-name>, and the inherited
+        // value of that custom property on the element does not contain the
+        // guaranteed-invalid value, return that inherited value."
+        if (try customPropertyName(resolver.allocator, rendered.text)) |name| {
+            if (resolver.host.parent_custom_value) |lookup| result = try lookup(resolver.host.context, name);
+        }
+    } else |err| switch (err) {
+        error.Invalid => {},
+        else => |e| return e,
+    }
+    const value = result orelse {
+        // 3. "Otherwise, if a second <declaration-value>? was passed in
+        // arguments, substitute arbitrary substitution functions in that
+        // argument, and return the result." 4. "Otherwise, return the
+        // guaranteed-invalid value."
+        if (args.len < 2) return error.Invalid;
+        const fallback = try resolver.substituteWithTaint(args[1], false);
+        return .{ .nodes = fallback.nodes, .tainted = tainted or fallback.tainted };
+    };
+    if (value.taint.len != 0) tainted = true;
+    const nodes = try parseLimited(resolver.allocator, value.text, max_substituted_nodes);
+    return .{ .nodes = nodes, .tainted = tainted };
+}
+
 /// CSS Variables 1 §2: a <custom-property-name> is a <dashed-ident> other
 /// than `--`. The decoded name, or null.
 pub fn customPropertyName(allocator: Allocator, text: []const u8) Allocator.Error!?[]const u8 {
@@ -796,6 +904,58 @@ fn replaceRandomItem(resolver: *Resolver, node: Node, args: []const []const Node
 }
 
 // ============================================================================
+// <dashed-function> - CSS Mixins 1 §3
+// ============================================================================
+
+/// The argument grammar of a <dashed-function>: each comma-separated
+/// argument a free-form production (Values 5 §3.1.1, so a {}-block wraps
+/// one that holds commas), none empty, none beginning with
+/// `<dashed-ident> :`. Whitespace alone is no argument (`--f( )`).
+///
+/// Deviation (docs/deviations.md; [golden rule 2, integrator mix1-2(c)]):
+/// css-mixins-1 ED's grammar `--*( [ <declaration-value>? ]#? ,? )`, which
+/// w3c/csswg-drafts#14370 resolved on 2026-10-30 ("Adopt trailing comma
+/// rules as written ..., minus whitespace trimming"), makes an empty
+/// argument valid and drops a final empty one. Blink rejects both
+/// (ConsumeCustomFunction in core/css/parser/css_variable_parser.cc: "Empty
+/// values are not allowed"), and css/css-mixins/functions/
+/// dashed-function-parsing.html - a 0.1 worklist file - pins the seven
+/// cases `--func(asdf,)`, `--func(,)`, `--func(, )`, `--func( ,)`,
+/// `--func( , )`, `--func(a,,b)`, `--func(a, ,b)` as invalid; WebKit and
+/// Gecko have no other answer. Crane keeps them invalid until WPT
+/// (web-platform-tests/wpt#66880) or an engine follows the resolution.
+///
+/// css-mixins-1 §3 reserves arguments that begin with `<dashed-ident> :`
+/// for named arguments (w3c/csswg-drafts#11749;
+/// dashed-function-named-arg.tentative.html; Blink: a "bad declaration").
+fn dashedArguments(allocator: Allocator, contents: []const Node, _: Phase) Error![]const []const Node {
+    if (trim(contents).len == 0) return &.{};
+    const list = try splitCommas(allocator, contents);
+    const out = try allocator.alloc([]const Node, list.len);
+    for (list, 0..) |raw, index| {
+        if (namedArgument(trim(raw))) return error.Invalid;
+        out[index] = try freeForm(raw);
+        if (out[index].len == 0) return error.Invalid;
+    }
+    return out;
+}
+
+/// `<dashed-ident> <whitespace>* :` at the start of an argument.
+fn namedArgument(nodes: []const Node) bool {
+    if (nodes.len == 0 or nodes[0].kind != .ident or !isDashedFunctionName(nodes[0].value)) return false;
+    for (nodes[1..]) |node| {
+        if (isSpace(node)) continue;
+        return node.kind == .colon;
+    }
+    return false;
+}
+
+/// CSS Mixins 1 §3 "replace a dashed function" (custom_functions.zig).
+fn replaceDashed(resolver: *Resolver, node: Node, args: []const []const Node) Error!Replacement {
+    return @import("custom_functions.zig").replace(resolver, node, args);
+}
+
+// ============================================================================
 // Substitution (Values 5 Appendix A)
 // ============================================================================
 
@@ -862,15 +1022,35 @@ pub const Host = struct {
     /// guaranteed-invalid value, null, for an unregistered one).
     parent_custom_value: ?*const fn (context: *anyopaque, name: []const u8) Error!?Computed = null,
     /// Values 5 Appendix A, "guard" a substitution context (attr() guards
-    /// ("attribute", expanded name), a custom function ("function", name)):
-    /// a context already guarded marks every context from it to the top
-    /// cyclic. Returns the token `unguard` takes.
-    guard: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8) Allocator.Error!usize = null,
+    /// ("attribute", expanded name), a custom function ("function", f)): a
+    /// context already guarded marks every context from it to the top
+    /// cyclic. `owner` is the rest of the context's identity: 0 for an
+    /// element's property or attribute; a custom function's identity
+    /// (custom_functions.zig `Frame.owner`) for ("function", f) and for a
+    /// property of its hypothetical element («"property", name, f»: CSS
+    /// Mixins 1 §3.1 "resolve function styles" step 2). Returns the token
+    /// `unguard` takes.
+    guard: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8, owner: usize) Allocator.Error!usize = null,
     /// The guard's end: whether its context was marked cyclic.
     unguard: ?*const fn (context: *anyopaque, token: usize) bool = null,
-    /// Whether guarding (kind, name) now would be cyclic - a query that marks
-    /// nothing.
-    would_cycle: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8) bool = null,
+    /// Whether guarding (kind, name, owner) now would be cyclic - a query
+    /// that marks nothing.
+    would_cycle: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8, owner: usize) bool = null,
+    /// CSS Mixins 1 §3 "replace a dashed function" step 1: the custom
+    /// functions a <dashed-function> can name (the style engine's
+    /// tree-scoped lookup). Null: none is defined.
+    functions: ?FunctionLookup = null,
+    /// The longhand whose declaration is being substituted (CSS Mixins 1
+    /// §3: the calling context's property), or null for a custom property:
+    /// typed values in a custom function resolve relative units as that
+    /// property does (`font-size: --f(2em)` takes the parent's font size).
+    calling_longhand: ?@import("properties.zig").Longhand = null,
+    /// Properties and Values API 1 §2.4 for a custom function's typed
+    /// parameter, local or result: `text` parsed against `definition` and
+    /// computed in the element's context (`calling_longhand`'s), its
+    /// computed value serialized in `allocator`; null when the syntax does
+    /// not match; error.Unavailable when an input is not available yet.
+    typed_value: ?*const fn (context: *anyopaque, allocator: Allocator, calling: ?@import("properties.zig").Longhand, definition: *const @import("syntax_definitions.zig").Definition, text: []const u8, taint: []const TaintRange) Error!?[]const u8 = null,
     /// if()'s style(--x) (Codex row 123): whether custom property `name`
     /// has a value that is not the guaranteed-invalid value. Custom
     /// properties only (a standard property's feature is row 123's unknown).
@@ -907,6 +1087,17 @@ pub const Host = struct {
     base_appearance: ?*const fn (context: *anyopaque) Error!bool = null,
 };
 
+/// CSS Mixins 1 §3 "replace a dashed function" step 1: "dereferencing the
+/// dashed function's name as a tree-scoped reference".
+pub const FunctionLookup = struct {
+    context: *anyopaque,
+    /// The custom function named `name` (decoded) that a reference made in
+    /// tree scope `tree_scope` (opaque, Host.tree_scope) reaches, with its
+    /// body's declaration runs whose conditions hold now, in order (in
+    /// `allocator`); null when no such name exists.
+    find: *const fn (context: *anyopaque, allocator: Allocator, tree_scope: u64, name: []const u8) Allocator.Error!?@import("custom_functions.zig").Function,
+};
+
 /// One substitution: a declaration's value walked once, its functions
 /// replaced. Its allocations belong to `allocator` (an arena the caller
 /// frees).
@@ -927,6 +1118,11 @@ pub const Resolver = struct {
     early_numeric: usize = 0,
     depth: usize = 0,
     emitted: usize = 0,
+    /// The custom function frame whose hypothetical element this
+    /// substitution is for (custom_functions.zig `Frame`), or null for the
+    /// element's own declarations: a <dashed-function> in it is called from
+    /// that frame.
+    frame: ?*anyopaque = null,
 
     /// Values 5 Appendix A, "substitute arbitrary substitution functions" in
     /// `nodes` (the guard is the caller's: a "property" context for the

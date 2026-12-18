@@ -100,14 +100,14 @@ pub fn call_unlock(instance: *runtime.Instance) anyerror!void {
 }
 
 /// lock(keyCodes): Keyboard Lock §2.2.1.
-pub fn call_lock(instance: *runtime.Instance, keyCodes: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+pub fn call_lock(instance: *runtime.Instance, keyCodes: webidl.Opt([]const runtime.DOMString)) anyerror!runtime.JSValue {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     const realm = engine.currentRealm() orelse instance.ctx;
 
-    // The sequence<DOMString> argument, converted here (the binding hands it
-    // over as it came); "optional ... = []": not passed is the empty list.
-    const codes: ?[][]u8 = if (keyCodes.was_passed) (try engine.convertToSequenceOfDOMStrings(realm, keyCodes.value, internal.allocator)) orelse
-        return error.TypeError else null;
+    // The sequence<DOMString> argument the binding converted (GitHub #505),
+    // copied: the lock keeps its codes past the call. "optional ... = []":
+    // not passed is the empty list.
+    const codes: ?[][]u8 = if (keyCodes.was_passed) try copyCodes(internal.allocator, keyCodes.value) else null;
     var codes_taken = false;
     defer if (!codes_taken) if (codes) |list| freeCodes(internal.allocator, list);
 
@@ -290,6 +290,21 @@ fn rejectWith(capability: *engine.PromiseCapability, realm: runtime.Context, nam
     const reason = engine.createDOMException(realm, name, message) catch return;
     defer reason.release();
     engine.rejectPromise(capability, reason.value) catch {};
+}
+
+/// The key codes, as the lock keeps them. OWNED (`freeCodes`).
+fn copyCodes(allocator: Allocator, codes: []const runtime.DOMString) ![][]u8 {
+    const list = try allocator.alloc([]u8, codes.len);
+    var made: usize = 0;
+    errdefer {
+        for (list[0..made]) |code| allocator.free(code);
+        allocator.free(list);
+    }
+    for (codes) |code| {
+        list[made] = try allocator.dupe(u8, code.asSlice());
+        made += 1;
+    }
+    return list;
 }
 
 fn freeCodes(allocator: Allocator, codes: [][]u8) void {

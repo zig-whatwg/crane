@@ -1926,40 +1926,23 @@ const GetOptions = struct {
     }
 };
 
-/// WebIDL: `value` converted to `sequence<CookieStoreGetOptions>` - an
-/// iterable (else a TypeError), each element a dictionary: undefined or null
-/// has no members, an object's `name` and `url` (in that, lexicographic,
-/// order) are read and converted to USVString when not undefined, anything
-/// else is a TypeError. A failure is the operation's: its promise rejects
-/// (the binding's rejectOnThrow). OWNED.
-fn convertGetOptionsSequence(realm: runtime.Context, value: runtime.JSValue, allocator: Allocator) ![]GetOptions {
-    const values = try engine.convertToSequence(realm, value, allocator);
-    defer {
-        for (values) |v| v.release();
-        allocator.free(values);
-    }
-    const options = try allocator.alloc(GetOptions, values.len);
+/// The subscriptions a `sequence<CookieStoreGetOptions>` names, which the
+/// binding converted - an iterable (else a TypeError), each element a
+/// dictionary whose `name` and `url` it read in that, lexicographic, order -
+/// in its place in the argument list (GitHub #505), copied for the manager's
+/// job. OWNED.
+fn ownGetOptions(list: []const @import("dictionaries").CookieStoreGetOptions, allocator: Allocator) ![]GetOptions {
+    const options = try allocator.alloc(GetOptions, list.len);
     var made: usize = 0;
     errdefer {
         for (options[0..made]) |o| o.deinit(allocator);
         allocator.free(options);
     }
-    for (values, options) |element, *converted| {
+    for (list, options) |entry, *converted| {
         converted.* = .{};
         made += 1;
-        switch (engine.typeOf(realm, element.value)) {
-            .undefined, .null => continue,
-            .object => {},
-            else => return error.TypeError,
-        }
-        // A member's value is undefined when absent: Type(), not the
-        // JSValue's tag - Get() hands back an engine value, undefined too.
-        const name = try engine.getProperty(realm, element.value, "name");
-        defer name.release();
-        if (engine.typeOf(realm, name.value) != .undefined) converted.name = try engine.convertToUSVString(realm, name.value, allocator);
-        const url = try engine.getProperty(realm, element.value, "url");
-        defer url.release();
-        if (engine.typeOf(realm, url.value) != .undefined) converted.url = try engine.convertToUSVString(realm, url.value, allocator);
+        if (entry.name) |name| converted.name = try allocator.dupe(u8, name);
+        if (entry.url) |url| converted.url = try allocator.dupe(u8, url);
     }
     return options;
 }
@@ -1972,10 +1955,10 @@ fn convertGetOptionsSequence(realm: runtime.Context, value: runtime.JSValue, all
 /// entry, the API base URL and the scope url - and the rest run by the
 /// manager on its job thread, which settles the promise in a later task of
 /// this realm.
-pub fn cookieSubscriptions(manager_object: *runtime.Instance, registration_id: u64, scope_url: []const u8, op: Manager.CookieSubscriptionsCall.Op, subscriptions: ?runtime.JSValue) !runtime.JSValue {
+pub fn cookieSubscriptions(manager_object: *runtime.Instance, registration_id: u64, scope_url: []const u8, op: Manager.CookieSubscriptionsCall.Op, subscriptions: ?[]const @import("dictionaries").CookieStoreGetOptions) !runtime.JSValue {
     const realm = manager_object.ctx;
     const allocator = realm.allocator;
-    const entries: []GetOptions = if (subscriptions) |value| try convertGetOptionsSequence(realm, value, allocator) else &.{};
+    const entries: []GetOptions = if (subscriptions) |list| try ownGetOptions(list, allocator) else &.{};
     defer {
         for (entries) |entry| entry.deinit(allocator);
         allocator.free(entries);

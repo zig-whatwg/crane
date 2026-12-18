@@ -18,6 +18,11 @@ const TextTransform = css.style_values.TextTransform;
 /// only during this call; ordinary DOM mutation pays no innerText cost.
 pub fn getText(element: *runtime.Instance) !runtime.DOMString {
     const node = dom.instance_bridge.getNodeBase(element) orelse return .empty;
+    // GitHub #597: every style the collection reads, through one reader.
+    var styles = dom.style.engine.TreeStyleReader.init(element.ctx.allocator);
+    defer styles.deinit();
+    const styles_scope = openStyles(&styles, element);
+    defer if (styles_scope) |s| s.close();
     // Step 1. display:contents uses collection too: all three browsers do
     // this (WHATWG/html#1837), even though the element has no box of its own.
     if (!try rootParticipates(element, node)) return (try interfaces.Node.get_textContent(element)) orelse .empty;
@@ -49,6 +54,11 @@ pub fn getText(element: *runtime.Instance) !runtime.DOMString {
 pub fn getRenderedText(common: *runtime.Instance, bounds: ?dom.range_boundaries.Boundaries) !runtime.DOMString {
     const selected = bounds orelse return getText(common);
     if (selected.start_container == selected.end_container and selected.start_offset == selected.end_offset) return .empty;
+    // GitHub #597: every style the collection reads, through one reader.
+    var styles = dom.style.engine.TreeStyleReader.init(common.ctx.allocator);
+    defer styles.deinit();
+    const styles_scope = openStyles(&styles, common);
+    defer if (styles_scope) |s| s.close();
     const range = TextRange.from(selected) orelse return .empty;
     const context = try selectionContext(common) orelse return .empty;
     const element = instanceOf(context.style_node) orelse return .empty;
@@ -81,6 +91,14 @@ pub fn getRenderedText(common: *runtime.Instance, bounds: ?dom.range_boundaries.
         .text => |text| try renderBoundedText(&result, text, span),
     };
     return .initOwned(try result.bytes.toOwnedSlice(result.allocator));
+}
+
+/// A walk's reader of computed style, open on `node`'s document for the
+/// collection's extent (dom.style.engine.TreeStyleReader.open: no script
+/// runs in it): null for a node in no document.
+fn openStyles(styles: *dom.style.engine.TreeStyleReader, node: *runtime.Instance) ?dom.style.engine.ReadScope {
+    const document = if (node.implements(interfaces.Document.State)) node else (interfaces.Node.get_ownerDocument(node) catch null) orelse return null;
+    return styles.open(document);
 }
 
 const TextSpan = struct {

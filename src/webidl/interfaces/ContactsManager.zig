@@ -158,7 +158,7 @@ pub const ContactsManager = struct {
         }
     }
 
-    pub fn call_select(instance: *runtime.Instance, properties: runtime.JSValue, options: webidl.Opt(ContactsSelectOptions)) anyerror!runtime.JSValue {
+    pub fn call_select(instance: *runtime.Instance, properties: []const ContactProperty, options: webidl.Opt(ContactsSelectOptions)) anyerror!runtime.JSValue {
         if (comptime !implemented.call_select) @compileError("ContactsManagerImpl declares no call_select: ContactsManager.select is not implemented");
 
         return try ContactsManagerImpl.call_select(instance, properties, options);
@@ -168,6 +168,12 @@ pub const ContactsManager = struct {
         if (comptime !implemented.call_getProperties) @compileError("ContactsManagerImpl declares no call_getProperties: ContactsManager.getProperties is not implemented");
         return try ContactsManagerImpl.call_getProperties(instance);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_select", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

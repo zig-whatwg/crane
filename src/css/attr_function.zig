@@ -291,11 +291,11 @@ fn guardedValue(resolver: *substitution.Resolver, parsed: *const Header, attribu
     // Q25: the expanded name AND the actual originating element identify a
     // dependency. Length-prefix the namespace so names cannot alias it.
     const key = try std.fmt.allocPrint(resolver.allocator, "{x}:{d}:{s}:{s}", .{ attribute.origin, ns.len, ns, attribute.local_name });
-    const repeated = if (host.would_cycle) |query| query(host.context, .attribute, key) else false;
+    const repeated = if (host.would_cycle) |query| query(host.context, .attribute, key, 0) else false;
     // Q24 browser ruling: guard EVERY successful lookup, before conversion.
     // See tmp/analysis/integrator-probes-1025q/RULINGS.md. Guard even a repeat
     // to mark intervening property contexts cyclic; query before pushing it.
-    const token = if (host.guard) |guard| try guard(host.context, .attribute, key) else null;
+    const token = if (host.guard) |guard| try guard(host.context, .attribute, key, 0) else null;
     var active = token != null;
     defer if (active) if (host.unguard) |unguard| {
         _ = unguard(host.context, token.?);

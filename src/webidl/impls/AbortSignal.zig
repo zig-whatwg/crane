@@ -224,16 +224,14 @@ pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.JSValue {
 /// Spec: "return the result of creating a dependent abort signal from
 /// signals using AbortSignal and the current realm."
 ///
-/// `sequence<AbortSignal>` arrives unconverted; the engine converts it as
-/// WebIDL does (any iterable), and each item must be an AbortSignal.
-pub fn call_static_any(instance: *runtime.Instance, signals: runtime.JSValue) anyerror!*runtime.Instance {
-    const allocator = instance.ctx.allocator;
-    const list = try engine.convertToSequenceOfPlatformObjects(instance.ctx, signals, allocator);
-    defer allocator.free(list);
-    for (list) |signal| {
+/// The binding converted `sequence<AbortSignal>` - any iterable, each item an
+/// AbortSignal (its interface_arguments entry) - and keeps each signal's
+/// wrapper until this returns (GitHub #505).
+pub fn call_static_any(instance: *runtime.Instance, signals: []const *runtime.Instance) anyerror!*runtime.Instance {
+    for (signals) |signal| {
         if (signal.stateAs(State) == null) return error.TypeError;
     }
-    return createDependentAbortSignal(instance.ctx, list);
+    return createDependentAbortSignal(instance.ctx, signals);
 }
 
 // The default reasons' messages: DOM leaves them to the implementation. Probed

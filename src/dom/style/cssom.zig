@@ -70,12 +70,16 @@ pub fn insertRule(object: *runtime.Instance, of: RulesOf, text: []const u8, inde
     defer context.deinit();
     const parent: ?*Rule = if (of == .rule) of.rule else null;
     const in_style = if (parent) |p| rules_mod.hasStyleAncestor(p) else false;
+    // CSS Mixins 1 §2.1.2: inside an @function body only declarations and
+    // conditional group rules (whose bodies are function bodies too).
+    const in_function = if (parent) |p| rules_mod.inFunctionBody(p) else false;
     var promotion = rules_mod.ResolutionPlan{ .allocator = allocator };
     defer promotion.deinit();
     const build_options = rules_mod.BuildOptions{
         .parse = context.options(),
         .nesting = if (parent) |p| try rules_mod.nestingInside(p, &promotion) else null,
         .in_style = in_style,
+        .in_function = in_function,
     };
     const new_rule = rule: {
         if (in_page) {
@@ -91,7 +95,18 @@ pub fn insertRule(object: *runtime.Instance, of: RulesOf, text: []const u8, inde
         if (try css.rules.parseRule(allocator, text)) |value| {
             var parsed = value;
             defer parsed.deinitOwned(allocator);
+            // A rule CSS parses but a function body does not take is step
+            // 6's HierarchyRequestError, not step 4's declarations.
+            if (in_function and !functionBodyRule(&parsed)) return error.HierarchyRequestError;
             if (try rules_mod.build(build_options, &parsed, .imports_allowed)) |built| break :rule built;
+        }
+        // Step 4 in a function body: the declarations are a
+        // CSSFunctionDeclarations (CSS Mixins 1 §7.1), as they are a
+        // CSSNestedDeclarations under a style rule.
+        if (in_function) {
+            const declarations = try css.rules.parseDeclarationList(allocator, text);
+            defer css.rules.freeDeclarationList(allocator, declarations);
+            break :rule (try rules_mod.buildFunctionDeclarations(build_options, declarations)) orelse return error.SyntaxError;
         }
         // CSSOM section 6.4, step 4. Browser-backed deviation: the nested
         // flag does NOT enable declaration fallback in a top-level media,
@@ -166,6 +181,16 @@ fn importInserted(record: *SheetRecord, rule: *Rule) void {
     rule.ref();
     rule.data.import.index = @intCast(slot);
     @import("hooks.zig").importInserted(record, @intCast(slot), rule.data.import.href);
+}
+
+/// Whether `parsed` is a rule an @function body takes (CSS Mixins 1
+/// §2.1.2): a conditional group rule - Blink AllowedNestedRules(kFunction).
+fn functionBodyRule(parsed: *const css.rules.Rule) bool {
+    if (parsed.kind != .at_rule) return false;
+    for ([_][]const u8{ "media", "supports", "container" }) |name| {
+        if (std.mem.eql(u8, parsed.name, name)) return true;
+    }
+    return false;
 }
 
 fn checkPosition(items: []const *Rule, index: usize, kind: rules_mod.Kind, nested: bool) !void {

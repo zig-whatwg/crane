@@ -59,7 +59,7 @@ pub fn call_listPurchaseHistory(instance: *runtime.Instance) anyerror!runtime.JS
 }
 
 /// Operation: getDetails
-pub fn call_getDetails(instance: *runtime.Instance, itemIds: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_getDetails(instance: *runtime.Instance, itemIds: []const runtime.DOMString) anyerror!runtime.JSValue {
     _ = instance;
     _ = itemIds;
     return error.NotImplemented;
