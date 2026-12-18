@@ -836,7 +836,7 @@ pub const HasCache = struct {
                 self.flags == @as(u8, @bitCast(key.flags));
         }
 
-        fn key(self: *const Slot) Key {
+        fn keyOf(self: *const Slot) Key {
             return .{ .anchor = self.anchor, .list = self.list, .scope = self.scope, .flags = @bitCast(self.flags) };
         }
     };
@@ -995,7 +995,7 @@ pub const HasCache = struct {
         @memset(used, 0);
         const bigger: Table = .{ .slots = slots, .used = used };
         for (old.slots, 0..) |*slot, i| {
-            if (old.isUsed(i)) bigger.place(slot.key(), @bitCast(slot.value));
+            if (old.isUsed(i)) bigger.place(slot.keyOf(), @bitCast(slot.value));
         }
         if (self.heap_slots.len != 0) {
             allocator.free(self.heap_slots);
