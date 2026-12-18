@@ -47,6 +47,7 @@ const custom_elements = @import("custom_elements.zig");
 const target_element = @import("target_element.zig");
 const element_style = @import("style/element_style.zig");
 const document_internals = @import("document_internals.zig");
+const invariant = @import("invariant");
 
 const SelectorList = selector.SelectorList;
 const ComplexSelector = selector.ComplexSelector;
@@ -613,6 +614,49 @@ pub const StateReads = struct {
     any_target: bool = false,
 };
 
+/// The :has() results of one extent in which no element's tree, attributes
+/// or states can change (GitHub #622): a document's style update and every
+/// TreeStyleReader scope open on it (a layout pass, a whole-tree read).
+/// Owned by the document's style engine (StyleEngine.Rare), opened and
+/// closed by those extents - nested ones share it - and reached by the
+/// style matching of each read in it (`StyleMatcher.init`).
+pub const HasCache = struct {
+    /// The extents open on it: the outermost close empties it.
+    opens: u32 = 0,
+    /// Debug builds, read by tests (tests/html/has1_cache_test.zig): the
+    /// :has() arguments style matching walked while an extent was open, and
+    /// the evaluations the cache answered instead.
+    evaluations: usize = 0,
+    hits: usize = 0,
+
+    /// An extent begins: its style reads match with this cache. `allocator`
+    /// is its owner's, the same at every open.
+    pub fn open(self: *HasCache, allocator: std.mem.Allocator) void {
+        _ = allocator;
+        self.opens += 1;
+    }
+
+    /// The extent `open` began ends.
+    pub fn close(self: *HasCache) void {
+        invariant.assert(self.opens != 0, @src());
+        self.opens -= 1;
+    }
+
+    pub fn deinit(self: *HasCache) void {
+        self.* = .{};
+    }
+
+    /// The cache for one style read while an extent is open, the read's
+    /// inputs its DOM tree version and its style generation; null outside
+    /// every extent.
+    pub fn forRead(self: *HasCache, dom_version: u64, generation: u64) ?*HasCache {
+        _ = dom_version;
+        _ = generation;
+        if (self.opens == 0) return null;
+        return self;
+    }
+};
+
 /// What a style match's pseudo-class `kind` on `node` read beyond the
 /// element itself. Out of line: a query passes no StateReads, and its
 /// matching loop keeps the code it had (tests/perf's dom.query-selector-all).
@@ -730,13 +774,16 @@ pub const StyleMatcher = struct {
 
     /// For `element`, in the tree it is in - its document, or the shadow
     /// tree it is in (whose host is featureless to it, CSS Scoping 3.1.1).
-    pub fn init(element: *runtime.Instance, reads: *StateReads) ?StyleMatcher {
+    /// `has_cache`: the read's :has() results (`HasCache.forRead`), null
+    /// outside a style update or a reader scope.
+    pub fn init(element: *runtime.Instance, reads: *StateReads, has_cache: ?*HasCache) ?StyleMatcher {
         const node = instance_bridge.getNodeBase(element) orelse return null;
         var root = node;
         while (root.parent_node) |parent| root = parent;
         const root_instance = instanceOf(root) orelse return null;
         var matcher = Matcher.init(root, root_instance);
         matcher.state_reads = reads;
+        matcher.has_cache = has_cache;
         return .{ .matcher = matcher };
     }
 
@@ -744,11 +791,12 @@ pub const StyleMatcher = struct {
     /// root `shadow`'s style sheets: seen from inside, the host is
     /// featureless (CSS Scoping 3.1.1) - only :host, :host() and the logical
     /// combinations of them match it - and nothing is above it.
-    pub fn initForHost(host: *runtime.Instance, shadow: *runtime.Instance, reads: *StateReads) ?StyleMatcher {
+    pub fn initForHost(host: *runtime.Instance, shadow: *runtime.Instance, reads: *StateReads, has_cache: ?*HasCache) ?StyleMatcher {
         _ = instance_bridge.getNodeBase(host) orelse return null;
         const shadow_node = instance_bridge.getNodeBase(shadow) orelse return null;
         var matcher = Matcher.init(shadow_node, shadow);
         matcher.state_reads = reads;
+        matcher.has_cache = has_cache;
         return .{ .matcher = matcher };
     }
 
@@ -814,6 +862,7 @@ pub const StyleMatcher = struct {
         const root_instance = instanceOf(root) orelse return false;
         var inner = Matcher.init(root, root_instance);
         inner.state_reads = self.matcher.state_reads;
+        inner.has_cache = self.matcher.has_cache;
         const data = dataOf(element) orelse return false;
         const own = &simples[at].PseudoElement;
         if (own.argument) |list| if (!inner.matchesList(.{ .node = element }, list)) return false;
@@ -1322,6 +1371,9 @@ const Matcher = struct {
     /// the per-element dynamic state a match read is recorded.
     pseudo_target: ?[]const u8 = null,
     state_reads: ?*StateReads = null,
+    /// The style matching's :has() results while a style update or a
+    /// reader scope is open (`HasCache`; null for every DOM query).
+    has_cache: ?*HasCache = null,
     /// Matching a scoped style rule (Cascade 6 3.5, StyleMatcher.enterScope):
     /// `scope` is the scoping root - an element, a featureless shadow host or
     /// a document - and :scope matches that node and nothing else (no root
@@ -1626,6 +1678,9 @@ const Matcher = struct {
     fn matchesHostHas(self: *const Matcher, subject: Subject, list: *const SelectorList) bool {
         const root = self.shadow_root orelse return false;
         if (self.shadow_host != subject.node) return false;
+        if (debug_checks) if (self.has_cache) |cache| {
+            cache.evaluations += 1;
+        };
         var anchored = self.*;
         anchored.anchor = subject.node;
         anchored.anchor_featureless = true;
@@ -1987,6 +2042,9 @@ const Matcher = struct {
     /// subtree; one starting with a sibling combinator only among its later
     /// siblings and their subtrees.
     fn matchesHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
+        if (debug_checks) if (self.has_cache) |cache| {
+            cache.evaluations += 1;
+        };
         var anchored = self.*;
         anchored.anchor = node;
         anchored.anchor_featureless = false;
