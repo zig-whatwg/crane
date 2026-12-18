@@ -6061,7 +6061,13 @@ const CostGroup = struct {
     }
 };
 
-const FoundGroup = struct { group: ?CostGroup, nearest: ?[]const u8 };
+const FoundGroup = struct {
+    group: ?CostGroup,
+    nearest: ?[]const u8,
+    /// What the joins found (GitHub #619): a window that joined an older
+    /// group, or one that could not, and why.
+    notes: []const []const u8 = &.{},
+};
 
 /// The windows of `want` that stand for the tip, grouped by tip and base;
 /// of the groups, the one at the newest tree decides - a tree that has
@@ -6070,9 +6076,16 @@ const FoundGroup = struct { group: ?CostGroup, nearest: ?[]const u8 };
 /// by-its-tree-and-the-run-that-decides-is-the-one-quoted). A window with no
 /// VERDICT line (a diagnostic run) joins no group. `nearest`: why the first
 /// window that does not stand does not, when no group is found.
+///
+/// A group at a later tip whose windows measure only rows the suite at an
+/// older group's tip did not have - rows main added after that pair - joins
+/// that older group instead of deciding as the newest ([ruling mgtool3-1],
+/// GitHub #619, `joinTarget`): a lane whose own row-map line names a row main
+/// added measures that row alone, never the whole suite again. A later
+/// window that measures a row the older tip already had joins nothing.
 fn findCostGroup(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence, want: CostWant) !FoundGroup {
     var nearest: ?[]const u8 = null;
-    const Building = struct { tip: []const u8, base: []const u8, runs: std.ArrayList(CostRun) };
+    const Building = struct { tip: []const u8, base: []const u8, runs: std.ArrayList(CostRun), joined: bool = false };
     var groups: std.ArrayList(Building) = .empty;
     for (ev.costs) |run| {
         if (!want.takes(run)) continue;
@@ -6092,65 +6105,209 @@ fn findCostGroup(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         try g.runs.append(arena, run);
     }
     if (groups.items.len == 0) return .{ .group = null, .nearest = nearest };
-    var best = &groups.items[0];
-    for (groups.items[1..]) |*g| {
-        if (mem.eql(u8, g.tip, best.tip)) continue;
-        if (try git.isAncestor(arena, best.tip, g.tip)) {
+    // GitHub #619 (B): each group that measures only rows an older group's
+    // tip lacked joins the newest such group.
+    var notes: std.ArrayList([]const u8) = .empty;
+    for (groups.items, 0..) |*h, hi| {
+        var target: ?usize = null;
+        var refusal: ?[]const u8 = null;
+        for (groups.items, 0..) |*o, oi| {
+            if (oi == hi or o.joined or mem.eql(u8, o.tip, h.tip)) continue;
+            if (!try git.isAncestor(arena, o.tip, h.tip)) continue;
+            switch (try joinTarget(arena, git, o.tip, h.runs.items)) {
+                .joins => {
+                    if (target) |t| {
+                        if (try git.isAncestor(arena, groups.items[t].tip, o.tip)) target = oi;
+                    } else target = oi;
+                },
+                .shares => |row| if (refusal == null) {
+                    refusal = try std.fmt.allocPrint(arena, "cost: {s} at {s} joins no older pair: it measures {s}, which the suite at the older pair's tip {s} already had - a window joins an older pair only over rows that tip lacked (GitHub #619)", .{ try runDirs(arena, h.runs.items), h.tip[0..10], row, o.tip[0..10] });
+                },
+                .not => {},
+            }
+        }
+        if (target) |t| {
+            const o = &groups.items[t];
+            try o.runs.appendSlice(arena, h.runs.items);
+            h.joined = true;
+            try notes.append(arena, try std.fmt.allocPrint(arena, "cost: {s} at {s} (base {s}) joins the pair at {s}: it measures only rows the suite at {s} did not have, rows main added after that pair (GitHub #619, [ruling mgtool3-1])", .{ try runDirs(arena, h.runs.items), h.tip[0..10], h.base[0..10], o.tip[0..10], o.tip[0..10] }));
+        } else if (refusal) |r| try notes.append(arena, r);
+    }
+    var best: ?*Building = null;
+    for (groups.items) |*g| {
+        if (g.joined) continue;
+        const b = best orelse {
             best = g;
-        } else if (!try git.isAncestor(arena, g.tip, best.tip)) {
-            const a = try git.commitTime(arena, best.tip);
-            const b = try git.commitTime(arena, g.tip);
-            if (a != null and b != null and b.? > a.?) best = g;
+            continue;
+        };
+        if (mem.eql(u8, g.tip, b.tip)) continue;
+        if (try git.isAncestor(arena, b.tip, g.tip)) {
+            best = g;
+        } else if (!try git.isAncestor(arena, g.tip, b.tip)) {
+            const a = try git.commitTime(arena, b.tip);
+            const c = try git.commitTime(arena, g.tip);
+            if (a != null and c != null and c.? > a.?) best = g;
         }
     }
-    return .{ .group = .{ .tip = best.tip, .base = best.base, .runs = best.runs.items }, .nearest = null };
+    const chosen = best.?;
+    return .{ .group = .{ .tip = chosen.tip, .base = chosen.base, .runs = chosen.runs.items }, .nearest = null, .notes = notes.items };
+}
+
+fn runDirs(arena: Allocator, runs: []const CostRun) ![]const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    for (runs) |r| try names.append(arena, r.dir);
+    return mem.join(arena, ", ", names.items);
+}
+
+/// Whether windows `runs` (a later group's) may join the group at `older`
+/// (GitHub #619): each names the workloads it measured (`--only`, WINDOW
+/// `workloads=`) and none of them is a row of the suite at `older`. `shares`
+/// names a row the older tip already had; `not` when the suite at `older`
+/// cannot be read or a window names no workloads (a whole-suite window is
+/// never a join: it is a pair of its own).
+fn joinTarget(arena: Allocator, git: Git, older: []const u8, runs: []const CostRun) !union(enum) { joins, shares: []const u8, not } {
+    // mgtool3 red: no join yet.
+    if (true) return .not;
+    const then = (try suiteWorkloadsAt(arena, git, older)) orelse return .not;
+    for (runs) |r| {
+        if (r.only.len == 0) return .not;
+        const rows = r.workloads orelse return .not;
+        if (rows.len == 0) return .not;
+        for (rows) |w| if (containsStr(then, w)) return .{ .shares = w };
+    }
+    return .joins;
+}
+
+fn containsStr(list: []const []const u8, s: []const u8) bool {
+    for (list) |x| if (mem.eql(u8, x, s)) return true;
+    return false;
+}
+
+/// The workloads tests/perf/suite.json names at `rev`, or null when it
+/// cannot be read there or does not parse.
+fn suiteWorkloadsAt(arena: Allocator, git: Git, rev: []const u8) !?[]const []const u8 {
+    const text = (try git.show(arena, rev, "tests/perf/suite.json")) orelse return null;
+    const pages = cost_rows.parseSuite(arena, text) catch return null;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (pages) |p| try out.appendSlice(arena, p.workloads);
+    return out.items;
+}
+
+/// Whether a row-map line of the lane's own diff names workload `w` by a
+/// glob - a WIDE line (`*`) names no row in particular, and the baseline is
+/// every pair's, not the diff's (GitHub #619).
+fn laneNamesRow(need: CostNeed, w: []const u8) bool {
+    for (need.hits) |h| {
+        if (h.line.wide) continue;
+        for (h.line.globs) |glob| if (cost_rows.globMatch(glob, w)) return true;
+    }
+    return false;
+}
+
+/// The rows a group must cover (lane mgtool3, GitHub #619, [ruling
+/// mgtool3-1]): each window is held to the suite at its group's tip, the
+/// state it was drawn from (lesson workflow-check-evidence-against-the-state-
+/// it-was-drawn-from-not-the-state-now). Of the rows the diff needs at the
+/// tip's merge base, a row the suite at the group's tip did not have - main
+/// added it after the pair - is required only when a row-map line of the
+/// lane's own diff names it (`laneNamesRow`); the others are named in a
+/// NOTE. When the suite at the group's tip cannot be read, every row is
+/// required, as before.
+fn groupNeed(arena: Allocator, git: Git, need: CostNeed, g: CostGroup, what: []const u8, report: *Report) ![]const []const u8 {
+    // mgtool3 red: every row required, as before.
+    if (true) return need.workloads;
+    const then = (try suiteWorkloadsAt(arena, git, g.tip)) orelse return need.workloads;
+    var required: std.ArrayList([]const u8) = .empty;
+    var later: std.ArrayList([]const u8) = .empty;
+    for (need.workloads) |w| {
+        if (containsStr(then, w) or laneNamesRow(need, w)) try required.append(arena, w) else try later.append(arena, w);
+    }
+    if (later.items.len > 0) try report.note("cost: {d} row(s) main added to the suite after the {s}s' tip {s} are not required of them - no row-map line of the lane's own diff names them (GitHub #619): {s}", .{ later.items.len, what, g.tip[0..10], try someOf(arena, later.items, 12) });
+    return required.items;
+}
+
+/// The rows a window measured: a targeted window its WINDOW `workloads=`
+/// (`unknown` without it: a window from before lane costfast1); a
+/// whole-suite window the suite at its own tip (GitHub #619: a row main added
+/// later is not one it ran), or every workload when that cannot be read.
+const Measured = union(enum) { all, rows: []const []const u8, unknown };
+
+fn measuredRows(arena: Allocator, git: Git, run: CostRun) !Measured {
+    if (run.only.len > 0) return if (run.workloads) |w| .{ .rows = w } else .unknown;
+    // mgtool3 red: a whole-suite window measured every workload, as before.
+    if (true) return .all;
+    const tip = (try git.resolve(arena, run.tip)) orelse return .all;
+    return if (try suiteWorkloadsAt(arena, git, tip)) |w| .{ .rows = w } else .all;
+}
+
+fn firstRow(m: Measured) []const u8 {
+    return switch (m) {
+        .rows => |r| if (r.len > 0) r[0] else "every workload",
+        else => "every workload",
+    };
 }
 
 /// Whether `g`'s windows cover the rows `need` asks for (GitHub #582): no
 /// two of them measure one workload (an overlap leaves a row with two
 /// verdicts, and the lane would choose between them), and their union holds
-/// every workload the diff needs, or one window ran the whole suite. `what`
-/// names the windows ("window", "memory window"). One window reads as before.
+/// every workload the group must cover (`groupNeed`, GitHub #619), or one
+/// window ran the whole suite. `what` names the windows ("window", "memory
+/// window"). One window reads as before.
 fn checkGroupRows(arena: Allocator, ctx: *Context, need: CostNeed, g: CostGroup, comptime what: []const u8, report: *Report) !void {
-    // Overlaps: a whole-suite window measures every workload.
-    for (g.runs, 0..) |a, i| for (g.runs[i + 1 ..]) |b| {
+    const rows = try arena.alloc(Measured, g.runs.len);
+    for (g.runs, 0..) |run, i| rows[i] = try measuredRows(arena, ctx.git, run);
+    // Overlaps: a whole-suite window measures every workload of the suite at its tip.
+    for (g.runs, 0..) |a, i| for (g.runs[i + 1 ..], i + 1..) |b, j| {
         const shared: ?[]const u8 = blk: {
-            if (a.only.len == 0) break :blk if (b.workloads) |w| (if (w.len > 0) w[0] else "every workload") else "every workload";
-            if (b.only.len == 0) break :blk if (a.workloads) |w| (if (w.len > 0) w[0] else "every workload") else "every workload";
-            const wa = a.workloads orelse break :blk null;
-            const wb = b.workloads orelse break :blk null;
+            if (rows[i] == .all) break :blk firstRow(rows[j]);
+            if (rows[j] == .all) break :blk firstRow(rows[i]);
+            const wa = switch (rows[i]) {
+                .rows => |r| r,
+                else => break :blk null,
+            };
+            const wb = switch (rows[j]) {
+                .rows => |r| r,
+                else => break :blk null,
+            };
             for (wa) |x| for (wb) |y| if (mem.eql(u8, x, y)) break :blk x;
             break :blk null;
         };
         if (shared) |w| try report.refused("cost: {s} and {s}, {s}s of one tip {s} and base {s}, both measure {s}: a split pair's windows are disjoint - keep one, and move the superseded one to superseded/ beside evidence/", .{ a.dir, b.dir, what, g.tip[0..10], g.base[0..10], w });
     };
+    const req = try groupNeed(arena, ctx.git, need, g, what, report);
     if (g.runs.len == 1) {
         const run = g.runs[0];
-        if (run.only.len == 0) return report.ok("cost: the " ++ what ++ " ran the whole suite", .{});
-        const measured = run.workloads orelse {
-            if (comptime mem.eql(u8, what, "memory window")) return report.note("cost: the memory window ran only {s} (--only) and names no workloads (a window from before lane costfast1): its rows are not checked", .{run.only});
-            if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
-                try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
-            return;
+        const measured = switch (rows[0]) {
+            .all => return report.ok("cost: the " ++ what ++ " ran the whole suite", .{}),
+            .rows => |r| r,
+            .unknown => {
+                if (comptime mem.eql(u8, what, "memory window")) return report.note("cost: the memory window ran only {s} (--only) and names no workloads (a window from before lane costfast1): its rows are not checked", .{run.only});
+                if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
+                    try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
+                return;
+            },
         };
-        const gone = try cost_rows.missing(arena, need.workloads, measured);
-        if (gone.len == 0) return report.ok("cost: the " ++ what ++ "'s rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
+        const gone = try cost_rows.missing(arena, req, measured);
+        if (gone.len == 0) {
+            if (run.only.len == 0) return report.ok("cost: the " ++ what ++ " ran the whole suite ({d} workloads at its tip {s}; the diff needs {d} of them)", .{ measured.len, g.tip[0..10], req.len });
+            return report.ok("cost: the " ++ what ++ "'s rows cover the {d} workloads the diff needs (--only={s})", .{ req.len, run.only });
+        }
         if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
             try report.refused("cost: the " ++ what ++ "'s rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
         return;
     }
     var measured: std.ArrayList([]const u8) = .empty;
-    for (g.runs) |run| {
-        if (run.only.len == 0) return report.ok("cost: {s} ran the whole suite ({s}: the {d} {s}s of one tip and base)", .{ run.dir, try g.dirs(arena), g.runs.len, what });
-        const w = run.workloads orelse {
+    for (g.runs, 0..) |run, i| switch (rows[i]) {
+        .all => return report.ok("cost: {s} ran the whole suite ({s}: the {d} {s}s of one tip and base)", .{ run.dir, try g.dirs(arena), g.runs.len, what }),
+        .rows => |r| try measured.appendSlice(arena, r),
+        .unknown => {
             if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
                 try report.refused("cost: {s} ran only {s} (--only) and names no workloads (a window from before lane costfast1): a split pair's parts name their workloads", .{ run.dir, run.only });
             return;
-        };
-        try measured.appendSlice(arena, w);
-    }
-    const gone = try cost_rows.missing(arena, need.workloads, measured.items);
-    if (gone.len == 0) return report.ok("cost: the {d} " ++ what ++ "s' rows cover the {d} workloads the diff needs ({s})", .{ g.runs.len, need.workloads.len, try g.dirs(arena) });
+        },
+    };
+    const gone = try cost_rows.missing(arena, req, measured.items);
+    if (gone.len == 0) return report.ok("cost: the {d} " ++ what ++ "s' rows cover the {d} workloads the diff needs ({s})", .{ g.runs.len, req.len, try g.dirs(arena) });
     if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
         try report.refused("cost: the {d} " ++ what ++ "s' rows do not cover {d} workload(s) the diff needs: {s} ({s}: a window over them, or a `cost-waived only` ruling)", .{ g.runs.len, gone.len, try someOf(arena, gone, 12), try g.dirs(arena) });
 }
@@ -6413,6 +6570,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     // verdicts (lane linperf1) - a Linux instruction verdict, its memory
     // half from Mac memory windows.
     const full = try findCostGroup(arena, ctx, git, opts, ev, .full);
+    for (full.notes) |n| try report.note("{s}", .{n});
     var linux: ?CostGroup = null;
     // Why no Linux instruction window stood, when one was there (lane build443: build435's W_new, its base the lane's
     // own merge commit, read "the evidence holds no perf_bench window output").
@@ -6421,6 +6579,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
         .shadow => for (ev.costs) |r| if (r.instructions_verdict) try report.note("cost (shadow): {s}: a Linux instruction verdict on {s}, read beside the pair through the shadow week and never as it ([ruling linperf1-1]): {s}", .{ r.dir, r.host, if (r.verdict) |v| v.line else "no VERDICT line" }),
         .accepted => if (full.group == null) {
             const lin = try findCostGroup(arena, ctx, git, opts, ev, .instructions);
+            for (lin.notes) |n| try report.note("{s}", .{n});
             linux = lin.group;
             linux_nearest = lin.nearest;
         },
@@ -6446,6 +6605,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
             try report.ok("cost: the memory pass ran, as {s} needs", .{m});
         } else {
             const found_m = try findCostGroup(arena, ctx, git, opts, ev, .memory);
+            for (found_m.notes) |n| try report.note("{s}", .{n});
             if (found_m.group) |mg| {
                 memory = mg;
                 const host = mg.runs[0].host;
@@ -10056,6 +10216,167 @@ test "the check: a Mac pair that stands for its instruction verdict by a ruling 
     printProblems(&r2);
     try testing.expectEqual(@as(u32, 0), r2.problems);
     try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "nodes"));
+}
+
+// ---------------------------------------------------------------------------
+// Rows main added after a cost pair (lane mgtool3, GitHub #619, [ruling
+// mgtool3-1]): a pair is held to the suite at its own tip (A), and a window
+// over only the rows that tip lacked joins it (B).
+
+/// checkCostRows alone, at `tip` (merge base `base`, the lane's `paths`).
+fn costRowsReport(ar: Allocator, git: Git, tip: []const u8, base: []const u8, paths: []const []const u8, ev: Evidence, policy: CostPolicy) !Report {
+    var ctx: Context = .{ .arena = ar, .git = git, .tip = tip, .main_ref = "main", .tip_base = base, .lane_at_tip = .empty, .rulings = ev.rulings, .held = "" };
+    for (paths) |p| try ctx.lane_at_tip.put(ar, p, {});
+    var report: Report = .{ .arena = ar };
+    const opts: Options = .{ .lane = "lane1", .tip = tip, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    try checkCostRows(ar, &ctx, git, opts, ev, "", base, tip, paths, policy, &report);
+    return report;
+}
+
+const seq1_l_window = @embedFile("merge_gate_fixtures/seq1-linux-5f271cd27-WINDOW");
+const seq1_l_log = @embedFile("merge_gate_fixtures/seq1-linux-5f271cd27-window.log");
+const seq1_l_report = @embedFile("merge_gate_fixtures/seq1-linux-5f271cd27-cost-tip-vs-base.txt");
+const seq1_suite_then = @embedFile("merge_gate_fixtures/seq1-suite-5f271cd27.json");
+const seq1_suite_now = @embedFile("merge_gate_fixtures/seq1-suite-36d50e1ee.json");
+const seq1_rows = @embedFile("merge_gate_fixtures/seq1-cost-rows-36d50e1ee.txt");
+
+test "seq1's case: its whole-suite Linux pair at 5f271cd27 stands for its tip 544b96ce0 after a merge of main added the 4 dump.* rows, which the lane's diff does not name (GitHub #619, [rulings seq1-12, mgtool3-1])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    const tip = "544b96ce098646ec5a2649887a45d8eaf1bc8bc2";
+    const merge_base = "36d50e1ee89ea846b0deb1a02e8acfbcf963c180";
+    const pair_tip = "5f271cd276ebf1a40a096e5605bbdbf2d88ed118";
+    const pair_base = "02ca7b0ca6a1a8b9cfd789d813b8aa3a774869cf";
+    for ([_][]const u8{ tip, merge_base, pair_tip, pair_base, pair_base[0..10] }) |s| {
+        const full = if (s.len == 10) pair_base else s;
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s}), full);
+    }
+    try g.put(ar, "merge-base " ++ pair_tip ++ " main", pair_base);
+    try g.put(ar, "merge-base --is-ancestor " ++ pair_base ++ " main", "");
+    // The lane's binding work (src/webidl/codegen: WIDE) at both ends; main's
+    // merge brought mdperf1's dump rows between the pair and the tip.
+    const lane = "src/webidl/codegen/ir.zig\x00src/runtime/conversions.zig\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ pair_base ++ " " ++ pair_tip, lane);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ pair_tip ++ " " ++ tip, "tests/perf/suite.json\x00tests/perf/workloads/dump.html\x00src/html/document_dump/markdown.zig\x00tools/perf_bench/dump.zig\x00");
+    try g.put(ar, "show " ++ pair_tip ++ ":tests/perf/suite.json", seq1_suite_then);
+    const ev = try readEvidence(ar, &.{
+        .{ .path = "linux-5f271cd27/WINDOW", .text = seq1_l_window },
+        .{ .path = "linux-5f271cd27/window.log", .text = seq1_l_log },
+        .{ .path = "linux-5f271cd27/cost-tip-vs-base.txt", .text = seq1_l_report },
+    });
+    const policy: CostPolicy = .{ .rows = seq1_rows, .memory = "", .suite = seq1_suite_now };
+    const r = try costRowsReport(ar, g.git(), tip, merge_base, &.{ "src/webidl/codegen/ir.zig", "src/runtime/conversions.zig" }, ev, policy);
+    printProblems(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK cost pair", "linux-5f271cd27, tip 5f271cd276ebf1a40a096e5605bbdbf2d88ed118"));
+    try testing.expect(reportHas(&r, "NOTE cost: 4 row(s) main added to the suite after the windows' tip 5f271cd276 are not required of them", "dump.markdown-docs, dump.markdown-docs-restyled, dump.markdown-fit-docs, dump.links-docs"));
+    try testing.expect(reportHas(&r, "OK cost: the window ran the whole suite (216 workloads at its tip 5f271cd276; the diff needs 216 of them)", ""));
+}
+
+/// The suite before main added dom.new-row (at the lane's sha_a), and after
+/// (at the tip's merge base).
+const suite_before = costfast_suite;
+const suite_after =
+    \\{"format": "crane-perf-suite/1", "pages": [
+    \\  {"page": "memory/idle.html", "kind": "idle", "workloads": ["memory.idle-page"]},
+    \\  {"page": "workloads/overhead.html", "kind": "timed", "workloads": ["overhead.empty"]},
+    \\  {"page": "workloads/tree.html", "kind": "timed", "workloads": ["dom.build-tree", "dom.clone-node"]},
+    \\  {"page": "workloads/new.html", "kind": "timed", "workloads": ["dom.new-row"]},
+    \\  {"page": "workloads/json.html", "kind": "timed", "workloads": ["json.parse"]},
+    \\  {"page": "load/news.html", "kind": "chain", "workloads": ["load.news"]},
+    \\  {"page": "memory/growth.html", "kind": "chain", "workloads": ["memory.page-growth"]}
+    \\]}
+;
+
+/// The fake repository, with the pair's tree sha_a an ancestor of the tip
+/// sha_b and the suite at sha_a before main's new row.
+fn rowsRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_a ++ " " ++ sha_b, "");
+    try g.put(ar, "show " ++ sha_a ++ ":tests/perf/suite.json", suite_before);
+}
+
+fn rowsReport(ar: Allocator, g: *FakeGit, rows: []const u8, cost: []const EvidenceFile) !Report {
+    const ev = try readEvidence(ar, cost);
+    const policy: CostPolicy = .{ .rows = rows, .memory = "", .suite = suite_after };
+    return costRowsReport(ar, g.git(), sha_b, sha_n, &.{ "src/dom/a.zig", "tests/dom/a_test.zig", "docs/lessons/l.md" }, ev, policy);
+}
+
+/// A whole-suite Linux instruction window at `tree`.
+fn linuxWhole(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D C\nonly=\nhost=server1\nos=linux\nverdict=instructions\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = instr_within ++ "\n" },
+    };
+}
+
+test "A: a row main added after the pair is required when a row-map line of the lane's own diff names it, and not when only a WIDE line does (GitHub #619)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try rowsRepo(ar, &g);
+    // The lane's src/dom line names dom.* - dom.new-row among them: the old
+    // pair lacks it, and a window over it is required.
+    const old = linuxPart("cost-old", sha_a, "1111111111", need6, instr_within);
+    const named = try rowsReport(ar, &g, costfast_rows, &old);
+    try testing.expect(reportHas(&named, "REFUSED cost: the window's rows do not cover 1 workload(s) the diff needs", "dom.new-row"));
+    try testing.expect(!reportHas(&named, "NOTE cost: ", "row(s) main added"));
+    // A WIDE line names no row in particular: the whole-suite pair at sha_a
+    // stands for the suite it ran, and the new row is named in a NOTE.
+    const whole = linuxWhole("cost-whole", sha_a, "1111111111");
+    const wide = try rowsReport(ar, &g, "src/dom/**\t*\tthe whole suite\n", &whole);
+    printProblems(&wide);
+    try testing.expectEqual(@as(u32, 0), wide.problems);
+    try testing.expect(reportHas(&wide, "NOTE cost: 1 row(s) main added to the suite after the windows' tip aaaaaaaaaa are not required of them", "dom.new-row"));
+    try testing.expect(reportHas(&wide, "OK cost: the window ran the whole suite (7 workloads at its tip aaaaaaaaaa; the diff needs 7 of them)", ""));
+    // The suite at the pair's tip cannot be read: every row is required, as before.
+    var g2: FakeGit = .{};
+    try fakeRepo(ar, &g2);
+    try g2.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    const unread = try rowsReport(ar, &g2, costfast_rows, &old);
+    try testing.expect(reportHas(&unread, "REFUSED cost: the window's rows do not cover 1 workload(s) the diff needs", "dom.new-row"));
+}
+
+test "B: a window at a later tip over only the rows the older pair's tip lacked joins that pair, and the two cover the diff's rows (GitHub #619)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try rowsRepo(ar, &g);
+    const both = comptime (linuxPart("cost-old", sha_a, "1111111111", need6, instr_within) ++
+        linuxPart("cost-new", sha_b, "2222222222", "dom.new-row", instr_within));
+    const r = try rowsReport(ar, &g, costfast_rows, &both);
+    printProblems(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "NOTE cost: cost-new at bbbbbbbbbb (base 2222222222) joins the pair at aaaaaaaaaa", "rows main added after that pair"));
+    try testing.expect(reportHas(&r, "OK cost: the 2 windows' rows cover the 7 workloads the diff needs", "cost-old, cost-new"));
+    try testing.expect(reportHas(&r, "OK cost pair", "cost-old, tip"));
+    try testing.expect(reportHas(&r, "OK cost pair", "cost-new, tip"));
+    // The joined window is judged by its own verdict.
+    const over = comptime (linuxPart("cost-old", sha_a, "1111111111", need6, instr_within) ++
+        linuxPart("cost-new", sha_b, "2222222222", "dom.new-row", "TIME AND INSTRUCTIONS OVER THE BAR (y)\n  dom.new-row  instructions: 1.100 (tip 1 M | base 1 M)\nVERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)"));
+    const r2 = try rowsReport(ar, &g, costfast_rows, &over);
+    try testing.expect(reportHas(&r2, "REFUSED cost row over the bar without a ruling", "dom.new-row instructions"));
+}
+
+test "B: a later window that measures a row the older pair's tip already had joins nothing, and decides as the newest pair (GitHub #619)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try rowsRepo(ar, &g);
+    const both = comptime (linuxPart("cost-old", sha_a, "1111111111", need6, instr_within) ++
+        linuxPart("cost-new", sha_b, "2222222222", "dom.new-row,dom.build-tree", instr_within));
+    const r = try rowsReport(ar, &g, costfast_rows, &both);
+    try testing.expect(reportHas(&r, "NOTE cost: cost-new at bbbbbbbbbb joins no older pair: it measures dom.build-tree, which the suite at the older pair's tip aaaaaaaaaa already had", ""));
+    try testing.expect(reportHas(&r, "OK cost pair", "cost-new, tip"));
+    try testing.expect(!reportHas(&r, "OK cost pair", "cost-old, tip"));
+    try testing.expect(reportHas(&r, "REFUSED cost: the window's rows do not cover 5 workload(s) the diff needs", "overhead.empty"));
 }
 
 // ---------------------------------------------------------------------------
