@@ -292,7 +292,7 @@ pub const XRFrame = struct {
         return try XRFrameImpl.get_detectedPlanes(instance);
     }
 
-    pub fn call_fillJointRadii(instance: *runtime.Instance, jointSpaces: runtime.JSValue, radii: runtime.JSValue) anyerror!bool {
+    pub fn call_fillJointRadii(instance: *runtime.Instance, jointSpaces: []const *runtime.Instance, radii: runtime.JSValue) anyerror!bool {
         if (comptime !implemented.call_fillJointRadii) @compileError("XRFrameImpl declares no call_fillJointRadii: XRFrame.fillJointRadii is not implemented");
 
         return try XRFrameImpl.call_fillJointRadii(instance, jointSpaces, radii);
@@ -334,7 +334,7 @@ pub const XRFrame = struct {
         return try XRFrameImpl.call_getPose(instance, space, baseSpace);
     }
 
-    pub fn call_fillPoses(instance: *runtime.Instance, spaces: runtime.JSValue, baseSpace: *runtime.Instance, transforms: runtime.JSValue) anyerror!bool {
+    pub fn call_fillPoses(instance: *runtime.Instance, spaces: []const *runtime.Instance, baseSpace: *runtime.Instance, transforms: runtime.JSValue) anyerror!bool {
         if (comptime !implemented.call_fillPoses) @compileError("XRFrameImpl declares no call_fillPoses: XRFrame.fillPoses is not implemented");
 
         return try XRFrameImpl.call_fillPoses(instance, spaces, baseSpace, transforms);
@@ -351,6 +351,13 @@ pub const XRFrame = struct {
 
         return try XRFrameImpl.call_getJointPose(instance, joint, baseSpace);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_fillJointRadii", 0b1 },
+        .{ "call_fillPoses", 0b1 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

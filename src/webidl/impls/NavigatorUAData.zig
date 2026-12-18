@@ -122,17 +122,13 @@ pub fn get_platform(instance: *runtime.Instance) anyerror!runtime.DOMString {
 }
 
 /// UA-CH 4.1.6 getHighEntropyValues(hints).
-pub fn call_getHighEntropyValues(instance: *runtime.Instance, hints: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_getHighEntropyValues(instance: *runtime.Instance, hints: []const runtime.DOMString) anyerror!runtime.JSValue {
     const realm = engine.currentRealm() orelse instance.ctx;
     const allocator = realm.allocator;
-    // The IDL argument: sequence<DOMString>.
-    const list = (try engine.convertToSequenceOfDOMStrings(realm, hints, allocator)) orelse return error.TypeError;
-    defer {
-        for (list) |hint| allocator.free(hint);
-        allocator.free(list);
-    }
+    // The IDL argument, sequence<DOMString>, the binding converted (GitHub
+    // #505).
     var wanted: Wanted = .{};
-    for (list) |hint| wanted.add(hint);
+    for (hints) |hint| wanted.add(hint.asSlice());
     // The values are this object's, read now (Blink fills uaData from the
     // NavigatorUAData's values in the call, and resolves it in a task).
     const reported = metadataOf(instance);

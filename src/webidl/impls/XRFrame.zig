@@ -120,7 +120,7 @@ pub fn call_getHitTestResultsForTransientInput(instance: *runtime.Instance, hitT
 }
 
 /// Operation: fillPoses
-pub fn call_fillPoses(instance: *runtime.Instance, spaces: runtime.JSValue, baseSpace: *runtime.Instance, transforms: runtime.JSValue) anyerror!bool {
+pub fn call_fillPoses(instance: *runtime.Instance, spaces: []const *runtime.Instance, baseSpace: *runtime.Instance, transforms: runtime.JSValue) anyerror!bool {
     _ = instance;
     _ = spaces;
     _ = baseSpace;
@@ -137,7 +137,7 @@ pub fn call_getJointPose(instance: *runtime.Instance, joint: *runtime.Instance, 
 }
 
 /// Operation: fillJointRadii
-pub fn call_fillJointRadii(instance: *runtime.Instance, jointSpaces: runtime.JSValue, radii: runtime.JSValue) anyerror!bool {
+pub fn call_fillJointRadii(instance: *runtime.Instance, jointSpaces: []const *runtime.Instance, radii: runtime.JSValue) anyerror!bool {
     _ = instance;
     _ = jointSpaces;
     _ = radii;

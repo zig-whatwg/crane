@@ -251,11 +251,17 @@ pub const MessageEvent = struct {
         return try MessageEventImpl.get_ports(instance);
     }
 
-    pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), data: webidl.Opt(runtime.JSValue), origin: webidl.Opt(runtime.USVString), lastEventId: webidl.Opt(runtime.DOMString), source: webidl.Opt(?MessageEventSource), ports: webidl.Opt(runtime.JSValue)) anyerror!void {
+    pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), data: webidl.Opt(runtime.JSValue), origin: webidl.Opt(runtime.USVString), lastEventId: webidl.Opt(runtime.DOMString), source: webidl.Opt(?MessageEventSource), ports: webidl.Opt([]const *runtime.Instance)) anyerror!void {
         if (comptime !implemented.call_initMessageEvent) @compileError("MessageEventImpl declares no call_initMessageEvent: MessageEvent.initMessageEvent is not implemented");
 
         return try MessageEventImpl.call_initMessageEvent(instance, @"type", bubbles, cancelable, data, origin, lastEventId, source, ports);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_initMessageEvent", 0b10000000 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

@@ -404,11 +404,17 @@ pub const WEBGL_draw_buffers = struct {
         }
     }
 
-    pub fn call_drawBuffersWEBGL(instance: *runtime.Instance, buffers: runtime.JSValue) anyerror!void {
+    pub fn call_drawBuffersWEBGL(instance: *runtime.Instance, buffers: []const GLenum) anyerror!void {
         if (comptime !implemented.call_drawBuffersWEBGL) @compileError("WEBGL_draw_buffersImpl declares no call_drawBuffersWEBGL: WEBGL_draw_buffers.drawBuffersWEBGL is not implemented");
 
         return try WEBGL_draw_buffersImpl.call_drawBuffersWEBGL(instance, buffers);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_drawBuffersWEBGL", 0b1 },
+    };
 
     /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
     /// each member function has steps - the impl's function, or steps this file

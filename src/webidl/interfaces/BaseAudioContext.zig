@@ -381,7 +381,7 @@ pub const BaseAudioContext = struct {
         return try BaseAudioContextImpl.call_createBiquadFilter(instance);
     }
 
-    pub fn call_createIIRFilter(instance: *runtime.Instance, feedforward: runtime.JSValue, feedback: runtime.JSValue) anyerror!*runtime.Instance {
+    pub fn call_createIIRFilter(instance: *runtime.Instance, feedforward: []const f64, feedback: []const f64) anyerror!*runtime.Instance {
         if (comptime !implemented.call_createIIRFilter) @compileError("BaseAudioContextImpl declares no call_createIIRFilter: BaseAudioContext.createIIRFilter is not implemented");
 
         return try BaseAudioContextImpl.call_createIIRFilter(instance, feedforward, feedback);
@@ -445,7 +445,7 @@ pub const BaseAudioContext = struct {
         return try BaseAudioContextImpl.call_createBuffer(instance, numberOfChannels, length, sampleRate);
     }
 
-    pub fn call_createPeriodicWave(instance: *runtime.Instance, real: runtime.JSValue, imag: runtime.JSValue, constraints: webidl.Opt(PeriodicWaveConstraints)) anyerror!*runtime.Instance {
+    pub fn call_createPeriodicWave(instance: *runtime.Instance, real: []const f32, imag: []const f32, constraints: webidl.Opt(PeriodicWaveConstraints)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_createPeriodicWave) @compileError("BaseAudioContextImpl declares no call_createPeriodicWave: BaseAudioContext.createPeriodicWave is not implemented");
 
         return try BaseAudioContextImpl.call_createPeriodicWave(instance, real, imag, constraints);
@@ -461,6 +461,13 @@ pub const BaseAudioContext = struct {
         .{ "call_createDelay", 0b1 },
         .{ "call_createIIRFilter", 0b11 },
         .{ "call_createBuffer", 0b100 },
+        .{ "call_createPeriodicWave", 0b11 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_createIIRFilter", 0b11 },
         .{ "call_createPeriodicWave", 0b11 },
     };
 

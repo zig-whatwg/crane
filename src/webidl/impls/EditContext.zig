@@ -172,7 +172,7 @@ pub fn call_updateControlBounds(instance: *runtime.Instance, controlBounds: *run
 }
 
 /// Operation: updateCharacterBounds
-pub fn call_updateCharacterBounds(instance: *runtime.Instance, rangeStart: u32, characterBounds: runtime.JSValue) anyerror!void {
+pub fn call_updateCharacterBounds(instance: *runtime.Instance, rangeStart: u32, characterBounds: []const *runtime.Instance) anyerror!void {
     _ = instance;
     _ = rangeStart;
     _ = characterBounds;

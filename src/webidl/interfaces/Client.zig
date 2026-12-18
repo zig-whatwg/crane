@@ -201,7 +201,7 @@ pub const Client = struct {
         return try ClientImpl.get_lifecycleState(instance);
     }
 
-    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
         if (comptime !implemented.call_postMessage) @compileError("ClientImpl declares no call_postMessage: Client.postMessage is not implemented");
 
         return try ClientImpl.call_postMessage(instance, message, transfer);
@@ -229,6 +229,12 @@ pub const Client = struct {
     /// WebIDL `object` arguments (or sequences of `object`): a value that is
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
+        .{ "call_postMessage", 0b10 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
         .{ "call_postMessage", 0b10 },
     };
 

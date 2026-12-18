@@ -79,11 +79,17 @@ pub fn call_getLineDash(instance: *runtime.Instance) anyerror!runtime.JSValue {
     return try CanvasPathDrawingStylesImpl.call_getLineDash(instance);
 }
 
-pub fn call_setLineDash(instance: *runtime.Instance, segments: runtime.JSValue) anyerror!void {
+pub fn call_setLineDash(instance: *runtime.Instance, segments: []const f64) anyerror!void {
     if (comptime !implemented.call_setLineDash) @compileError("CanvasPathDrawingStylesImpl declares no call_setLineDash: CanvasPathDrawingStyles.setLineDash is not implemented");
 
     return try CanvasPathDrawingStylesImpl.call_setLineDash(instance, segments);
 }
+
+/// WebIDL sequence arguments: the slice parameters that are one sequence
+/// argument, converted in their place, never a variadic (bit i = argument i).
+pub const sequence_arguments = .{
+    .{ "call_setLineDash", 0b1 },
+};
 
 /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
 /// each member function has steps - the impl's function, or steps this file

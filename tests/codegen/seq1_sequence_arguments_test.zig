@@ -28,6 +28,16 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
+/// The entries of the table `pub const <name> = .{ ... };` in `out`, or ""
+/// when there is none: the other argument tables have entries that start
+/// the same way (`.{ "call_variadic", 0, "Thing" }` in interface_arguments).
+fn tableOf(out: []const u8, comptime name: []const u8) []const u8 {
+    const head = "pub const " ++ name ++ " = .{\n";
+    const start = (std.mem.indexOf(u8, out, head) orelse return "") + head.len;
+    const end = std.mem.indexOfPos(u8, out, start, "\n    };") orelse return "";
+    return out[start..end];
+}
+
 const idl =
     \\typedef sequence<Thing> Things;
     \\typedef unsigned long GLenum;
@@ -108,14 +118,15 @@ test "the binding learns which slice parameters are sequences from sequence_argu
     defer buffer.deinit();
     const out = try delegatesOf(&p, &buffer);
 
-    try testing.expect(contains(out, "pub const sequence_arguments = .{"));
+    const table = tableOf(out, "sequence_arguments");
+    try testing.expect(table.len != 0);
     inline for (.{ "call_direct", "call_maybe", "call_nullable", "call_aliased", "call_numbers", "call_nested", "call_over" }) |function| {
-        try testing.expect(contains(out, ".{ \"" ++ function ++ "\", 0b1 },"));
+        try testing.expect(contains(table, ".{ \"" ++ function ++ "\", 0b1 },"));
     }
-    try testing.expect(contains(out, ".{ \"call_later\", 0b10 },"));
-    try testing.expect(!contains(out, ".{ \"call_variadic\","));
-    try testing.expect(!contains(out, ".{ \"call_frozen\","));
-    try testing.expect(!contains(out, ".{ \"call_over__1\","));
+    try testing.expect(contains(table, ".{ \"call_later\", 0b10 },"));
+    try testing.expect(!contains(table, ".{ \"call_variadic\","));
+    try testing.expect(!contains(table, ".{ \"call_frozen\","));
+    try testing.expect(!contains(table, ".{ \"call_over__1\","));
 }
 
 test "a constructor's sequence argument is a slice, and constructor_sequence_arguments names it" {

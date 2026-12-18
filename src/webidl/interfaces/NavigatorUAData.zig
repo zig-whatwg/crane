@@ -195,7 +195,7 @@ pub const NavigatorUAData = struct {
         return try NavigatorUADataImpl.get_platform(instance);
     }
 
-    pub fn call_getHighEntropyValues(instance: *runtime.Instance, hints: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_getHighEntropyValues(instance: *runtime.Instance, hints: []const runtime.DOMString) anyerror!runtime.JSValue {
         if (comptime !implemented.call_getHighEntropyValues) @compileError("NavigatorUADataImpl declares no call_getHighEntropyValues: NavigatorUAData.getHighEntropyValues is not implemented");
 
         return try NavigatorUADataImpl.call_getHighEntropyValues(instance, hints);
@@ -205,6 +205,12 @@ pub const NavigatorUAData = struct {
         if (comptime !implemented.call_toJSON) @compileError("NavigatorUADataImpl declares no call_toJSON: NavigatorUAData.toJSON is not implemented");
         return try NavigatorUADataImpl.call_toJSON(instance);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_getHighEntropyValues", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

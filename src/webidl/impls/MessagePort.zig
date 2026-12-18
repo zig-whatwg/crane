@@ -338,17 +338,10 @@ pub fn call_close(instance: *runtime.Instance) anyerror!void {
 /// Operation: postMessage(message, transfer)
 /// "2. Let options be «[ "transfer" → transfer ]». 3. Run the message port
 /// post message steps providing this, targetPort, message and options."
-pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
-    const allocator = instance.ctx.allocator;
-    const objects = try engine.convertToSequenceOfObjects(instance.ctx, transfer, allocator);
-    defer {
-        for (objects) |object| object.release();
-        allocator.free(objects);
-    }
-    const list = try allocator.alloc(runtime.JSValue, objects.len);
-    defer allocator.free(list);
-    for (objects, list) |object, *item| item.* = object.value;
-    return postMessageSteps(instance, message, list);
+pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
+    // The binding converted transfer, a sequence<object>, in its place in
+    // the argument list (GitHub #505): its elements, Objects.
+    return postMessageSteps(instance, message, transfer);
 }
 
 /// Operation: postMessage(message, options)

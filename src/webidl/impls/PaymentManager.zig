@@ -53,7 +53,7 @@ pub fn set_userHint(instance: *runtime.Instance, value: runtime.DOMString) anyer
 }
 
 /// Operation: enableDelegations
-pub fn call_enableDelegations(instance: *runtime.Instance, delegations: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_enableDelegations(instance: *runtime.Instance, delegations: []const enums.PaymentDelegation) anyerror!runtime.JSValue {
     _ = instance;
     _ = delegations;
     return error.NotImplemented;

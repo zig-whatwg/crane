@@ -41,7 +41,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 }
 
 /// Operation: setPathData
-pub fn call_setPathData(instance: *runtime.Instance, pathData: runtime.JSValue) anyerror!void {
+pub fn call_setPathData(instance: *runtime.Instance, pathData: []const *runtime.Instance) anyerror!void {
     _ = instance;
     _ = pathData;
     return error.NotImplemented;

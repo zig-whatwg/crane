@@ -71,7 +71,7 @@ fn internalOf(instance: *runtime.Instance) !*InternalState {
 }
 
 /// Operation: subscribe(subscriptions) (4.1).
-pub fn call_subscribe(instance: *runtime.Instance, subscriptions: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_subscribe(instance: *runtime.Instance, subscriptions: []const dictionaries.CookieStoreGetOptions) anyerror!runtime.JSValue {
     const internal = try internalOf(instance);
     return service_worker.realm.cookieSubscriptions(instance, internal.registration_id, internal.scope_url, .subscribe, subscriptions);
 }
@@ -83,7 +83,7 @@ pub fn call_getSubscriptions(instance: *runtime.Instance) anyerror!runtime.JSVal
 }
 
 /// Operation: unsubscribe(subscriptions) (4.3).
-pub fn call_unsubscribe(instance: *runtime.Instance, subscriptions: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_unsubscribe(instance: *runtime.Instance, subscriptions: []const dictionaries.CookieStoreGetOptions) anyerror!runtime.JSValue {
     const internal = try internalOf(instance);
     return service_worker.realm.cookieSubscriptions(instance, internal.registration_id, internal.scope_url, .unsubscribe, subscriptions);
 }

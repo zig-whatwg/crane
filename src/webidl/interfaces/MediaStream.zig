@@ -215,7 +215,7 @@ pub const MediaStream = struct {
         /// constructor(stream)
         MediaStream: *runtime.Instance,
         /// constructor(tracks)
-        sequence: runtime.JSValue,
+        sequence: []const *runtime.Instance,
     };
 
     /// WebIDL overload set of the constructor: one entry per variant of

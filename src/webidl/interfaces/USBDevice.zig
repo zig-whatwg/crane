@@ -374,7 +374,7 @@ pub const USBDevice = struct {
         return try USBDeviceImpl.call_transferIn(instance, endpointNumber, length);
     }
 
-    pub fn call_isochronousTransferOut(instance: *runtime.Instance, endpointNumber: u8, data: BufferSource, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_isochronousTransferOut(instance: *runtime.Instance, endpointNumber: u8, data: BufferSource, packetLengths: []const u32) anyerror!runtime.JSValue {
         if (comptime !implemented.call_isochronousTransferOut) @compileError("USBDeviceImpl declares no call_isochronousTransferOut: USBDevice.isochronousTransferOut is not implemented");
 
         return try USBDeviceImpl.call_isochronousTransferOut(instance, endpointNumber, data, packetLengths);
@@ -392,7 +392,7 @@ pub const USBDevice = struct {
         return try USBDeviceImpl.call_transferOut(instance, endpointNumber, data);
     }
 
-    pub fn call_isochronousTransferIn(instance: *runtime.Instance, endpointNumber: u8, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_isochronousTransferIn(instance: *runtime.Instance, endpointNumber: u8, packetLengths: []const u32) anyerror!runtime.JSValue {
         if (comptime !implemented.call_isochronousTransferIn) @compileError("USBDeviceImpl declares no call_isochronousTransferIn: USBDevice.isochronousTransferIn is not implemented");
 
         return try USBDeviceImpl.call_isochronousTransferIn(instance, endpointNumber, packetLengths);
@@ -437,6 +437,13 @@ pub const USBDevice = struct {
 
         return try USBDeviceImpl.call_controlTransferIn(instance, setup, length);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_isochronousTransferOut", 0b100 },
+        .{ "call_isochronousTransferIn", 0b10 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

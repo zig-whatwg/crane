@@ -68,7 +68,7 @@ pub fn call_writeTexture(instance: *runtime.Instance, destination: dictionaries.
 }
 
 /// Operation: submit
-pub fn call_submit(instance: *runtime.Instance, commandBuffers: runtime.JSValue) anyerror!void {
+pub fn call_submit(instance: *runtime.Instance, commandBuffers: []const *runtime.Instance) anyerror!void {
     _ = instance;
     _ = commandBuffers;
     return error.NotImplemented;

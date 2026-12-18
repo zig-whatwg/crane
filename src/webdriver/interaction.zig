@@ -469,11 +469,11 @@ pub const ActionsRun = struct {
             return invalid("the input has no selected files list");
         if (!multiple) dom.file_lists.clear(list) catch return .{ .code = .unknown_error, .message = "FileList is not installed" };
         for (paths.items, contents) |path, bytes| {
-            const buffer = engine.createArrayBuffer(realm, bytes) catch return out_of_memory;
-            defer buffer.release();
-            const parts = engine.createSequenceOfValues(realm, &.{buffer.value}) catch return out_of_memory;
-            defer parts.release();
-            const file = interfaces.File.call_constructor(realm, parts.value, std.fs.path.basename(path), .notPassed()) catch return out_of_memory;
+            // `new File([bytes], name)`: the one part a buffer source over
+            // the file's bytes, which "process blob parts" copies.
+            var buffer: dom.webidl.ArrayBuffer = .{ .data = bytes, .detached = false };
+            const parts = [_]dom.blob_parts.Part{.{ .buffer_source = .{ .array_buffer = &buffer } }};
+            const file = interfaces.File.call_constructor(realm, &parts, std.fs.path.basename(path), .notPassed()) catch return out_of_memory;
             const generation = runtime.SlabAllocator.generationOf(file);
             defer file.releaseIfUnwrapped(generation);
             dom.file_lists.append(list, file) catch return out_of_memory;
