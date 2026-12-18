@@ -48,6 +48,14 @@ pub const Page = struct {
     /// retained: how many objects the page makes and keeps - the same
     /// number in every engine (it is on the page's URL).
     count: u32 = 0,
+    /// timed: its workloads drive the engine's MCP server (GitHub #557):
+    /// each run asks the runner, with a `mcp` mark (harness.js `perf.mcp`),
+    /// to call an MCP tool on the page so many times, over the crane's
+    /// Streamable HTTP MCP server - the path an agent's get_page_markdown
+    /// takes. Only a Crane build (`crane`) serves one: the runner launches
+    /// it with its MCP listener on, and records every other engine's
+    /// workloads as unsupported without launching it (runner.zig `McpLink`).
+    mcp: bool = false,
 };
 
 pub const Suite = struct {
@@ -67,6 +75,9 @@ pub const Error = error{
     InstancesBelowTwo,
     OneWorkloadPerPage,
     RetainedWithoutCount,
+    /// `mcp` on a page that is not timed: only a timed workload's runs make
+    /// `mcp` marks.
+    McpNotTimed,
 };
 
 pub fn parse(arena: Allocator, bytes: []const u8) !Suite {
@@ -86,6 +97,7 @@ pub fn validate(s: Suite) Error!void {
             // A workload is one row of the report: listed once in the suite.
             for (s.pages[0..i]) |q| for (q.workloads) |v| if (std.mem.eql(u8, v, w)) return error.DuplicateWorkload;
         }
+        if (p.mcp and p.kind != .timed) return error.McpNotTimed;
         switch (p.kind) {
             .timed => {},
             .chain => {
@@ -226,6 +238,9 @@ test "a suite's rules" {
     try testing.expectError(error.OneWorkloadPerPage, parse(a,
         \\{"format":"crane-perf-suite/1","pages":[{"page":"a.html","kind":"retained","count":10,"settle_ms":10,"workloads":["x.a","x.b"]}]}
     ));
+    try testing.expectError(error.McpNotTimed, parse(a,
+        \\{"format":"crane-perf-suite/1","pages":[{"page":"a.html","kind":"chain","steps":2,"mcp":true,"workloads":["x.a"]}]}
+    ));
     try testing.expectError(error.UnknownField, parse(a,
         \\{"format":"crane-perf-suite/1","pages":[{"page":"a.html","kind":"timed","workloads":["x.a"],"step":3}]}
     ));
@@ -255,6 +270,22 @@ test "a retained page: one case, its count and its settle time" {
     try testing.expectEqual(@as(usize, 0), (try check(a, s, @as([]const [2][]const u8, &pages), Pages.read)).len);
     const undeclared = [_][2][]const u8{.{ "memory/elements-detached-div.html", "perf.add('elements.detached-div', {});" }};
     try testing.expectEqual(@as(usize, 1), (try check(a, s, @as([]const [2][]const u8, &undeclared), Pages.read)).len);
+}
+
+test "an mcp page: timed, its workloads declared with perf.add like any timed page's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const s = try parse(a,
+        \\{"format":"crane-perf-suite/1","pages":[{"page":"workloads/dump.html","kind":"timed","mcp":true,"workloads":["dump.markdown-docs"]},{"page":"workloads/tree.html","kind":"timed","workloads":["dom.build-tree"]}]}
+    );
+    try testing.expect(s.pages[0].mcp);
+    try testing.expect(!s.pages[1].mcp);
+    const pages = [_][2][]const u8{
+        .{ "workloads/dump.html", "perf.add('dump.markdown-docs', { run(n) { return perf.mcp('get_page_markdown', {}, n); } });" },
+        .{ "workloads/tree.html", "perf.add('dom.build-tree', {});" },
+    };
+    try testing.expectEqual(@as(usize, 0), (try check(a, s, @as([]const [2][]const u8, &pages), Pages.read)).len);
 }
 
 const Pages = struct {

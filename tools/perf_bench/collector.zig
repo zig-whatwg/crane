@@ -25,6 +25,10 @@
 //!           heap the engine told the page, when it does)
 //!   after   ... and have been made and kept: `ops` of them, `wall_ms` the
 //!           one sample of making them, `gc` and `js_heap` as for before
+//!   mcp     an `mcp` page's run (GitHub #557): the runner calls MCP tool
+//!           `tool` with `arguments` `ops` times before it answers - never
+//!           a reading, and never this collector's (runner.zig `Live.onMcp`;
+//!           a failure comes back as `mcpFailed`)
 //! A timed record's CPU, instructions and cycles are the process set's between its
 //! begin and end readings; its memory, the footprints at both and the peak
 //! the 50 ms sampler saw between them - and, where the host keeps one, the
@@ -55,6 +59,10 @@ pub const Mark = struct {
     /// end: the warm-up the page ran before its begin mark (harness.js:
     /// `runs` untimed runs, `ms` from the first's start to the last's end).
     warmup: ?MarkWarmup = null,
+    /// mcp (an `mcp` page's run, harness.js `perf.mcp`): the MCP tool the
+    /// runner calls `ops` times, and its arguments, a JSON object's text.
+    tool: []const u8 = "",
+    arguments: []const u8 = "",
 };
 
 pub const MarkWarmup = struct {
@@ -125,6 +133,10 @@ pub const Collector = struct {
     chain_series: std.ArrayList(u64) = .empty,
     /// Workloads the page reported an error for: name -> (message, unsupported).
     failed: std.StringArrayHashMapUnmanaged(Failure) = .empty,
+    /// An `mcp` page's workloads whose MCP calls failed (runner.zig
+    /// `Live.onMcp`): name -> why. Its timed record, at the end mark, is an
+    /// error saying so: the instructions it read are not the tool's.
+    mcp_failures: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
     /// A retained page's before mark, until its after mark.
     before: ?Before = null,
     /// The reading of the page's last collected mark, while no workload has
@@ -231,6 +243,9 @@ pub const Collector = struct {
             if (r.wall_ms.len == 0 or r.ops == 0) {
                 r.status = .@"error";
                 r.message = "the end mark carried no samples";
+            } else if (self.mcp_failures.get(p.workload)) |why| {
+                r.status = .@"error";
+                r.message = why;
             } else if (try self.warmupShortfall(p.workload, mark.warmup)) |why_not| {
                 // Timed before the clock was up, or by a harness that knows
                 // no floor: not a sample of the method the run asked for.
@@ -349,6 +364,14 @@ pub const Collector = struct {
         };
         if (wu.runs >= self.warmup_min_runs and wu.ms >= @as(f64, @floatFromInt(self.warmup_min_ms))) return null;
         return try std.fmt.allocPrint(self.arena, "{s}: the page warmed up for {d} runs in {d:.1} ms, under the floor the run asked for (at least {d} runs and {d} ms)", .{ workload, wu.runs, wu.ms, self.warmup_min_runs, self.warmup_min_ms });
+    }
+
+    /// The runner's MCP calls for `workload` failed: `why`, in the log and
+    /// on its record. The first failure is the one kept.
+    pub fn mcpFailed(self: *Collector, workload: []const u8, why: []const u8) !void {
+        try self.note("mcp: {s}: {s}", .{ workload, why });
+        if (self.mcp_failures.contains(workload)) return;
+        try self.mcp_failures.put(self.arena, try self.arena.dupe(u8, workload), try self.arena.dupe(u8, why));
     }
 
     fn note(self: *Collector, comptime fmt: []const u8, args: anytype) !void {
@@ -538,6 +561,29 @@ test "timed: begin and end make one record, with the CPU and memory between them
     try testing.expectEqual(journal.Status.unsupported, records[2].status);
     try testing.expectEqualStrings("TypeError: x", records[2].message.?);
     try journal.validate(records[2]);
+}
+
+test "an mcp page: a workload whose MCP calls failed is an error naming why; the one beside it stands" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "workloads/dump.html", .kind = .timed, .mcp = true, .workloads = &.{ "dump.a", "dump.b" } } };
+    try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &fakeReading(9, 1_000_000, 100));
+    try c.onMark(.{ .type = "begin", .workload = "dump.a" }, 310, &fakeReading(9, 2_000_000, 150));
+    try c.mcpFailed("dump.a", "get_page_markdown: Unauthorized");
+    try c.mcpFailed("dump.a", "get_page_markdown: ConnectionRefused");
+    try c.onMark(.{ .type = "end", .workload = "dump.a", .ops = 4, .wall_ms = &.{ 5.0, 6.0 } }, 330, &fakeReading(9, 12_000_000, 200));
+    try c.onMark(.{ .type = "begin", .workload = "dump.b" }, 340, &fakeReading(9, 12_000_000, 200));
+    try c.onMark(.{ .type = "end", .workload = "dump.b", .ops = 4, .wall_ms = &.{ 5.0, 6.0 } }, 350, &fakeReading(9, 22_000_000, 200));
+    const records = try c.finish(.done);
+    try testing.expectEqualStrings("dump.a", records[0].workload);
+    try testing.expectEqual(journal.Status.@"error", records[0].status);
+    // The first failure is the one kept; both are in the log.
+    try testing.expectEqualStrings("get_page_markdown: Unauthorized", records[0].message.?);
+    try testing.expect(std.mem.indexOf(u8, c.log.items, "mcp: dump.a: get_page_markdown: ConnectionRefused") != null);
+    try testing.expectEqualStrings("dump.b", records[1].workload);
+    try testing.expectEqual(journal.Status.ok, records[1].status);
+    try testing.expectEqual(@as(?u64, 30_000_000), records[1].instructions);
 }
 
 test "a host that counts neither instructions nor cycles (Linux): the record leaves both out" {
