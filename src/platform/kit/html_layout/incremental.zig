@@ -340,6 +340,9 @@ const Pass = struct {
     /// `child` was taken out of `parent` (`child` `.none`: one that made no
     /// box). Read lazily: `child` may be gone by now, its id naming nothing.
     fn removed(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
+        // The parent is what a renderer that keeps no boxes reads (`.tree`
+        // on it); the boxes kept say where the child's were.
+        _ = parent;
         if (child.id == 0) return;
         // The box it had at the last layout, in the level it left (its
         // parent's, or past a display: contents parent its nearest boxed
