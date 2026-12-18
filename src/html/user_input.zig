@@ -95,6 +95,20 @@ fn beginInputTask(target: ?*Instance) ?dom.script_timing.InputTask {
     return dom.script_timing.beginInputTask(document);
 }
 
+/// GitHub #560, [ruling net10-3]: the target's Window is handling user input
+/// for the dispatch of a trusted user-input event and its default action -
+/// pointerdown, pointerup, mousedown, mouseup, click, touchstart, touchend,
+/// and an activation-triggering key's keydown, keypress and keyup - so the
+/// loads its listeners start (and their microtasks) take the urgent
+/// connection class (user_activation.HandlingUserInput). Gecko's set
+/// (UserActivation::IsUserInteractionEvent; mousemove, wheel and touchmove
+/// are not in it). CDP's Input domain, WebDriver's actions, MCP and the C
+/// API all deliver input through here: to the page it is user input.
+fn beginHandlingUserInput(target: ?*Instance) user_activation.HandlingUserInput {
+    const node = target orelse return .{};
+    return user_activation.beginHandlingUserInput(nodeDocument(node));
+}
+
 /// The element under `pointer`, read without `currentTarget`'s update of a
 /// document the pointer left: the input task's target, whose own steps then
 /// read it as before.
@@ -890,6 +904,8 @@ fn noteDiscreteInput(node: *Instance) void {
 pub fn pointerDown(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const task = beginInputTask(underPointer(pointer));
     defer dom.script_timing.endInputTask(task);
+    const handling = beginHandlingUserInput(underPointer(pointer));
+    defer handling.end();
     pointerDownSteps(pointer, button, modifiers);
 }
 
@@ -1087,6 +1103,8 @@ fn commonAncestor(a: *Instance, b: *Instance) ?*Instance {
 pub fn pointerUp(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const task = beginInputTask(underPointer(pointer));
     defer dom.script_timing.endInputTask(task);
+    const handling = beginHandlingUserInput(underPointer(pointer));
+    defer handling.end();
     pointerUpSteps(pointer, button, modifiers);
 }
 
@@ -1422,6 +1440,13 @@ pub fn touchFrame(points: []const *Pointer, modifiers: Modifiers) void {
     }
     const task = beginInputTask(target);
     defer dom.script_timing.endInputTask(task);
+    // A frame where a contact begins or ends carries touchstart or
+    // touchend: user input; one that only moves does not.
+    const starts_or_ends = for (points) |point| {
+        if (point.touch_change == .pressed or point.touch_change == .released) break true;
+    } else false;
+    const handling = if (starts_or_ends) beginHandlingUserInput(target) else user_activation.HandlingUserInput{};
+    defer handling.end();
     touchFrameSteps(points, modifiers);
 }
 
@@ -1829,7 +1854,23 @@ fn isKey(key: Key, comptime name: []const u8) bool {
 pub fn keyDown(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
     const task = if (isFullyActive(document)) beginInputTask(keyTarget(document)) else null;
     defer dom.script_timing.endInputTask(task);
+    const handling = if (isFullyActive(document) and keyIsUserInput(key)) beginHandlingUserInput(keyTarget(document)) else user_activation.HandlingUserInput{};
+    defer handling.end();
     keyDownSteps(keyboard, document, key, modifiers);
+}
+
+/// Whether `key`'s events are user input (GitHub #560): not Escape, not a
+/// modifier alone - Gecko's WidgetKeyboardEvent::CanTreatAsUserInput
+/// (widget/TextEvents.h, FIREFOX_161_0_1_RELEASE), "so that popups can't
+/// be opened ... at unexpected time"; HTML 6.4.2 likewise leaves the Esc key
+/// out of its activation-triggering keydown.
+fn keyIsUserInput(key: Key) bool {
+    const not_input = [_][]const u8{
+        "Escape",  "Alt",   "AltGraph", "CapsLock",   "Control", "Fn",    "FnLock",     "Meta",
+        "NumLock", "Shift", "Symbol",   "SymbolLock", "Hyper",   "Super", "ScrollLock",
+    };
+    inline for (not_input) |name| if (isKey(key, name)) return false;
+    return true;
 }
 
 fn keyDownSteps(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
@@ -1977,6 +2018,8 @@ fn treeRootOf(node: *Instance) *Instance {
 pub fn keyUp(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
     const task = if (isFullyActive(document)) beginInputTask(keyTarget(document)) else null;
     defer dom.script_timing.endInputTask(task);
+    const handling = if (isFullyActive(document) and keyIsUserInput(key)) beginHandlingUserInput(keyTarget(document)) else user_activation.HandlingUserInput{};
+    defer handling.end();
     keyUpSteps(keyboard, document, key, modifiers);
 }
 
