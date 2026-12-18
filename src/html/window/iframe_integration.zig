@@ -180,8 +180,16 @@ pub const HostRealms = struct {
     /// of the given origin: the realm of a new Window whose global this is
     /// the traversable's WindowProxy. Step 6 - keeping the initial
     /// about:blank's Window - is the record's, as for every navigable. False
-    /// when no realm could be made; null keeps the active window.
-    create_window_realm: ?*const fn (*anyopaque, Origin, []const u8) bool,
+    /// when no realm could be made; null keeps the active window. The bool:
+    /// the active document goes to the back/forward cache - a new
+    /// WindowProxy, and the old realm left to the record
+    /// (dom.top_level_traversables.Host.create_window_realm).
+    create_window_realm: ?*const fn (*anyopaque, Origin, []const u8, bool) bool,
+    /// A traversal showed the given realm (a runtime.Context) again, with
+    /// its document (an `*runtime.Instance`): the back/forward cache's page
+    /// is the traversable's current one (dom.top_level_traversables.Host
+    /// .realm_shown). Null: the host's page is never shown from the cache.
+    realm_shown: ?*const fn (*anyopaque, *anyopaque, *anyopaque) void = null,
     /// A navigation's document (an `*runtime.Instance`) became its Window's
     /// associated Document, before its parser runs.
     document_created: ?*const fn (*anyopaque, *anyopaque) void = null,

@@ -427,8 +427,20 @@ pub const BackForwardCache = struct {
         const stored = oldest orelse return;
         const due = stored + @as(i64, @intCast(self.ttl_ms));
         const wait: u64 = @intCast(@max(0, due - platform.monotonicMillis()));
-        self.ttl_timer = timer.setTimeout(wait, &ttlFired, self);
+        // An UNREFERENCED timer (runtime.timer setUnreferencedTimeout, lane
+        // idle3): an armed one is no pending work, so a Browser with pages
+        // cached is idle for an embedder that runs its loop until idle (a
+        // tab the host made keeps its pages since GitHub #534) - yet a loop
+        // that waits still wakes at the deadline and gives the pages' memory
+        // back on time ([ruling bfh1-16]). The cache owns `self`: the timer
+        // drops nothing.
+        self.ttl_timer = timer.setUnreferencedTimeout(wait, &ttlFired, self, &keepCache);
     }
+
+    /// The time-to-live timer's drop: the cache is its owner's, not the
+    /// timer's, so a timer manager that ends with the timer armed frees
+    /// nothing.
+    fn keepCache(_: ?*anyopaque) void {}
 
     fn cancelTtl(self: *BackForwardCache) void {
         if (self.ttl_timer == 0) return;

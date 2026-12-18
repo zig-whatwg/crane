@@ -1036,10 +1036,13 @@ pub const Browser = struct {
         // Destroy current context if any
         var replaced_tab: ?TabId = null;
         if (self.current_context) |old_ctx| {
-            // The pages the back/forward cache keeps were opened from this
-            // page: they leave while its realm - their realms' parent - and
-            // the loop still live.
-            @import("back_forward_cache.zig").evictAllIn(self.scope);
+            // The pages the back/forward cache keeps for the page that ends
+            // leave with it, first (Context.deinit evicts its own
+            // traversable's), and so do those of every popup it opened, whose
+            // realms descend from its realm (`evictPagesOpenedFrom`); another
+            // tab's stay restorable (lane bfh1, GitHub #534: a host page's own
+            // pages are cached too now).
+            if (old_ctx.browsing_context) |old_bc| self.evictPagesOpenedFrom(old_bc);
             // HTML "close a top-level traversable" for the page the fresh one
             // replaces - its tab closes - before it is destroyed: beforeunload
             // (checking if unloading is canceled), then pagehide and unload,
@@ -2462,14 +2465,43 @@ pub const Browser = struct {
         return @import("dom").auxiliary_navigables.definitelyClose(window, prompt);
     }
 
+    /// The back/forward cache's pages of every traversable `ending` opened -
+    /// its popups, and theirs - leave now, while `ending`'s realm and the
+    /// loop live: each one's realm descends from `ending`'s (a popup's first
+    /// realm is made with its creator's as its parent, every later one with
+    /// the one before it), and a realm ends before its parent. Another tab's
+    /// pages, and the popups another page opened, stay (lane bfh1, GitHub
+    /// #534; bfb_cache_test "the page that opened a popup ending evicts its
+    /// cached pages first").
+    fn evictPagesOpenedFrom(self: *Browser, ending: *html_mod.BrowsingContext) void {
+        const cache = self.scope.existing(@import("back_forward_cache.zig").BackForwardCache) orelse return;
+        const navigables = @import("dom").browser_state.existingNavigablesIn(self.scope) orelse return;
+        for (navigables.contexts()) |bc| {
+            if (bc == ending or bc.parent != null) continue;
+            // The opener chain, bounded: an opener is set as a context is
+            // made, so it never loops; the bound is a guard.
+            var opener = bc.opener;
+            var depth: usize = 0;
+            while (opener) |o| : ({
+                opener = o.opener;
+                depth += 1;
+            }) {
+                if (depth == 64) break;
+                if (o != ending) continue;
+                cache.evictTraversable(@ptrCast(bc));
+                break;
+            }
+        }
+    }
+
     /// "Destroy a top-level traversable" for a page the host made, once it
     /// is unloaded: its realm ended (Context.deinit), its fetches let go.
     fn endHostPage(self: *Browser, ctx: *Context) void {
-        // The pages the back/forward cache keeps leave first, while their
-        // realms' parents and the loop live - the Browser's, all of them, as
-        // Browser.navigate does (a cached page's realm may be a child of the
-        // page that ends).
-        @import("back_forward_cache.zig").evictAllIn(self.scope);
+        // The page's own cached pages leave with it (Context.deinit evicts
+        // its traversable's, first), and so do those of every popup it
+        // opened (`evictPagesOpenedFrom`); another tab's stay restorable
+        // (lane bfh1, GitHub #534).
+        if (ctx.browsing_context) |bc| self.evictPagesOpenedFrom(bc);
         if (self.current_context == ctx) {
             self.current_context = null;
         } else for (self.tabs.items, 0..) |tab, i| {
