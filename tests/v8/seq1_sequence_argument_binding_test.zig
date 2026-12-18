@@ -262,3 +262,38 @@ test "a sequence of objects leaves no handle of its own behind: the array's goes
     if (left >= 2048) std.debug.print("768 calls of sequence<object> left {d} bytes of global handles\n", .{left});
     try testing.expect(left < 2048);
 }
+
+// WebIDL 3.2.21: a sequence is created from V's @@iterator - an Array's too.
+// An Array whose @@iterator was replaced (its own, or Array.prototype's) is
+// iterated through the replacement, gotten once; and the array iterator
+// reads the length at each step, so an element whose getter shrinks the
+// array ends the sequence there. Read index by index up to the length it
+// had at the start, the binding ignored a replaced @@iterator and read the
+// popped element (webidl/ecmascript-binding/sequence-conversion.html,
+// FileAPI/blob/Blob-constructor.any.js "Changes to the blobParts array").
+test "an Array is iterated as any iterable: its own @@iterator, gotten once, and the length at each step" {
+    defer test_agent.close();
+    try open();
+    try expectEval(
+        \\let gets = 0;
+        \\const items = [new EventTarget(), new EventTarget(), new EventTarget()];
+        \\Object.defineProperty(items, Symbol.iterator, { get() { gets++; return function* () { yield new EventTarget(); }; } });
+        \\Seq1SequenceProbe.order(items, 'x');
+        \\return gets;
+    , "1");
+    try testing.expectEqual(@as(usize, 1), seen.items);
+    try expectEval(
+        \\const items = [{}, {}, {}];
+        \\Object.defineProperty(items, 0, { get() { items.pop(); return {}; } });
+        \\Seq1SequenceProbe.objects(items, 'x');
+        \\return 'ok';
+    , "ok");
+    try testing.expectEqual(@as(usize, 2), seen.items);
+    try expectEval(
+        \\const original = Array.prototype[Symbol.iterator];
+        \\Array.prototype[Symbol.iterator] = function* () { yield {}; };
+        \\try { Seq1SequenceProbe.objects([{}, {}, {}], 'x'); } finally { Array.prototype[Symbol.iterator] = original; }
+        \\return 'ok';
+    , "ok");
+    try testing.expectEqual(@as(usize, 1), seen.items);
+}
