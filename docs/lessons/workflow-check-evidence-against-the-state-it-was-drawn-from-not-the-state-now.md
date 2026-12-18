@@ -10,6 +10,7 @@
 - clk574, bfh1 and geo6 needed per-file or whole-A/B `ab-waived` rulings for Crane tests main added after their A/Bs;
 - geo6's pair, split over the geometry pages and the rest, needed `cost-waived only`;
 - clk574's memory window at the tip before a pure refactor needed `cost-waived memory`, though main had already ruled `evidence-stands` for every file the refactor changed.
+- docfast1's memory window at the tip one lesson before its Linux window needed `cost-waived memory` too: the pairing asked for the same tip and allowed no docs-only difference.
 
 Each ruling restated a fact git could show: what the A/B's own tip held, and which windows share a tip and base.
 

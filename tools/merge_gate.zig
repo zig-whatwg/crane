@@ -6163,7 +6163,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
                 var where: []const u8 = "";
                 if (!mem.eql(u8, mg.tip, pair.tip)) {
                     const st = try ctx.standing(mg.tip, .build);
-                    where = try std.fmt.allocPrint(arena, " at {s}, instructions at {s}: the memory windows stand for the tip {s}", .{ mg.tip[0..10], pair.tip[0..10], st.how });
+                    where = try std.fmt.allocPrint(arena, " at {s}, instructions at {s}: the memory windows stand for the tip - {s}", .{ mg.tip[0..10], pair.tip[0..10], st.how });
                 }
                 try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s}){s}", .{ m, pair.runs[0].host, host, try mg.dirs(arena), where });
                 for (mg.runs) |mr| try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ mr.dir, mr.verdict.?.line_no, mr.verdict.?.line });
@@ -8139,6 +8139,61 @@ const geo6_a_report = @embedFile("merge_gate_fixtures/geo6-split-a-53da60811-cos
 const geo6_b_window = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-WINDOW");
 const geo6_b_log = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-window.log");
 const geo6_b_report = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-cost-tip-vs-base.txt");
+
+// docfast1's real split pair (2026-12-18, [ruling docfast1-8]): the Mac
+// memory window at 93ba9c44b and the Linux instruction window at aea80d384,
+// one lesson later, both on the base 0c5f60e31, cut as
+// tools/merge_gate_fixtures/README.md says. The pairing asked for one tip.
+const docfast1_l_window = @embedFile("merge_gate_fixtures/docfast1-linux-aea80d384-WINDOW");
+const docfast1_l_log = @embedFile("merge_gate_fixtures/docfast1-linux-aea80d384-window.log");
+const docfast1_l_report = @embedFile("merge_gate_fixtures/docfast1-linux-aea80d384-cost-tip-vs-base.txt");
+const docfast1_m_window = @embedFile("merge_gate_fixtures/docfast1-mac-93ba9c44b-WINDOW");
+const docfast1_m_log = @embedFile("merge_gate_fixtures/docfast1-mac-93ba9c44b-window.log");
+const docfast1_m_report = @embedFile("merge_gate_fixtures/docfast1-mac-93ba9c44b-cost-tip-vs-base.txt");
+
+test "docfast1's split pair: a memory window at a tip that differs from the instruction window's only in docs pairs with it, with no ruling (GitHub #582, [ruling docfast1-8])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The memory window's tip is the lane's sha_a, the instruction window's
+    // the tip sha_b, a lesson later; their shared base is main's sha_n.
+    try g.put(ar, "rev-parse --verify --quiet 93ba9c44beecd797944ef4e1df65867b991a1fea^{commit}", sha_a);
+    try g.put(ar, "rev-parse --verify --quiet aea80d384150eefb760195853220d80972ed7486^{commit}", sha_b);
+    try g.put(ar, "rev-parse --verify --quiet 0c5f60e3143e79053fcf0e07ea393dedf4bc9c66^{commit}", sha_n);
+    try g.put(ar, "merge-base " ++ sha_a ++ " main", sha_n);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_a, "src/dom/a.zig\x00tests/dom/a_test.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "docs/lessons/l.md\x00");
+    // The fixture's A/B base (sha_m) differs from sha_n only in docs.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_n, "docs/x.md\x00");
+    var l_run: CostRun = .{ .dir = "l" };
+    try parseWindowFile(ar, &l_run, docfast1_l_window);
+    try testing.expectEqual(@as(usize, 216), l_run.workloads.?.len);
+    var suite: std.ArrayList(u8) = .empty;
+    try suite.appendSlice(ar, "{\"format\": \"crane-perf-suite/1\", \"pages\": [{\"page\": \"p.html\", \"kind\": \"timed\", \"workloads\": [");
+    for (l_run.workloads.?, 0..) |w, j| try suite.print(ar, "{s}\"{s}\"", .{ if (j == 0) "" else ",", w });
+    try suite.appendSlice(ar, "]}]}");
+    const policy: CostPolicy = .{ .rows = "src/dom/**\t*\tthe whole suite\n", .memory = "src/dom/**\tnodes\n", .suite = suite.items };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    // docfast1's json.stringify instruction row is over in both reads: its own ruling, as docfast1-7.
+    const held = held_text ++ "- 1:40 AM ET main: [ruling lane1-7] json.stringify instructions accepted\n";
+    const ev = try evidenceWithCostRulings(ar, sha_a, &.{
+        .{ .path = "costpair-aea80d384-linux/WINDOW", .text = docfast1_l_window },
+        .{ .path = "costpair-aea80d384-linux/window.log", .text = docfast1_l_log },
+        .{ .path = "costpair-aea80d384-linux/cost-tip-vs-base.txt", .text = docfast1_l_report },
+        .{ .path = "costpair-93ba9c44b-mac/WINDOW", .text = docfast1_m_window },
+        .{ .path = "costpair-93ba9c44b-mac/window.log", .text = docfast1_m_log },
+        .{ .path = "costpair-93ba9c44b-mac/cost-tip-vs-base.txt", .text = docfast1_m_report },
+    }, rulings_text ++ "lane1-7\tcost\tjson.stringify instructions\n");
+    const r = try check(ar, g.git(), opts, ev, held, policy);
+    printProblems(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK cost: the memory pass ran", "memory on macos-2 (costpair-93ba9c44b-mac) at aaaaaaaaaa, instructions at bbbbbbbbbb: the memory windows stand for the tip - at aaaaaaaaaa, which differs from the tip only in 1 docs"));
+    try testing.expect(reportHas(&r, "OK cost: the memory window ran the whole suite", ""));
+    try testing.expect(reportHas(&r, "OK ruling lane1-7 (cost json.stringify instructions)", ""));
+}
 
 test "geo6's split pair: two real windows of one tip and base cover the whole suite, with no cost-waived ruling (GitHub #582, [ruling geo6-9])" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
