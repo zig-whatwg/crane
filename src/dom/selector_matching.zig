@@ -620,40 +620,205 @@ pub const StateReads = struct {
 /// Owned by the document's style engine (StyleEngine.Rare), opened and
 /// closed by those extents - nested ones share it - and reached by the
 /// style matching of each read in it (`StyleMatcher.init`).
+///
+/// An entry is one :has() argument evaluated on one anchor: the anchor, the
+/// argument's list (its address: a list is one :has() of one parsed rule)
+/// and the scoping root it was matched under, with the result and the
+/// singleton states the walk read (`Value`). Blink keeps a :has() result per
+/// argument and element for one style recalc (CheckPseudoHasCacheScope,
+/// core/css/check_pseudo_has_cache_scope.h, made in StyleEngine::RecalcStyle
+/// and per SelectorQuery; keyed by the argument's text), WebKit per element
+/// and argument selector for one TreeResolver pass
+/// (Style::SelectorMatchingState's HasPseudoClassMatch, keyed by
+/// `std::pair<const Element*, const CSSSelector*>`), Stylo per element and
+/// selector for one traversal (selectors/relative_selector/cache.rs) - read
+/// at chromium e43e6e2a3a4e, WebKit c8207e22cdd5 and servo/stylo
+/// c8875e6aa6cd for the design. The key is the address, as WebKit's and
+/// Stylo's: no argument text is built or hashed per lookup, and two rules
+/// with equal arguments walk once each per anchor - bounded by the rules,
+/// not by the elements they style. Memoizing each existential predicate
+/// per (node, subexpression) is what bounds XPath evaluation to
+/// O(|D|·|Q|) (Gottlob, Koch, Pichler, "Efficient Algorithms for
+/// Processing XPath Queries", VLDB 2002).
+///
+/// The outermost close empties it: no result outlives its extent, so a
+/// change between two updates never meets one. Inside an extent nothing
+/// can move what a result read (no script runs; the reader asserts the tree
+/// version, the generation and the slot version); a read whose DOM tree
+/// version or style generation differs from its entries' empties it first
+/// (`forRead`), as a TreeStyleReader prepares again.
 pub const HasCache = struct {
     /// The extents open on it: the outermost close empties it.
     opens: u32 = 0,
+    /// Its owner's allocator, for `overflow`.
+    allocator: ?std.mem.Allocator = null,
+    /// The first `inline_capacity` entries, in place: an extent that walks
+    /// a few anchors' arguments allocates nothing.
+    entries: [inline_capacity]Entry = undefined,
+    len: u8 = 0,
+    /// The entries past them, made at the first and freed at the outermost
+    /// close: nothing is kept between extents.
+    overflow: std.HashMapUnmanaged(Key, Value, KeyContext, std.hash_map.default_max_load_percentage) = .empty,
+    /// The DOM tree version and style generation of the read its entries
+    /// were made for (`forRead`).
+    dom_version: u64 = 0,
+    generation: u64 = 0,
+    /// The reads that found those moved under entries and emptied them:
+    /// never expected inside an extent.
+    resets: u32 = 0,
     /// Debug builds, read by tests (tests/html/has1_cache_test.zig): the
     /// :has() arguments style matching walked while an extent was open, and
     /// the evaluations the cache answered instead.
     evaluations: usize = 0,
     hits: usize = 0,
 
+    pub const inline_capacity = 8;
+
+    /// One :has() of one rule, evaluated on `anchor` - with `scope` the
+    /// scoping root :scope matches (Matcher.scope, `scoped` inside an
+    /// @scope rule) and `featureless` for the shadow host seen from its own
+    /// tree (`:host:has()`). Nothing else of the matcher reaches an
+    /// argument: no pseudo-element and no :has() is valid inside :has()
+    /// (selector/parser.zig `real`, `in_has`).
+    pub const Key = struct {
+        anchor: *const NodeBase,
+        list: *const SelectorList,
+        scope: *const NodeBase,
+        flags: Flags,
+
+        pub const Flags = packed struct(u8) {
+            scoped: bool,
+            featureless: bool,
+            _: u6 = 0,
+        };
+
+        fn eql(a: Key, b: Key) bool {
+            return a.anchor == b.anchor and a.list == b.list and a.scope == b.scope and
+                @as(u8, @bitCast(a.flags)) == @as(u8, @bitCast(b.flags));
+        }
+    };
+
+    /// The result, and what the walk read that a style's validity depends
+    /// on (StateReads): every later match of the extent reads it too.
+    pub const Value = packed struct(u8) {
+        matched: bool,
+        @"volatile": bool = false,
+        any_focus: bool = false,
+        any_hover: bool = false,
+        any_active: bool = false,
+        any_target: bool = false,
+        _: u2 = 0,
+
+        fn of(matched: bool, reads: StateReads) Value {
+            return .{
+                .matched = matched,
+                .@"volatile" = reads.@"volatile",
+                .any_focus = reads.any_focus,
+                .any_hover = reads.any_hover,
+                .any_active = reads.any_active,
+                .any_target = reads.any_target,
+            };
+        }
+
+        /// A match that takes this result reads what its walk read.
+        fn giveTo(self: Value, reads: *StateReads) void {
+            if (self.@"volatile") reads.@"volatile" = true;
+            if (self.any_focus) reads.any_focus = true;
+            if (self.any_hover) reads.any_hover = true;
+            if (self.any_active) reads.any_active = true;
+            if (self.any_target) reads.any_target = true;
+        }
+    };
+
+    const Entry = struct { key: Key, value: Value };
+
+    const KeyContext = struct {
+        pub fn hash(_: KeyContext, key: Key) u64 {
+            var h: u64 = @intFromPtr(key.anchor);
+            h = mix(h ^ @intFromPtr(key.list));
+            h = mix(h ^ @intFromPtr(key.scope));
+            return mix(h ^ @as(u8, @bitCast(key.flags)));
+        }
+
+        pub fn eql(_: KeyContext, a: Key, b: Key) bool {
+            return a.eql(b);
+        }
+
+        /// MurmurHash3's 64-bit finalizer.
+        fn mix(x: u64) u64 {
+            var h = x;
+            h ^= h >> 33;
+            h *%= 0xff51afd7ed558ccd;
+            h ^= h >> 33;
+            h *%= 0xc4ceb9fe1a85ec53;
+            h ^= h >> 33;
+            return h;
+        }
+    };
+
     /// An extent begins: its style reads match with this cache. `allocator`
     /// is its owner's, the same at every open.
     pub fn open(self: *HasCache, allocator: std.mem.Allocator) void {
-        _ = allocator;
+        self.allocator = allocator;
         self.opens += 1;
     }
 
-    /// The extent `open` began ends.
+    /// The extent `open` began ends; the outermost one empties the cache.
     pub fn close(self: *HasCache) void {
         invariant.assert(self.opens != 0, @src());
         self.opens -= 1;
+        if (self.opens == 0) self.drop();
     }
 
     pub fn deinit(self: *HasCache) void {
+        self.drop();
         self.* = .{};
+    }
+
+    /// Every entry gone, and the overflow table's memory.
+    fn drop(self: *HasCache) void {
+        self.len = 0;
+        if (self.allocator) |allocator| self.overflow.deinit(allocator);
+        self.overflow = .empty;
     }
 
     /// The cache for one style read while an extent is open, the read's
     /// inputs its DOM tree version and its style generation; null outside
-    /// every extent.
+    /// every extent. Inputs other than its entries' empty it first.
     pub fn forRead(self: *HasCache, dom_version: u64, generation: u64) ?*HasCache {
-        _ = dom_version;
-        _ = generation;
         if (self.opens == 0) return null;
+        if (self.dom_version != dom_version or self.generation != generation) {
+            if (self.len != 0) {
+                self.resets += 1;
+                self.len = 0;
+                self.overflow.clearRetainingCapacity();
+            }
+            self.dom_version = dom_version;
+            self.generation = generation;
+        }
         return self;
+    }
+
+    /// The result of `key`'s walk in this extent, if one was kept.
+    pub fn get(self: *const HasCache, key: Key) ?Value {
+        for (self.entries[0..self.len]) |*entry| {
+            if (entry.key.eql(key)) return entry.value;
+        }
+        // The overflow holds entries only once the inline ones are full.
+        if (self.len < inline_capacity) return null;
+        return self.overflow.get(key);
+    }
+
+    /// Keep `key`'s result. Out of memory, it is not kept: the next match
+    /// walks the argument again.
+    pub fn put(self: *HasCache, key: Key, value: Value) void {
+        if (self.len < inline_capacity) {
+            self.entries[self.len] = .{ .key = key, .value = value };
+            self.len += 1;
+            return;
+        }
+        const allocator = self.allocator orelse return;
+        self.overflow.put(allocator, key, value) catch {};
     }
 };
 
@@ -1678,11 +1843,17 @@ const Matcher = struct {
     fn matchesHostHas(self: *const Matcher, subject: Subject, list: *const SelectorList) bool {
         const root = self.shadow_root orelse return false;
         if (self.shadow_host != subject.node) return false;
+        if (self.hasCacheHere()) |cache| return self.matchesHasCached(cache, subject.node, root, list);
+        return self.walkHostHas(root, subject.node, list);
+    }
+
+    /// matchesHostHas's walk of the shadow tree `root` of `host`.
+    fn walkHostHas(self: *const Matcher, root: *NodeBase, host: *NodeBase, list: *const SelectorList) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
         var anchored = self.*;
-        anchored.anchor = subject.node;
+        anchored.anchor = host;
         anchored.anchor_featureless = true;
         for (list.selectors) |*relative| {
             switch (relative.initial_combinator orelse .Descendant) {
@@ -2037,11 +2208,94 @@ const Matcher = struct {
     }
 
     /// Selectors 4 4.5 :has(): one of the relative selectors matches an
-    /// element when anchored at `node`. A relative selector starting with a
-    /// descendant or child combinator can only match inside `node`'s
-    /// subtree; one starting with a sibling combinator only among its later
-    /// siblings and their subtrees.
+    /// element when anchored at `node` - through the extent's HasCache when
+    /// one is open and the :has() is evaluated on an element other than the
+    /// one being styled (`hasCacheHere`).
     fn matchesHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
+        if (self.hasCacheHere()) |cache| return self.matchesHasCached(cache, node, null, list);
+        return self.walkHas(node, list);
+    }
+
+    /// The HasCache a :has() evaluated now goes through (GitHub #622): the
+    /// extent's, when the :has() is evaluated on an element other than the
+    /// one being styled - left of a combinator, or in an argument matched
+    /// against other elements (:nth-child(of S), :host(S)): `.section:has(
+    /// .flag) .title` asks the same anchor for every title under it. Not in
+    /// the subject compound ([ruling has1-2]): Blink, WebKit and Stylo cache
+    /// a :has() wherever it is (CheckPseudoHasCacheScope "regardless of the
+    /// :has() pseudo-class location"; matchHasArgumentSelector;
+    /// match_relative_selectors), but they restyle a tree in one pass, and
+    /// Blink shares one walk among nested anchors through its Matched and
+    /// checked marks. Crane resolves one element at a time: a subject :has()
+    /// is evaluated once per resolution of its anchor - twice when a
+    /// ::before, ::after or ::marker rule names it, for the generated check
+    /// and the pseudo-element - so an entry there would only cost an insert
+    /// and memory per anchor, never be read.
+    inline fn hasCacheHere(self: *const Matcher) ?*HasCache {
+        const cache = self.has_cache orelse return null;
+        if (self.state_reads) |reads| if (reads.non_subject == 0) return null;
+        return cache;
+    }
+
+    /// `anchor`'s :has(`list`) - the featureless host's, whose shadow tree
+    /// `host_root` is, for `:host:has()` - through `cache`: a kept result and the states its walk read, or a walk
+    /// whose result and reads are kept. The anchor's own flags were
+    /// recorded before (recordHas, recordHostHas), on a hit as on a walk, as
+    /// all three engines set theirs before the lookup; the flags a walk
+    /// sets on the elements it visits are never cleared
+    /// (element_style.ElementStyle.Structure), so a hit needs none of them
+    /// again.
+    noinline fn matchesHasCached(self: *const Matcher, cache: *HasCache, anchor: *NodeBase, host_root: ?*NodeBase, list: *const SelectorList) bool {
+        const key: HasCache.Key = .{
+            .anchor = anchor,
+            .list = list,
+            .scope = self.scope,
+            .flags = .{ .scoped = self.scoped, .featureless = host_root != null },
+        };
+        if (cache.get(key)) |value| {
+            if (debug_checks) {
+                cache.hits += 1;
+                self.checkCachedHas(anchor, host_root, list, value);
+            }
+            if (self.state_reads) |reads| value.giveTo(reads);
+            return value.matched;
+        }
+        // The walk's own reads, apart from what this match read before it:
+        // what every later match taking the result reads too.
+        var own: StateReads = .{};
+        var walker = self.*;
+        if (self.state_reads) |reads| {
+            own.non_subject = reads.non_subject;
+            walker.state_reads = &own;
+        }
+        const matched = if (host_root) |root| walker.walkHostHas(root, anchor, list) else walker.walkHas(anchor, list);
+        const value = HasCache.Value.of(matched, own);
+        if (self.state_reads) |reads| value.giveTo(reads);
+        cache.put(key, value);
+        return matched;
+    }
+
+    /// Debug builds: a kept result is what a walk gives now, reading the
+    /// same states.
+    noinline fn checkCachedHas(self: *const Matcher, anchor: *NodeBase, host_root: ?*NodeBase, list: *const SelectorList, value: HasCache.Value) void {
+        var scratch: StateReads = .{};
+        var checker = self.*;
+        checker.has_cache = null;
+        if (self.state_reads) |reads| {
+            scratch.non_subject = reads.non_subject;
+            checker.state_reads = &scratch;
+        }
+        const matched = if (host_root) |root| checker.walkHostHas(root, anchor, list) else checker.walkHas(anchor, list);
+        if (matched != value.matched) invariant.fail(@src(), "a kept :has() result differs from a walk of its argument now");
+        if (self.state_reads != null and @as(u8, @bitCast(HasCache.Value.of(matched, scratch))) != @as(u8, @bitCast(value)))
+            invariant.fail(@src(), "a kept :has() result reads other states than a walk of its argument now");
+    }
+
+    /// matchesHas's walk. A relative selector starting with a descendant or
+    /// child combinator can only match inside `node`'s subtree; one starting
+    /// with a sibling combinator only among its later siblings and their
+    /// subtrees.
+    fn walkHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
@@ -2537,4 +2791,83 @@ test "HTML's case-insensitive value list applies only to HTML elements in HTML d
     attribute.matcher = .{ .Prefix = .{ .value = "hey" } };
     attribute.case = .sensitive;
     try testing.expect(!matchesValue(&attribute, &entry, true));
+}
+
+test "HasCache: kept results by anchor, argument and scope, past the inline entries, emptied by the outermost close" {
+    var nodes: [20]NodeBase = undefined;
+    var lists: [2]SelectorList = undefined;
+    var cache: HasCache = .{};
+    defer cache.deinit();
+    // Outside every extent there is no cache to read through.
+    try testing.expect(cache.forRead(1, 1) == null);
+    cache.open(testing.allocator);
+    const read = cache.forRead(1, 1) orelse return error.NoCache;
+    const key = struct {
+        fn of(anchor: *NodeBase, list: *SelectorList, scope: *NodeBase, scoped: bool) HasCache.Key {
+            return .{ .anchor = anchor, .list = list, .scope = scope, .flags = .{ .scoped = scoped, .featureless = false } };
+        }
+    }.of;
+    // Twice the inline entries: the rest go to the overflow table.
+    for (&nodes, 0..) |*node, i| {
+        try testing.expect(read.get(key(node, &lists[0], &nodes[0], false)) == null);
+        read.put(key(node, &lists[0], &nodes[0], false), .{ .matched = i % 3 == 0, .any_hover = i == 5 });
+    }
+    try testing.expectEqual(@as(u8, HasCache.inline_capacity), read.len);
+    for (&nodes, 0..) |*node, i| {
+        const value = read.get(key(node, &lists[0], &nodes[0], false)) orelse return error.NotKept;
+        try testing.expectEqual(i % 3 == 0, value.matched);
+        try testing.expectEqual(i == 5, value.any_hover);
+        // Another argument, scoping root or @scope on the same anchor is
+        // another entry.
+        try testing.expect(read.get(key(node, &lists[1], &nodes[0], false)) == null);
+        try testing.expect(read.get(key(node, &lists[0], &nodes[1], false)) == null);
+        try testing.expect(read.get(key(node, &lists[0], &nodes[0], true)) == null);
+    }
+    // A nested extent shares it, and its close keeps the entries.
+    cache.open(testing.allocator);
+    cache.close();
+    try testing.expect(cache.get(key(&nodes[12], &lists[0], &nodes[0], false)) != null);
+    // The outermost close empties it, and frees the overflow table.
+    cache.close();
+    try testing.expectEqual(@as(u8, 0), cache.len);
+    try testing.expectEqual(@as(u32, 0), cache.overflow.capacity());
+    cache.open(testing.allocator);
+    defer cache.close();
+    const again = cache.forRead(1, 1) orelse return error.NoCache;
+    try testing.expect(again.get(key(&nodes[3], &lists[0], &nodes[0], false)) == null);
+}
+
+test "HasCache: a read whose tree version or generation moved under kept results empties them" {
+    var nodes: [12]NodeBase = undefined;
+    var list: SelectorList = undefined;
+    var cache: HasCache = .{};
+    defer cache.deinit();
+    cache.open(testing.allocator);
+    defer cache.close();
+    const key = struct {
+        fn of(anchor: *NodeBase, l: *SelectorList, scope: *NodeBase) HasCache.Key {
+            return .{ .anchor = anchor, .list = l, .scope = scope, .flags = .{ .scoped = false, .featureless = true } };
+        }
+    }.of;
+    for (&nodes) |*node| (cache.forRead(7, 3) orelse return error.NoCache).put(key(node, &list, &nodes[0]), .{ .matched = true });
+    // The same inputs keep them.
+    try testing.expect((cache.forRead(7, 3) orelse return error.NoCache).get(key(&nodes[10], &list, &nodes[0])) != null);
+    try testing.expectEqual(@as(u32, 0), cache.resets);
+    // A moved DOM tree version empties them, the overflow's too.
+    try testing.expect((cache.forRead(8, 3) orelse return error.NoCache).get(key(&nodes[10], &list, &nodes[0])) == null);
+    try testing.expect(cache.get(key(&nodes[1], &list, &nodes[0])) == null);
+    try testing.expectEqual(@as(u32, 1), cache.resets);
+    cache.put(key(&nodes[2], &list, &nodes[0]), .{ .matched = false });
+    // So does a moved generation.
+    try testing.expect((cache.forRead(8, 4) orelse return error.NoCache).get(key(&nodes[2], &list, &nodes[0])) == null);
+    try testing.expectEqual(@as(u32, 2), cache.resets);
+}
+
+test "HasCache.Value: a kept result gives later matches the states its walk read" {
+    const reads: StateReads = .{ .any_focus = true, .any_target = true };
+    const value = HasCache.Value.of(true, reads);
+    var later: StateReads = .{ .any_hover = true };
+    value.giveTo(&later);
+    try testing.expect(later.any_focus and later.any_target and later.any_hover);
+    try testing.expect(!later.any_active and !later.@"volatile");
 }
