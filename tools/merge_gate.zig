@@ -47,7 +47,9 @@
 //! - `rulings.txt`: `<ruling id>\t<kind>\t<key>` per ruled finding - kinds
 //!   wpt-loss (a file path, or `<test id> :: <subtest>`), bug-gate (a CRASH
 //!   path, a NEW difference's `<test>\t<subtest>`, or `*`), cost (`<workload>
-//!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`),
+//!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`, or
+//!   a worklist file the A/B's list may lack: lane mgred1), red-waived
+//!   (main's reason the change needs no red: below),
 //!   exemption, build-difference, handle-baseline, handle-unsettled and
 //!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
@@ -71,6 +73,28 @@
 //! as an A/B's evidence would (`ab-waived`) or a build's (`cost-waived`), or
 //! the A/B's or the window's own tip (`bug-gate *`, `cost *`). A waiver that
 //! binds to no tree is refused with each tree and why it does not stand.
+//!
+//! The red (lane mgred1, GitHub #594; the user's approval of 2026-12-17
+//! 9:20 AM ET): a branch that changes code tools/merge_gate_red_paths.txt
+//! names (read at the merge base; docs, test files and gate data never
+//! count; a merge base without the file reads no rule) needs a red log: a
+//! crane-remote log on a CLEAN tree - a DIRTY one is refused, "re-run it
+//! clean at <commit>" - at a commit that is a proper ancestor of the tip and
+//! still lacks one of the branch's code changes (a red at a commit holding
+//! the whole fix failed with the fix in), in which a test fails by name:
+//! `error: '<name>' failed:` under its suite's launcher line, or verify
+//! mode's `VERIFY FAIL <name>: batched a/b ..., alone c/d` (a flake's red is
+//! its repeat count). That test must pass at the tip by name: a `VERIFY PASS
+//! <name>` line, or a launcher batch line of its suite at a clean tree that
+//! stands for the tip, selecting it (no filter, or a pattern that matches
+//! the whole name) with every selected test passing and none skipped, its
+//! `test "<decl>"` still in the tip - the launcher prints no other passing
+//! test's name. Each red accepted is printed with both lines and quoted for
+//! the merge message (`checkRed`). Main's `red-waived` ruling (`<id>\tred-
+//! waived\t<why>\t<tree>`: a pure refactor, a performance-only change with
+//! no behaviour to fail, coverage that already exists) stands in for one, at
+//! the tree it was ruled for. On 2026-12-16 and 17 two lanes' reds came from
+//! dirty trees and were caught only by reading them.
 //!
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
