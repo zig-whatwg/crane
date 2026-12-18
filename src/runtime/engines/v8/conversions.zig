@@ -1888,6 +1888,13 @@ pub fn unionArmsOf(comptime T: type) []const union_arms.Arm {
 /// of kind `tag`: its own arms, and a nested union's.
 pub fn unionIncludes(comptime T: type, comptime tag: ArmTag) bool {
     comptime {
+        // Every arm, and every nested union's arms, in one evaluation. How
+        // many of them an earlier call already evaluated - Zig memoizes a
+        // comptime call - depends on the order the binding's conversions are
+        // analyzed in: the snapshot generator's build ran past the default
+        // 1,000 backward branches here once the sequence conversion stopped
+        // reading Arrays through a second path (GitHub #505).
+        @setEvalBranchQuota(100_000);
         for (unionArmsOf(T)) |arm| {
             if (std.meta.activeTag(arm.kind) == tag) return true;
             if (arm.kind == .@"union" and unionIncludes(@FieldType(T, arm.field), tag)) return true;
