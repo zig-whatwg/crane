@@ -712,6 +712,10 @@ pub const Builder = struct {
     // tombstones: short-lived - one regeneration's, in a scratch arena
     // reset after the pass.
     reusable: ?*std.AutoHashMapUnmanaged(u64, Index) = null,
+    /// While an incremental pass runs: every box generated in it (in the
+    /// reader's scratch), so a removal report can tell a box made from the
+    /// source as it is now from the one its node had at the last layout.
+    made: ?*std.AutoHashMapUnmanaged(Index, void) = null,
 
     /// `node`'s computed style, shared with every box whose values are the
     /// same, one reference the caller owns; null when it has none.
@@ -751,6 +755,7 @@ pub const Builder = struct {
 
     fn append(self: *Builder, parent: Index, box: Box) Allocator.Error!Index {
         const index = try self.tree.add(self.allocator, box);
+        if (self.made) |made| try made.put(self.reader.scratch, index, {});
         if (parent != none) self.tree.link(parent, index);
         return index;
     }

@@ -1061,3 +1061,7 @@ test "fuzz rounds that once differed (version 2): a positioned box kept from a p
 test "fuzz rounds that once differed (version 3): a display: contents element made a box by a report before its removal's, in the level it was moved to" {
     try fuzzRound(0x4ce800fa0c6ee957, 3);
 }
+
+test "fuzz rounds that once differed (version 3): a Text node taken out of a display: contents parent made display: none in the same batch" {
+    try fuzzRound(0xf7202e154e42f366, 3);
+}

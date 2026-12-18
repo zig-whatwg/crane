@@ -68,6 +68,7 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
     // The reports, in order; reading a style again may report more (a
     // resolution whose values its children inherit moved: `.inherited`),
     // read in the same pass.
+    pass.builder.made = &pass.made;
     var i: usize = 0;
     while (i < doc.reports.items.len) : (i += 1) {
         if (doc.reports_overflowed) return error.Whole;
@@ -100,6 +101,8 @@ const Pass = struct {
     /// For each node a `.removed` or `.tree` report names, the last such
     /// report's index; made at the first `.inserted` report (`detachedLater`).
     detaches: ?std.AutoHashMapUnmanaged(u64, usize) = null,
+    /// The boxes generated in this pass (`Builder.made`).
+    made: std.AutoHashMapUnmanaged(Index, void) = .empty,
 
     fn process(self: *Pass, report: root_mod.Report) Error!void {
         switch (report.reason) {
@@ -326,11 +329,16 @@ const Pass = struct {
     fn removed(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
         if (child.id == 0) return;
         if (self.tree.of(child)) |boxed| {
-            // Its box in `parent`'s level: the one it had there. A box
-            // elsewhere was made in this pass from the source as it is now
-            // (a report before this one generated the level it is in now):
-            // what it had in `parent`'s level is unknown.
-            if (self.tree.of(parent)) |level| if (self.levelParent(boxed) == level) return self.detach(boxed);
+            // The box it had at the last layout, in the level it left (its
+            // parent's, or past a display: contents parent its nearest boxed
+            // ancestor's): it goes.
+            if (!self.made.contains(boxed)) return self.detach(boxed);
+            // Made in this pass from the source as it is now (a report
+            // before this one generated the level it is in now): it stands,
+            // and what the child had in the level it left is unknown - that
+            // level is generated again. Past a parent with no box, which
+            // level that was is unknown too.
+            if (self.tree.of(parent) == null) return error.Whole;
             return self.childrenChanged(parent);
         }
         switch (self.reader.kind(child)) {
