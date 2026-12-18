@@ -129,6 +129,7 @@ pub fn getFullAXTree(session: *PageSession, params: A.getFullAXTree.Params) !A.g
     const bc = frames.frameNamed(session, params.frameId) orelse return session.failWithCode(.invalid_params, "Frame with the given frameId is not found.");
     const document = frames.documentOf(bc) orelse return session.failWithCode(.internal_error, "Internal error");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     var nodes: std.ArrayListUnmanaged(A.AXNode) = .empty;
     try s.walkToDepth(&nodes, params.depth orelse -1);
     return .{ .nodes = nodes.items };
@@ -140,6 +141,7 @@ pub fn getRootAXNode(session: *PageSession, params: A.getRootAXNode.Params) !A.g
     if (!session.states.Accessibility.enabled) return session.fail("Accessibility has not been enabled.");
     const document = frames.documentOf(bc) orelse return session.failWithCode(.internal_error, "Internal error");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     const root = try s.build(s.tree.root(), false);
     try s.request(root);
     return .{ .node = root };
@@ -152,6 +154,7 @@ pub fn getAXNodeAndAncestors(session: *PageSession, params: A.getAXNodeAndAncest
     const node = try dom_domain.nodeNamed(session, params.nodeId, params.backendNodeId, params.objectId);
     const document = documentOf(node) orelse return session.fail("Frame is detached.");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     var nodes: std.ArrayListUnmanaged(A.AXNode) = .empty;
     var at = s.tree.indexOf(node) orelse {
         try nodes.append(s.arena, try s.noAXNode(node));
@@ -173,6 +176,7 @@ pub fn getChildAXNodes(session: *PageSession, params: A.getChildAXNodes.Params) 
     const bc = frames.frameNamed(session, params.frameId) orelse return session.failWithCode(.invalid_params, "Frame with the given frameId is not found.");
     const document = frames.documentOf(bc) orelse return session.failWithCode(.internal_error, "Internal error");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     // StringToIntLoose: a non-number is 0, which names no object.
     const id = std.fmt.parseInt(i64, params.id, 10) catch 0;
     const index = (try s.indexOfId(id)) orelse return session.failWithCode(.invalid_params, "Invalid ID");
@@ -188,6 +192,7 @@ pub fn getPartialAXTree(session: *PageSession, params: A.getPartialAXTree.Params
     const node = try dom_domain.nodeNamed(session, params.nodeId, params.backendNodeId, params.objectId);
     const document = documentOf(node) orelse return session.fail("Frame is detached.");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     var nodes: std.ArrayListUnmanaged(A.AXNode) = .empty;
     const inspected = s.tree.indexOf(node);
     if (inspected) |index| {
@@ -233,6 +238,7 @@ pub fn queryAXTree(session: *PageSession, params: A.queryAXTree.Params) !A.query
     }
     const document = documentOf(node) orelse return session.failWithCode(.invalid_params, "Root DOM node could not be found");
     var s = try Serializer.init(session, document);
+    defer s.deinit();
     var nodes: std.ArrayListUnmanaged(A.AXNode) = .empty;
     const start = s.tree.indexOf(node) orelse return .{ .nodes = nodes.items };
     var stack: std.ArrayListUnmanaged(Index) = .empty;
@@ -446,6 +452,7 @@ fn sendUpdates(session: *PageSession) !void {
         var nodes: std.ArrayListUnmanaged(A.AXNode) = .empty;
         const document = if (frames.navigable(session, navigable_id)) |bc| frames.documentOf(bc) else null;
         var serializer: ?Serializer = if (document) |d| try Serializer.initIn(session, arena, d) else null;
+        errdefer if (serializer) |*x| x.deinit();
         var it = s.requested.iterator();
         while (it.next()) |entry| {
             if (entry.value_ptr.navigable != navigable_id) continue;
@@ -474,6 +481,9 @@ fn sendUpdates(session: *PageSession) !void {
             entry.value_ptr.json = json;
             try nodes.append(arena, node);
         }
+        // The tree's reader of style closes before the event goes out.
+        if (serializer) |*x| x.deinit();
+        serializer = null;
         for (gone.items) |id| if (s.requested.fetchRemove(id)) |removed| {
             s.requested_guard.noteRemoval(&s.requested);
             session.allocator.free(removed.value.json);
@@ -503,9 +513,14 @@ fn sendLoadComplete(session: *PageSession, document: *runtime.Instance) !void {
     forgetRequested(session);
     var arena_state = std.heap.ArenaAllocator.init(session.allocator);
     defer arena_state.deinit();
-    var ser = try Serializer.initIn(session, arena_state.allocator(), document);
-    const root = try ser.build(ser.tree.root(), false);
-    try ser.request(root);
+    const root = root: {
+        // The tree's reader of style closes before the event goes out.
+        var ser = try Serializer.initIn(session, arena_state.allocator(), document);
+        defer ser.deinit();
+        const built = try ser.build(ser.tree.root(), false);
+        try ser.request(built);
+        break :root built;
+    };
     session.emit(A.loadComplete, .{ .root = root });
 }
 
@@ -543,6 +558,7 @@ const Serializer = struct {
         const browser = session.browser orelse return error.NoBrowser;
         const tree = try arena.create(Tree);
         tree.* = try Tree.build(arena, document, options);
+        errdefer tree.deinit();
         return .{
             .session = session,
             .arena = arena,
@@ -551,6 +567,12 @@ const Serializer = struct {
             .ax_ids = try browser.scope.of(AxIds),
             .document = document,
         };
+    }
+
+    /// Close the tree's reader of style (Tree.deinit): `defer s.deinit()`
+    /// where the serializer is made.
+    fn deinit(self: *Serializer) void {
+        self.tree.deinit();
     }
 
     /// nodes_requested_.insert: the client has `node` now, as sent.

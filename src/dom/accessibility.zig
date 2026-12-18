@@ -947,6 +947,12 @@ pub fn computedName(allocator: Allocator, node: *Instance, options: Options) ![]
     defer arena.deinit();
     var scope = node;
     while (parent(scope)) |ancestor| scope = ancestor;
+    // GitHub #597: the name's walk (its contents, its labels, their hidden
+    // checks) reads style through one reader.
+    var styles = style.TreeStyleReader.init(allocator);
+    defer styles.deinit();
+    const styles_scope = if (interfaces.Node.get_ownerDocument(node) catch null) |document| styles.open(document) else null;
+    defer if (styles_scope) |s| s.close();
     var names = try Names.init(arena.allocator(), scope, options);
     const value = try names.raw(node);
     return flatten(allocator, value);

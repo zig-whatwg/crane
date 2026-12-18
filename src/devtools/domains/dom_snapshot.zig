@@ -522,6 +522,13 @@ const Capture = struct {
     fn visitDocument(self: *Capture, inspected: Inspected) !void {
         const arena = self.arena;
         const document = inspected.document;
+        // GitHub #597: every style the document's capture reads (each
+        // node's computed styles, its pseudo-elements, its layout's), through
+        // one reader.
+        var styles = dom.style.engine.TreeStyleReader.init(self.session.allocator);
+        defer styles.deinit();
+        const styles_scope = styles.open(document);
+        defer styles_scope.close();
         self.window = frames.windowOf(inspected.bc);
         var t: Tables = .{};
         const doctype = interfaces.Document.get_doctype(document) catch null;
@@ -824,6 +831,12 @@ const Legacy = struct {
     /// of its own: each node's index is its place in that order.
     fn visitTree(self: *Legacy, document: *runtime.Instance) !void {
         const arena = self.arena;
+        // GitHub #597: the pseudo-elements each element generates are read
+        // from its style, through one reader for the walk.
+        var styles = dom.style.engine.TreeStyleReader.init(self.session.allocator);
+        defer styles.deinit();
+        const styles_scope = styles.open(document);
+        defer styles_scope.close();
         var stack: std.ArrayListUnmanaged(Item) = .empty;
         var children: std.ArrayListUnmanaged(*runtime.Instance) = .empty;
         try stack.append(arena, .{ .node = document });
