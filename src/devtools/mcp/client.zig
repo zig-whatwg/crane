@@ -10,6 +10,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const LocalLink = @import("../server.zig").LocalLink;
+const SessionLink = @import("../outbound.zig").SessionLink;
 const platform = @import("platform");
 
 /// A command's answer: the whole message, parsed. `deinit` frees it.
@@ -31,6 +32,17 @@ pub const Response = struct {
         if (e != .object) return "error";
         const m = e.object.get("message") orelse return "error";
         return if (m == .string) m.string else "error";
+    }
+};
+
+/// A command's answer kept as its text (`callText`), for a caller that reads
+/// it with a reader of its own. `deinit` frees it.
+pub const TextResponse = struct {
+    allocator: Allocator,
+    text: []u8,
+
+    pub fn deinit(self: *TextResponse) void {
+        self.allocator.free(self.text);
     }
 };
 
@@ -78,6 +90,24 @@ pub const Client = struct {
                 continue;
             };
             if (try self.take(text, id)) |response| return response;
+        }
+        return error.Timeout;
+    }
+
+    /// Like `call` (the same deadline, events dispatched as they come), but
+    /// the answer is kept as its text, never parsed here: for an answer the
+    /// caller reads in one pass itself (take_snapshot's getFullAXTree, GitHub
+    /// #618: parsing it into JSON values was three quarters of the
+    /// snapshot's cost over the tree).
+    pub fn callText(self: *Client, method: []const u8, params_json: []const u8, session_id: []const u8, timeout_ms: u32) Error!TextResponse {
+        const id = try self.send(method, params_json, session_id);
+        const deadline = Deadline.after(timeout_ms);
+        while (deadline.leftNs()) |left_ns| {
+            const text = self.link.receive(@min(left_ns, slice_ns)) orelse {
+                if (self.link.closed) return error.Closed;
+                continue;
+            };
+            if (try self.takeText(text, id)) |answer| return .{ .allocator = self.allocator, .text = answer };
         }
         return error.Timeout;
     }
@@ -196,6 +226,53 @@ pub const Client = struct {
     /// that, else an event (to the sink) or a stray answer (dropped).
     fn take(self: *Client, text: []u8, want: ?i64) Error!?Response {
         defer self.allocator.free(text);
+        const parsed = (try self.parse(text)) orelse return null;
+        return self.route(parsed, want);
+    }
+
+    /// `text` (OWNED) when it is the answer to `want`, kept as text: an
+    /// answer in the id-first form Crane's encoders and V8's inspector write
+    /// (SessionLink.responseId) is known by its id without a parse. A
+    /// message in any other form is parsed as `take` parses it, and kept
+    /// when it is that answer after all; else it is an event (to the sink)
+    /// or a stray answer (dropped), as in `take`.
+    fn takeText(self: *Client, text: []u8, want: i64) Error!?[]u8 {
+        if (SessionLink.responseId(text)) |id| {
+            if (id != want) {
+                // An answer nobody waits for, as `take` drops it.
+                self.allocator.free(text);
+                return null;
+            }
+            self.countText(text, false);
+            return text;
+        }
+        const parsed = (self.parse(text) catch |err| {
+            self.allocator.free(text);
+            return err;
+        }) orelse {
+            self.allocator.free(text);
+            return null;
+        };
+        if (self.route(parsed, want)) |answer| {
+            var known = answer;
+            known.deinit();
+            self.countText(text, true);
+            return text;
+        }
+        self.allocator.free(text);
+        return null;
+    }
+
+    fn countText(self: *Client, text: []const u8, fallback: bool) void {
+        if (builtin.mode != .debug) return;
+        self.counts.text_answers += 1;
+        self.counts.text_answer_bytes += text.len;
+        if (fallback) self.counts.text_fallbacks += 1;
+    }
+
+    /// `text` (borrowed) as JSON values that own their bytes, or null when
+    /// it is no JSON object.
+    fn parse(self: *Client, text: []const u8) Error!?std.json.Parsed(std.json.Value) {
         if (builtin.mode == .debug) self.counts.parsed_bytes += text.len;
         const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, text, .{}) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -205,6 +282,12 @@ pub const Client = struct {
             parsed.deinit();
             return null;
         }
+        return parsed;
+    }
+
+    /// A parsed message (OWNED): the answer to `want` when it is that, else
+    /// an event (to the sink) or a stray answer, both freed here.
+    fn route(self: *Client, parsed: std.json.Parsed(std.json.Value), want: ?i64) ?Response {
         const object = parsed.value.object;
         if (object.get("id")) |id| {
             if (want != null and id == .integer and id.integer == want.?) return .{ .parsed = parsed };
@@ -255,4 +338,41 @@ pub const Deadline = struct {
 /// `value` as JSON text (a string's quoted form), in `arena`.
 pub fn jsonText(arena: Allocator, value: anytype) Allocator.Error![]u8 {
     return std.json.Stringify.valueAlloc(arena, value, .{ .emit_null_optional_fields = false });
+}
+
+test "an answer kept as text: known by the id-first form without a parse, by a parse in any other form; other messages dispatched or dropped" {
+    const testing = std.testing;
+    const Events = struct {
+        count: usize = 0,
+        fn on(context: *anyopaque, method: []const u8, params: std.json.Value, session_id: []const u8) void {
+            _ = params;
+            _ = session_id;
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (std.mem.eql(u8, method, "Page.loadEventFired")) self.count += 1;
+        }
+    };
+    var events: Events = .{};
+    // takeText reads no link: the messages are handed to it as the link
+    // would hand them.
+    var client: Client = .{ .allocator = testing.allocator, .link = undefined, .sink = .{ .context = &events, .on_event = Events.on } };
+    // Crane's form, the id first: kept with no parse.
+    const first = (try client.takeText(try testing.allocator.dupe(u8, "{\"id\":7,\"result\":{\"nodes\":[]}}"), 7)).?;
+    defer testing.allocator.free(first);
+    try testing.expectEqualStrings("{\"id\":7,\"result\":{\"nodes\":[]}}", first);
+    if (builtin.mode == .debug) try testing.expectEqual(@as(usize, 0), client.counts.parsed_bytes);
+    // Any other form: known by a parse, kept whole.
+    const last = (try client.takeText(try testing.allocator.dupe(u8, "{\"result\":{\"nodes\":[]},\"id\":8}"), 8)).?;
+    defer testing.allocator.free(last);
+    try testing.expectEqualStrings("{\"result\":{\"nodes\":[]},\"id\":8}", last);
+    // Another command's answer, either form: dropped, as `take` drops it.
+    try testing.expect((try client.takeText(try testing.allocator.dupe(u8, "{\"id\":3,\"result\":{}}"), 9)) == null);
+    try testing.expect((try client.takeText(try testing.allocator.dupe(u8, "{\"result\":{},\"id\":3}"), 9)) == null);
+    // An event: to the sink; text that is no JSON object: dropped.
+    try testing.expect((try client.takeText(try testing.allocator.dupe(u8, "{\"method\":\"Page.loadEventFired\",\"params\":{}}"), 9)) == null);
+    try testing.expectEqual(@as(usize, 1), events.count);
+    try testing.expect((try client.takeText(try testing.allocator.dupe(u8, "[1,2]"), 9)) == null);
+    if (builtin.mode == .debug) {
+        try testing.expectEqual(@as(usize, 2), client.counts.text_answers);
+        try testing.expectEqual(@as(usize, 1), client.counts.text_fallbacks);
+    }
 }

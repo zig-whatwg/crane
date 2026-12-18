@@ -30,6 +30,7 @@ const ax_tree = @import("../ax_tree.zig");
 const elements = @import("../elements.zig");
 const query = @import("../query.zig");
 const console = @import("../console.zig");
+const TextResponse = @import("../client.zig").TextResponse;
 
 pub const list = [_]Tool{
     .{ .name = "take_snapshot", .page_tool = true, .blocked_by_dialog = true, .files = &.{.{ .name = "filePath" }}, .run = takeSnapshot },
@@ -209,7 +210,9 @@ fn textMatch(ctx: *Context, page: *Page, util: []const u8, text: []const u8) !bo
 /// McpResponse.handle's own: the tool's answer is the message alone.
 pub fn capture(ctx: *Context, page: *Page, verbose: bool) ![]const u8 {
     const session = ctx.session;
-    var answers: std.ArrayList(@import("../client.zig").Response) = .empty;
+    // The tree answers' texts: the nodes read from them point into them, so
+    // they live until everything kept has been copied out (below).
+    var answers: std.ArrayList(TextResponse) = .empty;
     defer {
         for (answers.items) |*a| a.deinit();
         answers.deinit(session.allocator);
@@ -266,35 +269,43 @@ pub fn capture(ctx: *Context, page: *Page, verbose: bool) ![]const u8 {
 /// content frame's tree (populateIframes: DOM.describeNode's frameId; an
 /// iframe whose frame fails is left without, "frames can get detached at
 /// any time"). A failure of the top frame's tree fails the snapshot.
+///
+/// The answer is kept as its text (`answers`) and read in one pass
+/// (ax_tree.readAnswer, GitHub #618): the same command and answer as every
+/// CDP client's, read for the fields Puppeteer's AXNode reads. An answer
+/// that is not one JSON object has no tree.
 fn frameTree(
     ctx: *Context,
     page: *Page,
     frame_id: []const u8,
     loaders: []const elements.Frame,
-    answers: *std.ArrayList(@import("../client.zig").Response),
+    answers: *std.ArrayList(TextResponse),
     top: bool,
 ) anyerror!?*ax_tree.AX {
     const session = ctx.session;
     const frame_copy = try ctx.arena.dupe(u8, frame_id);
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"frameId\":{f}}}", .{std.json.fmt(frame_copy, .{})});
-    var r = try session.client.call("Accessibility.getFullAXTree", params, page.session_id, session_mod.command_timeout_ms);
-    if (r.errorMessage()) |message| {
-        defer r.deinit();
-        if (!top) return error.FrameFailed;
-        return ctx.failPlain("Protocol error (Accessibility.getFullAXTree): {s}", .{message});
-    }
+    var r = try session.client.callText("Accessibility.getFullAXTree", params, page.session_id, session_mod.command_timeout_ms);
     answers.append(session.allocator, r) catch |err| {
         r.deinit();
         return err;
     };
-    const result = r.result() orelse return null;
-    const nodes = result.object.get("nodes") orelse return null;
-    if (nodes != .array) return null;
+    const answer = ax_tree.readAnswer(ctx.arena, r.text) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    const nodes = switch (answer) {
+        .failed => |message| {
+            if (!top) return error.FrameFailed;
+            return ctx.failPlain("Protocol error (Accessibility.getFullAXTree): {s}", .{message});
+        },
+        .nodes => |nodes| nodes orelse return null,
+    };
     var loader: []const u8 = "";
     for (loaders) |f| if (std.mem.eql(u8, f.id, frame_copy)) {
         loader = f.loader_id;
     };
-    const root = (try ax_tree.createTree(ctx.arena, nodes.array.items, loader, frame_copy)) orelse return null;
+    const root = (try ax_tree.createTree(ctx.arena, nodes, loader, frame_copy)) orelse return null;
     var iframes: std.ArrayList(*ax_tree.AX) = .empty;
     try ax_tree.iframes(ctx.arena, root, &iframes);
     for (iframes.items) |iframe| {
