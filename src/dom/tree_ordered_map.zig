@@ -1102,16 +1102,19 @@ pub const ListKey = struct {
 };
 
 const ListKeyContext = struct {
+    /// The fixed-size fields folded into the seed, then one pass of Wyhash
+    /// over the name (and one over the namespace, when there is one). Every
+    /// getElementsBy* call hashes its key (`cachedList`): the streaming
+    /// hasher this replaced fed each field through its 48-byte buffer, a
+    /// copy and an update per field and a final, about 450 of the 6,200
+    /// instructions of a getElementsByName iteration (Linux, main e23fab0d3;
+    /// lane gebn1, GitHub #595). Each string's one-shot hash takes its
+    /// length, so ("ab", "c") and ("a", "bc") stay apart; `eql` decides.
     pub fn hash(_: ListKeyContext, key: ListKey) u64 {
-        var hasher = std.hash.Wyhash.init(@backingInt(key.kind));
-        std.hash.autoHash(&hasher, @intFromPtr(key.root));
-        std.hash.autoHash(&hasher, key.root_generation);
-        std.hash.autoHash(&hasher, key.has_namespace);
-        hasher.update(key.namespace);
-        // Lengths keep ("ab", "c") apart from ("a", "bc").
-        std.hash.autoHash(&hasher, key.namespace.len);
-        hasher.update(key.name);
-        return hasher.final();
+        const fixed: u64 = @intFromPtr(key.root) ^ (key.root_generation *% 0x9E3779B97F4A7C15) ^
+            (@as(u64, @backingInt(key.kind)) << 56) ^ (@as(u64, @intFromBool(key.has_namespace)) << 48);
+        const of_name = std.hash.Wyhash.hash(fixed, key.name);
+        return if (key.namespace.len == 0) of_name else std.hash.Wyhash.hash(of_name, key.namespace);
     }
 
     pub fn eql(_: ListKeyContext, a: ListKey, b: ListKey) bool {
@@ -1357,4 +1360,32 @@ test "keysOf follows HTML's named element and named object rules" {
     const object: Facts = .{ .named_type = .object, .id = "same", .name = "same" };
     try std.testing.expectEqualStrings("same", keysOf(object, .document_named)[0]);
     try std.testing.expectEqualStrings("", keysOf(object, .document_named)[1]);
+}
+
+test "a kept list's key hashes each of its parts: kind, root, generation, namespace and name" {
+    const context: ListKeyContext = .{};
+    // Two roots by address only: a key's root is never read through.
+    const a: *runtime.Instance = @ptrFromInt(0x10000);
+    const b: *runtime.Instance = @ptrFromInt(0x20000);
+    const base: ListKey = .{ .kind = .elements_by_name, .root = a, .root_generation = 7, .name = "f1" };
+    const same: ListKey = .{ .kind = .elements_by_name, .root = a, .root_generation = 7, .name = "f1" };
+    try std.testing.expectEqual(context.hash(base), context.hash(same));
+    try std.testing.expect(context.eql(base, same));
+    const others = [_]ListKey{
+        .{ .kind = .class_names, .root = a, .root_generation = 7, .name = "f1" },
+        .{ .kind = .elements_by_name, .root = b, .root_generation = 7, .name = "f1" },
+        .{ .kind = .elements_by_name, .root = a, .root_generation = 8, .name = "f1" },
+        .{ .kind = .elements_by_name, .root = a, .root_generation = 7, .name = "f2" },
+        .{ .kind = .elements_by_name, .root = a, .root_generation = 7, .name = "f1", .has_namespace = true },
+        .{ .kind = .namespace_local_name, .root = a, .root_generation = 7, .name = "f1", .has_namespace = true, .namespace = "urn:x" },
+    };
+    for (others) |other| {
+        try std.testing.expect(context.hash(other) != context.hash(base));
+        try std.testing.expect(!context.eql(other, base));
+    }
+    // A split moved between the namespace and the name is another key.
+    const ab_c: ListKey = .{ .kind = .namespace_local_name, .root = a, .root_generation = 7, .has_namespace = true, .namespace = "ab", .name = "c" };
+    const a_bc: ListKey = .{ .kind = .namespace_local_name, .root = a, .root_generation = 7, .has_namespace = true, .namespace = "a", .name = "bc" };
+    try std.testing.expect(context.hash(ab_c) != context.hash(a_bc));
+    try std.testing.expect(!context.eql(ab_c, a_bc));
 }
