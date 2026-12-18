@@ -402,6 +402,46 @@ above); the measurement has none: a full collection forced between batches (`--g
 retained, not how fast), instructions counted for one process, and the engine adapter's counters.
 Those rows stay Crane-only, with their history.
 
+### The dump rows: MCP tools timed as workloads
+
+`dump.*` (lane mdperf1, GitHub #557) time the HTML engine's document dumps as an agent calls
+them: Crane's MCP tools `get_page_markdown` and `list_page_links`, over the crane's Streamable HTTP
+MCP server, on the load suite's documentation page. No page script can reach a dump, so the page
+asks the runner to call the tool for it:
+
+- **An `mcp` page** (`"mcp": true` in `tests/perf/suite.json`, timed pages only) declares its rows
+  with `perf.add` as any timed page does. Each run calls `perf.mcp(tool, args, n)`, which posts a
+  `mcp` mark. The runner calls the tool `n` times on the page before it answers the mark
+  (`tools/perf_bench/runner.zig` `McpLink`, `tools/perf_bench/mcp.zig`: one stateless
+  2026-07-28 `tools/call` per HTTP request). So a run's instructions are the tool's: the HTTP
+  request, the dump and the JSON answer, plus one `fetch` of the mark per run.
+- **Only a Crane build serves the tools.** For a `crane` pin the runner opens the MCP listener on a
+  free port (`--mcp-port=<port>`, recorded as `<port>`) and hands the crane a bearer token in
+  `CRANE_MCP_TOKEN`. The token is made per launch from the operating system's entropy
+  (`Io.randomSecure`), so the crane prints only where it came from, and no log, journal or flag
+  line holds it. Every other engine's rows on the page are recorded unsupported, without a launch.
+  So is the retired console's.
+- **A failed call** fails its row: the record is an error naming the tool and the error
+  (`Collector.mcpFailed`), because the instructions it read are not the tool's.
+- **The page**, `workloads/dump.html`: its setup makes the document `load/docs.html` (113 KB). It
+  parses the markup, brings in the head's style sheet and the body under a base URL of the page's
+  own directory, and runs `docs.js`, which highlights every code block. That leaves about 7,250
+  elements, 5,760 of them spans.
+  - `dump.markdown-docs`: get_page_markdown, `full`, 4 calls a run. It reads again the styles the
+    first call resolved, as an agent's next read of an unchanged page does.
+  - `dump.markdown-docs-restyled`: the same, one call a run, after the root's class `restyled`
+    flips. A page rule `.restyled * { outline-offset: 0px }`, which changes nothing a dump reads, makes every element's style read it, so each call resolves
+    every style again: the first read after a load or a style change, as `crane --html-dump` makes
+    it.
+  - `dump.markdown-fit-docs`: `content` (fit mode), whose scoring walks the whole page first.
+  - `dump.links-docs`: list_page_links, every link with its accessible name and whether it is
+    hidden.
+- **What the rows found** (GitHub #557): in a document with no animations no style update runs.
+  The dump's first read of each element was therefore that element's first resolution, made
+  without the ancestor filter, and every descendant-combinator candidate was matched by walking
+  ancestors. That was 87% of the Markdown dump. The dumps now read through
+  `dom.style.engine.TreeStyleReader`, which resolves with the filter the style update keeps.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
