@@ -1,14 +1,15 @@
 //! GitHub #586: a class, id or attribute change on an ancestor of 3,000
 //! elements, then a geometry read. The invalidation already restyles only
 //! what the change reaches (invalidation.zig's descendant sets: the toggled
-//! section, its 250 titles, their ::before and the links that inherit from
-//! them - 751 styles, the ones whose values change). What it cost was the
-//! READS around those resolutions: each read prepared its inputs again (the
-//! active sheets - twice -, the media values, the singletons, the registered
-//! properties) and walked its element's lineage from the root, validating
-//! every ancestor - about 3,750 reads a toggle, a third the step-16 update's
-//! and two thirds the layout's re-reads, 6.3 lineage entries each (lane
-//! inv1's measurement, wpt-results/lanes/inv1/measure).
+//! section, its 250 titles, their ::before and the links under them, whose
+//! parent's style moved - 751 styles, as a browser's recalc reaches them).
+//! What it cost was the READS around those resolutions: each read prepared
+//! its inputs again (the active sheets - twice -, the media values, the
+//! singletons, the registered properties) and walked its element's lineage
+//! from the root, validating every ancestor - about 3,750 reads a toggle, a
+//! third the step-16 update's and two thirds the layout's re-reads, 6.3
+//! lineage entries each (lane inv1's measurement, wpt-results/lanes/inv1/
+//! measure).
 //!
 //! The browsers resolve a style update top-down with one context (Blink's
 //! StyleRecalcContext and StyleRecalcChange, WebKit's Style::TreeResolver
@@ -146,7 +147,8 @@ fn updateWalksEachElementOnce() !void {
     // The invalidation's features are built at the first change.
     try page.run("$('section').classList.toggle('zone'); cards[3].clientHeight;");
     // The row: the section (keeping its serial), the 250 titles (each with
-    // its ::before) and the 250 links that inherit the titles' new color.
+    // its ::before) and the 250 links under them, resolved again because
+    // their parent's style moved (each keeps the user agent's link color).
     var before = try Counts.of(page);
     try page.run("$('section').classList.toggle('zone'); cards[7].clientHeight;");
     var d = (try Counts.of(page)).since(before);
@@ -154,8 +156,9 @@ fn updateWalksEachElementOnce() !void {
     try std.testing.expectEqual(@as(u64, 751), d.resolutions);
     try std.testing.expectEqual(@as(u64, 501), d.walk_visits);
     // :nth-child(odd) in the descendant set's rules: all 250 titles are
-    // reached, the 125 that change take a new serial and their links follow,
-    // the other 125 keep theirs: 1 + 250 + 125 elements walked.
+    // reached, the 125 that change take a new serial and their links are
+    // resolved again, the other 125 keep theirs: 1 + 250 + 125 elements
+    // walked.
     before = try Counts.of(page);
     try page.run("$('section').classList.toggle('zone3'); cards[7].clientHeight;");
     d = (try Counts.of(page)).since(before);
@@ -164,7 +167,6 @@ fn updateWalksEachElementOnce() !void {
     try std.testing.expectEqual(@as(u64, 376), d.walk_visits);
     try page.run(
         \\if (getComputedStyle($('title2')).color !== 'rgb(0, 123, 0)') throw new Error('title2: ' + getComputedStyle($('title2')).color);
-        \\if (getComputedStyle($('title2').firstChild).color !== 'rgb(0, 123, 0)') throw new Error('link2: ' + getComputedStyle($('title2').firstChild).color);
         \\if (getComputedStyle($('title1')).color === 'rgb(0, 123, 0)') throw new Error('title1 matched');
     );
 }
@@ -304,27 +306,33 @@ fn nthOfReachesTheChangedElementsSubtree() !void {
     defer page.close();
     try page.run("$('card4').classList.add('active'); cards[1].clientHeight;");
     try page.run(
-        \\const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
-        \\if (meta(4) !== 'rgb(1, 123, 0)') throw new Error('card4 .meta, first of .active: ' + meta(4));
+        \\{
+        \\  const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
+        \\  if (meta(4) !== 'rgb(1, 123, 0)') throw new Error('card4 .meta, first of .active: ' + meta(4));
+        \\}
     );
     // card2 takes .active: it is first now (its own subtree), and card4 is no
     // longer (a sibling's); card4 becomes the second from the last.
     try page.run("$('card2').classList.add('active'); cards[1].clientHeight;");
     try page.run(
-        \\const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
-        \\const time = (i) => getComputedStyle($('card' + i).querySelector('time')).paddingLeft;
-        \\if (meta(2) !== 'rgb(1, 123, 0)') throw new Error('card2 .meta, first of .active: ' + meta(2));
-        \\if (meta(4) === 'rgb(1, 123, 0)') throw new Error('card4 .meta still matched');
-        \\if (time(2) !== '3px') throw new Error('card2 time, second of .active from the last: ' + time(2));
+        \\{
+        \\  const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
+        \\  const time = (i) => getComputedStyle($('card' + i).querySelector('time')).paddingLeft;
+        \\  if (meta(2) !== 'rgb(1, 123, 0)') throw new Error('card2 .meta, first of .active: ' + meta(2));
+        \\  if (meta(4) === 'rgb(1, 123, 0)') throw new Error('card4 .meta still matched');
+        \\  if (time(2) !== '3px') throw new Error('card2 time, second of .active from the last: ' + time(2));
+        \\}
     );
     // And back.
     try page.run("$('card2').classList.remove('active'); cards[1].clientHeight;");
     try page.run(
-        \\const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
-        \\const time = (i) => getComputedStyle($('card' + i).querySelector('time')).paddingLeft;
-        \\if (meta(2) === 'rgb(1, 123, 0)') throw new Error('card2 .meta still matched');
-        \\if (time(2) !== '0px') throw new Error('card2 time still matched');
-        \\if (meta(4) !== 'rgb(1, 123, 0)') throw new Error('card4 .meta, first of .active again: ' + meta(4));
+        \\{
+        \\  const meta = (i) => getComputedStyle($('card' + i).querySelector('.meta')).outlineColor;
+        \\  const time = (i) => getComputedStyle($('card' + i).querySelector('time')).paddingLeft;
+        \\  if (meta(2) === 'rgb(1, 123, 0)') throw new Error('card2 .meta still matched');
+        \\  if (time(2) !== '0px') throw new Error('card2 time still matched');
+        \\  if (meta(4) !== 'rgb(1, 123, 0)') throw new Error('card4 .meta, first of .active again: ' + meta(4));
+        \\}
     );
 }
 
