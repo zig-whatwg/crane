@@ -133,6 +133,12 @@ pub const Source = struct {
     /// revision from (html.platform_state sets it with the source): a
     /// read's revision asks no supplement lookup for it.
     browser: ?*platform.BrowserPlatform = null,
+    /// The layout passes begun and not ended (protocol 6.9
+    /// LayoutSource.beginPass; GitHub #586), innermost last: the first
+    /// `pass_capacity` each with its style reader, any past them read
+    /// unscoped. A pass nests only inside another document's.
+    passes: [pass_capacity]Pass = undefined,
+    pass_depth: u32 = 0,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -148,6 +154,8 @@ pub const Source = struct {
     }
 
     pub fn deinit(self: *Source) void {
+        // A pass left open (a renderer that never ended it) holds a scope.
+        while (self.pass_depth > 0) endPassOf(self);
         self.scratch.deinit(self.allocator);
     }
 
@@ -167,9 +175,63 @@ pub const Source = struct {
             .quirksMode = quirksMode,
             .revision = revision,
             .parent = parentOf,
+            .beginPass = beginPass,
+            .endPass = endPass,
         };
     }
 };
+
+/// The most passes `Source` keeps a reader for at once: a document's, and
+/// the few another document's may nest (none does today).
+const pass_capacity = 4;
+
+/// One layout pass's style reads (GitHub #586): a TreeStyleReader scope
+/// open on the pass's document from `beginPass` to `endPass`, so every
+/// style read the pass makes - `style`, `children`'s pseudo-elements,
+/// `text`'s generated content, through style_engine.computedStyle and
+/// generatedPseudosForLayout - takes the scope's reader (#597's rule): its
+/// inputs prepared once, each read starting at the nearest lineage entry
+/// read before it - in a layout's tree-order walk, its parent - instead of
+/// preparing again and validating its lineage from the root. A layout pass
+/// runs no script and changes nothing (the LayoutSource contract), which is
+/// what a scope requires; Blink and Gecko lay out from the computed styles
+/// their last style recalc left, read off the layout objects and frames.
+/// Before it, about two thirds of a forced read's style reads after an
+/// ancestor's class change were the layout's, each with its own setup.
+const Pass = struct {
+    reader: style_engine.TreeStyleReader,
+    scope: style_engine.ReadScope,
+    open: bool,
+};
+
+fn beginPass(context: ?*anyopaque, document: LayoutNode) callconv(.c) void {
+    const self = sourceOf(context);
+    defer self.pass_depth += 1;
+    if (self.pass_depth >= pass_capacity) return;
+    const pass = &self.passes[self.pass_depth];
+    pass.open = false;
+    const resolved = self.resolveId(document) orelse return;
+    if (resolved.pseudo != .none) return;
+    pass.reader = .init(self.allocator);
+    pass.scope = pass.reader.open(resolved.node);
+    pass.open = true;
+}
+
+fn endPass(context: ?*anyopaque, document: LayoutNode) callconv(.c) void {
+    _ = document;
+    endPassOf(sourceOf(context));
+}
+
+fn endPassOf(self: *Source) void {
+    if (self.pass_depth == 0) return;
+    self.pass_depth -= 1;
+    if (self.pass_depth >= pass_capacity) return;
+    const pass = &self.passes[self.pass_depth];
+    if (!pass.open) return;
+    pass.scope.close();
+    pass.reader.deinit();
+    pass.open = false;
+}
 
 // ---------------------------------------------------------------------------
 // Reporting changes (protocol 6.9 invalidateLayout; GitHub #547)
