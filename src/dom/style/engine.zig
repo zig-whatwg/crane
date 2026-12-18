@@ -653,7 +653,13 @@ pub const StyleEngine = struct {
     /// the next sheet/registration change; absent registrations allocate no
     /// rare state. Current browsers ignore registrations from shadow sheets.
     pub fn propertyRegistry(self: *StyleEngine, document: *runtime.Instance) Error!?*const css.property_registry.Registry {
-        const active = try self.ensureActive(document);
+        return self.propertyRegistryOf(try self.ensureActive(document));
+    }
+
+    /// `propertyRegistry` for the active sheets the caller has just checked
+    /// (`ensureActive`): a read's setup checks them once, not again for its
+    /// registrations (`prepare`; GitHub #586).
+    fn propertyRegistryOf(self: *StyleEngine, active: *Active) Error!?*const css.property_registry.Registry {
         if (self.rare) |rare| {
             if (rare.property_registry_generation == self.generation) return rare.property_registry;
         }
@@ -707,8 +713,9 @@ pub const StyleEngine = struct {
     /// PropertyRegistryChanged. Null when the document registers nothing,
     /// so the cascade's fast path reads no registry at all. Borrowed until
     /// the next style read.
-    fn registeredSnapshot(self: *StyleEngine, document: *runtime.Instance, media: *const css.media_queries.MediaValues) Error!?*css.registered_properties.Snapshot {
-        const registry = (try self.propertyRegistry(document)) orelse return null;
+    fn registeredSnapshot(self: *StyleEngine, active: *Active) Error!?*css.registered_properties.Snapshot {
+        const media = &active.media;
+        const registry = (try self.propertyRegistryOf(active)) orelse return null;
         const rare = self.rare.?;
         if (registry.scripted.entries.count() == 0 and registry.declared.entries.count() == 0) {
             if (rare.registered) |old| old.release();
@@ -2465,7 +2472,8 @@ fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
         .focused_element = singletons.focused,
         .preferred_color_scheme = preferred,
         .page_color_scheme = css.color_scheme.used(engine.page_color_schemes, preferred),
-        .registered = try engine.registeredSnapshot(document, &active.media),
+        // The registrations of the sheets just checked: one check a read.
+        .registered = try engine.registeredSnapshot(active),
     };
 }
 
