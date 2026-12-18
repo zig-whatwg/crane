@@ -50,7 +50,10 @@
 //! closed) - failing every joiner's body halfway, with no Range request to
 //! resume it (no partial content is stored; Gecko joins only a resumable
 //! entry). A waiter has been handed nothing: when the writer fails, it asks
-//! the network. Navigations wait too: consuming the response a prefetch is
+//! the network. A response that needs validation is waited for to its end
+//! too when it has a validator, and its waiter then revalidates it (GitHub
+//! #588; `store`); with none, its waiters ask the network at its headers
+//! (GitHub #583). Navigations wait too: consuming the response a prefetch is
 //! bringing is what a prefetch is for (preload/prefetch-document.html), and
 //! the bounds (`Config.in_flight_wait_ms`, `in_flight_stall_ms`) cap the
 //! wait.
@@ -523,6 +526,33 @@ pub const Transaction = struct {
         // remembered if one did (GitHub #583). It is still stored, to be
         // revalidated.
         const usable = entry.varyMatches(sent) and !needsValidation(entry, .{}, .default, now);
+        // Unless it carries a validator its waiters' requests can revalidate
+        // it with (GitHub #588): they wait for its write to end and begin
+        // again, finding it stored and sending a conditional request, which
+        // a 304 answers with the stored body (`begin`'s step 26.2.2.1). Gecko
+        // waits so, for the end of the write, then revalidates
+        // (nsHttpChannel::OnCacheEntryCheck: a validation "must wait for the
+        // current writer to close the output stream first" -
+        // RECHECK_AFTER_WRITE_FINISHED; FIREFOX_161_0_1_RELEASE); Chromium
+        // sends the conditional request at the writer's headers and, on a
+        // 304, joins the writer to read the body as it arrives
+        // (http_cache_transaction.cc BeginCacheValidation ->
+        // ConditionalizeRequest; http_cache.cc ProcessDoneHeadersQueue ->
+        // AddTransactionToWriters; 159.0.8154.60); WebKit's cache never
+        // waits, and both requests go unconditionally (NetworkCache.cpp
+        // Cache::retrieve, WebKit 39f132066f2b). Crane never joins a writer
+        // (the module's comment), so Chromium's head start would buy only
+        // the conditional request's round trip, at the price of a wait
+        // after the network's answer and a third request when the writer
+        // fails after the 304: Gecko's order. The validator is the one
+        // `begin` would send: an ETag, or a Last-Modified for a request
+        // the response's Vary fields match (only an ETag vouches for
+        // another variant). Measured (lane net10, 2026-12-18; an ETag and
+        // nothing else, a 1 MB body over 2 s, a 304 after 500 ms): Chrome
+        // 159 2116 ms, Firefox 161 3068 ms for the pair, one 200 and one
+        // 304 each; Safari 27.3 two 200s.
+        const revalidatable = !usable and
+            (entry.header("ETag") != null or (entry.varyMatches(sent) and entry.header("Last-Modified") != null));
         if (!arriving) {
             self.outcome = if (usable) .reusable else .not_reusable;
             // Held: published by `commit` - not if an unsafe request's
@@ -535,15 +565,17 @@ pub const Transaction = struct {
             // Not if an unsafe request's invalidation doomed the write.
             return cache.publishWrite(entry, self.in_flight);
         }
-        const writer = Writer.attach(cache, entry, pipe.?.source, limit, coding, self.in_flight, usable, hold) catch {
+        const reports: ?WriteOutcome = if (usable) .reusable else if (revalidatable) .not_reusable else null;
+        const writer = Writer.attach(cache, entry, pipe.?.source, limit, coding, self.in_flight, reports, hold) catch {
             self.outcome = .unknown;
             return entry.release();
         };
-        // Unusable: its waiters go now. Either way the Writer keeps the
-        // registration to the body's end - an invalidation meanwhile dooms
-        // what it would store (GitHub #571) - and, usable, says how it
+        // Unusable and with no validator: its waiters go now. Either way
+        // the Writer keeps the registration to the body's end - an
+        // invalidation meanwhile dooms what it would store (GitHub #571) -
+        // and, usable or revalidatable, settles it there and says how it
         // ended; a held Writer not before `commit` or `deinit` either.
-        if (self.in_flight) |f| if (!usable) cache.settleWrite(f, .not_reusable);
+        if (self.in_flight) |f| if (reports == null) cache.settleWrite(f, .not_reusable);
         self.in_flight = null;
         self.outcome = .unknown;
         if (hold) self.held_writer = writer;
@@ -572,10 +604,14 @@ pub const Writer = struct {
     /// ends - or is abandoned, when nothing will be stored: what its
     /// waiters wait on, and what an invalidation dooms.
     in_flight: ?*InFlight,
-    /// The response is one a request could use (`Transaction.store`): the
-    /// Writer settles its waiters and tells the cache how its write ended
-    /// (`WriteOutcome`). Otherwise the transaction did at the headers.
-    reports: bool,
+    /// The response is one a request could use, or one a request can
+    /// revalidate (`Transaction.store`; GitHub #588): the Writer settles its
+    /// waiters at the body's end and tells the cache how its write ended -
+    /// a publish as this outcome (`.reusable`, or `.not_reusable` for a
+    /// response that needs validation), an abandon as `.not_reusable`, a
+    /// failure as `.unknown`. Null: the transaction settled it at the
+    /// headers.
+    reports: ?WriteOutcome,
     /// Its transaction's store is held (`Transaction.afterNetworkWith`):
     /// nothing is published, and the Writer is not freed, until the
     /// transaction's `release` - a body that ends first waits for it
@@ -588,9 +624,9 @@ pub const Writer = struct {
 
     /// Observe `source` for `entry` (its reference taken on success), and
     /// on success take `in_flight`'s reference too, if any. `reports`: the
-    /// Writer tells the cache how the write ended. A `held` Writer is its
-    /// transaction's until `release`.
-    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight, reports: bool, held: bool) Allocator.Error!*Writer {
+    /// Writer tells the cache how the write ended, a publish as that
+    /// outcome. A `held` Writer is its transaction's until `release`.
+    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight, reports: ?WriteOutcome, held: bool) Allocator.Error!*Writer {
         std.debug.assert(source.observer == null);
         const self = try cache.allocator.create(Writer);
         cache.retain();
@@ -639,7 +675,7 @@ pub const Writer = struct {
     fn endWrite(self: *Writer, outcome: WriteOutcome) void {
         const f = self.in_flight orelse return;
         self.in_flight = null;
-        self.cache.endWriteAs(f, if (self.reports) outcome else .unknown);
+        self.cache.endWriteAs(f, if (self.reports != null) outcome else .unknown);
     }
 
     fn end(context: *anyopaque, complete: bool) void {
@@ -679,7 +715,7 @@ pub const Writer = struct {
         // #571). The registration ends after the publish, so its waiters
         // find the response stored.
         cache.publishWrite(self.entry, self.in_flight);
-        self.endWrite(.reusable);
+        self.endWrite(self.reports orelse .unknown);
     }
 };
 
