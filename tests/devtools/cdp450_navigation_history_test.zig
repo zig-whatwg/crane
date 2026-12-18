@@ -279,7 +279,11 @@ const Probe = struct {
     /// its error recorded as probe.mjs records it, the wait, then the
     /// history.
     fn step(self: *Probe, what: []const u8, method: []const u8, params: []const u8, wait: Wait) !void {
-        if (wait == .load) (try self.call("Runtime.evaluate", "{\"expression\":\"window.__cdp450 = 1\"}", self.session)).deinit();
+        // The document the step leaves is marked, so the wait knows a new
+        // one; a marked document the back/forward cache shows again drops
+        // its mark at its pageshow (persisted) - since lane bfh1 (GitHub
+        // #534) a tab the host made keeps its pages, as a popup does.
+        if (wait == .load) (try self.call("Runtime.evaluate", "{\"expression\":\"window.__cdp450 = 1; addEventListener('pageshow', (e) => { if (e.persisted) delete window.__cdp450; })\"}", self.session)).deinit();
         const answer = try self.call(method, try self.url(params), self.session);
         defer answer.deinit();
         if (cdp.at(answer.value, "error")) |e| {
@@ -323,8 +327,36 @@ const Probe = struct {
     }
 };
 
+/// Where Crane's record differs from Chrome's by design: in case `case`,
+/// Chrome's line `chrome` reads `crane` (each one present in Chrome's record).
+///
+/// F3 ([ruling bfh1-14], lane bfh1, GitHub #534): after a location.replace
+/// replaced the entry the document two was left from, history.back() to its
+/// other entry e1 shows the kept document again - HTML's "apply the history
+/// step", as Firefox 162 does - whose title stays "two"; Chrome 160 (and
+/// Chrome 157, "BrowsingInstanceNotSwapped") and Safari 27.3 load a new
+/// document from two-r.html, titled "two-r" (lane bfh1's probe:
+/// wpt-results/lanes/bfh1/evidence/cdp-restore-probe/result-entries-chrome-1.txt,
+/// result-entries-webdriver-3.txt).
+const crane_differs = [_]struct { case: []const u8, chrome: []const u8, crane: []const u8 }{
+    .{ .case = "replaceState", .chrome = "e1 typed {site}/two-r.html typed={site}/two.html title=two-r", .crane = "e1 typed {site}/two-r.html typed={site}/two.html title=two" },
+    .{ .case = "replaceState", .chrome = "e1 typed {site}/two-rr.html typed={site}/two.html title=two-r", .crane = "e1 typed {site}/two-rr.html typed={site}/two.html title=two" },
+};
+
+/// Chrome's record of case `name` with Crane's own lines (`crane_differs`)
+/// in place of Chrome's.
+fn craneRecord(arena: std.mem.Allocator, name: []const u8, chrome: []const u8) ![]const u8 {
+    var record = chrome;
+    for (crane_differs) |d| {
+        if (!std.mem.eql(u8, d.case, name)) continue;
+        if (std.mem.indexOf(u8, record, d.chrome) == null) return error.CraneDifferenceNotInChromeRecord;
+        record = try std.mem.replaceOwned(u8, arena, record, d.chrome, d.crane);
+    }
+    return record;
+}
+
 /// Run case `name`: its steps (`steps`) against Crane, its record compared
-/// with Chrome's (`chrome_160`).
+/// with Chrome's (`chrome_160`), Crane's own lines in place (`crane_differs`).
 fn runCase(name: []const u8, steps: *const fn (*Probe, *Fixture) anyerror!void) !void {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -335,9 +367,10 @@ fn runCase(name: []const u8, steps: *const fn (*Probe, *Fixture) anyerror!void) 
     defer f.stop();
     (try f.client.call("Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
     var origin_buffer: [64]u8 = undefined;
-    const expected = for (chrome_160) |case| {
+    const chrome = for (chrome_160) |case| {
         if (std.mem.eql(u8, case[0], name)) break case[1];
     } else return error.NoChromeRecord;
+    const expected = try craneRecord(arena, name, chrome);
     var probe: Probe = .{ .arena = arena, .client = f.client, .origin = try arena.dupe(u8, try site.origin(&origin_buffer)), .expected = expected };
     try steps(&probe, f);
     probe.close();
@@ -385,6 +418,11 @@ test "history.replaceState and a same-document location.replace keep the entry's
             try p.step("Page.reload", "Page.reload", "{}", .load);
             try p.run("replaceState after the reload", "history.replaceState(null, \"\", \"/three-r.html\")", .none);
             try p.run("history.back", "history.back()", .load);
+            // F3 ([ruling bfh1-14]): the document two, kept when the
+            // replace of its entry p-r.html#frag navigated it away, is shown
+            // again at its other entry e1 - with e1's URL, not the one it was
+            // left at ([ruling bfh1-15]; Firefox 162 keeps the left URL).
+            try testing.expectEqualStrings("/two-r.html /two-r.html", try p.value("location.pathname + location.hash + ' ' + new URL(document.URL).pathname + new URL(document.URL).hash"));
             try p.run("replaceState after back", "history.replaceState(null, \"\", \"/two-rr.html\")", .none);
         }
     }.steps);
