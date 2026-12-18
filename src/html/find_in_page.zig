@@ -94,7 +94,15 @@ fn findIn(arena: std.mem.Allocator, document: *Instance, string: []const u8, opt
     const document_node = dom.instance_bridge.getNodeBase(document) orelse return false;
 
     var collector = Collector{ .allocator = arena, .case_sensitive = options.case_sensitive };
-    try collector.collect(document_node);
+    {
+        // GitHub #597: every style the collection reads, through one reader
+        // (closed before the selection moves).
+        var styles = dom.style.engine.TreeStyleReader.init(document.ctx.allocator);
+        defer styles.deinit();
+        const styles_scope = styles.open(document);
+        defer styles_scope.close();
+        try collector.collect(document_node);
+    }
 
     const selection = (try interfaces.Document.call_getSelection(document)) orelse return false;
     const reference = try referenceRange(selection);
