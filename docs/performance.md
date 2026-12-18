@@ -441,11 +441,17 @@ asks the runner to call the tool for it:
   - `dump.markdown-fit-docs`: `content` (fit mode), whose scoring walks the whole page first.
   - `dump.links-docs`: list_page_links, every link with its accessible name and whether it is
     hidden.
-- **What the rows found** (GitHub #557): in a document with no animations no style update runs.
-  The dump's first read of each element was therefore that element's first resolution, made
-  without the ancestor filter, and every descendant-combinator candidate was matched by walking
-  ancestors. That was 87% of the Markdown dump. The dumps now read through
-  `dom.style.engine.TreeStyleReader`, which resolves with the filter the style update keeps.
+- **What the rows found** (GitHub #557). A dump's reads are style reads, and they cost two things.
+  - **Its first read of each element is that element's first resolution.** In a document with no
+    animations no style update runs, and the read resolved without the ancestor filter the update
+    keeps. Style resolution was 87% of the cold Markdown dump. The filter alone saved little on
+    this page (its sheet has few descendant rules per element), and the rest is the cascade
+    itself (#599, a style sharing cache).
+  - **With every style cached, 40% of a warm call was per-read setup that cannot change during a
+    dump:** the active sheets checked again (`ensureActive`), the property registry looked up, and
+    the flat-tree lineage rebuilt from the root.
+  - The dumps now read through `dom.style.engine.TreeStyleReader`. It resolves with the filter,
+    prepares the per-read inputs once, and starts each read below the nearest ancestor it read.
 
 ## Memory per element
 
