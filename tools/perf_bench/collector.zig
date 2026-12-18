@@ -243,9 +243,9 @@ pub const Collector = struct {
             if (r.wall_ms.len == 0 or r.ops == 0) {
                 r.status = .@"error";
                 r.message = "the end mark carried no samples";
-            } else if (self.mcp_failures.get(p.workload)) |why| {
+            } else if (self.mcp_failures.get(p.workload)) |failure| {
                 r.status = .@"error";
-                r.message = why;
+                r.message = failure;
             } else if (try self.warmupShortfall(p.workload, mark.warmup)) |why_not| {
                 // Timed before the clock was up, or by a harness that knows
                 // no floor: not a sample of the method the run asked for.
@@ -366,12 +366,12 @@ pub const Collector = struct {
         return try std.fmt.allocPrint(self.arena, "{s}: the page warmed up for {d} runs in {d:.1} ms, under the floor the run asked for (at least {d} runs and {d} ms)", .{ workload, wu.runs, wu.ms, self.warmup_min_runs, self.warmup_min_ms });
     }
 
-    /// The runner's MCP calls for `workload` failed: `why`, in the log and
-    /// on its record. The first failure is the one kept.
-    pub fn mcpFailed(self: *Collector, workload: []const u8, why: []const u8) !void {
-        try self.note("mcp: {s}: {s}", .{ workload, why });
+    /// The runner's MCP calls for `workload` failed: `failure`, in the log
+    /// and on its record. The first failure is the one kept.
+    pub fn mcpFailed(self: *Collector, workload: []const u8, failure: []const u8) !void {
+        try self.note("mcp: {s}: {s}", .{ workload, failure });
         if (self.mcp_failures.contains(workload)) return;
-        try self.mcp_failures.put(self.arena, try self.arena.dupe(u8, workload), try self.arena.dupe(u8, why));
+        try self.mcp_failures.put(self.arena, try self.arena.dupe(u8, workload), try self.arena.dupe(u8, failure));
     }
 
     fn note(self: *Collector, comptime fmt: []const u8, args: anytype) !void {
