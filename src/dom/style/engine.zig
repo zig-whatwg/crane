@@ -3497,7 +3497,7 @@ const AboveCascade = struct {
     /// Resolution.parent_non_inherited.
     inherits: *bool,
 
-    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock, tree_scope: u64) Error!*ComputedStyle {
+    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock, block_scope: u64) Error!*ComputedStyle {
         const self: *AboveCascade = @ptrCast(@alignCast(context));
         const allocator = self.ctx.allocator;
         const extended = try allocator.alloc(Matched, self.matched.len + 2);
@@ -3510,7 +3510,7 @@ const AboveCascade = struct {
         }
         // GH #609: the keyframe block's declarations resolve tree-scoped
         // names in its @keyframes rule's tree (CSS Scoping 3).
-        extended[len] = .{ .block = block, .source = .{ .origin = .transition, .tree_scope = .{ .serial = tree_scope } } };
+        extended[len] = .{ .block = block, .source = .{ .origin = .transition, .tree_scope = .{ .serial = block_scope } } };
         var deps: css.cascade.Dependencies = .{};
         var recording = self.ctx;
         recording.dependencies = &deps;
