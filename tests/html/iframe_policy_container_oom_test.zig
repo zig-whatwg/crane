@@ -87,6 +87,7 @@ const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
 const AgentThreadFailures = @import("agent_thread_failures.zig").AgentThreadFailures;
+const oom_round = @import("oom_round.zig");
 
 const page_html =
     \\<!doctype html>
@@ -229,7 +230,7 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
         failing.has_induced_failure = false;
         failing.fail_index = failing.alloc_index + round * navigation.stride();
         page.runScript(navigation.script()) catch {};
-        runRound(browser);
+        runRound(browser, failing);
         failing.fail_index = std.math.maxInt(usize);
         const found = frameDocument(page, realm, navigation) catch |err| {
             std.debug.print("{s}: failing allocation {d}: the frame could not be read: {s}\n", .{ @tagName(navigation), round, @errorName(err) });
@@ -741,7 +742,7 @@ fn sweepContentWindowOn(counting: *CountingAllocator, rounds: usize) !void {
         failing.has_induced_failure = false;
         failing.fail_index = failing.alloc_index + round;
         page.runScript(Navigation.srcdoc.script()) catch {};
-        runRound(browser);
+        runRound(browser, failing);
         const induced = failing.has_induced_failure;
         if (induced) counting.noteFailure(failing.getStackTrace());
         // Read with memory out still: the frame's document, through the browsing context's active window.
@@ -936,14 +937,17 @@ fn historyLength(page: anytype, realm: runtime.Context) !usize {
 /// "Nothing pending" is the loop's own answer (EventLoop.hasPendingWork),
 /// read after each turn - not a turn that came back in under 45 ms, which a
 /// loaded host can stretch past that with work still pending, or shorten
-/// (lane count1).
-fn runRound(browser: anytype) void {
+/// (lane count1) - except a frame clock waiting to arm while the round's
+/// failure is still armed (oom_round.roundDone): out of memory it cannot
+/// arm, so it is pending for as long as the failure lasts, and a round that
+/// waited for it ran its whole 10 s (the contentWindow sweep: 7.4 s at main
+/// 3c2311dd6, 139.7 s; GitHub #574).
+fn runRound(browser: *browser_mod.Browser, failing: *const std.testing.FailingAllocator) void {
     var turns: usize = 0;
     while (turns < 200) : (turns += 1) {
         const worked = browser.runEventLoopBlocking(50) catch return;
         if (!worked) return;
-        const loop = browser.event_loop orelse return;
-        if (!loop.hasPendingWork()) return;
+        if (oom_round.roundDone(browser, failing)) return;
     }
 }
 
