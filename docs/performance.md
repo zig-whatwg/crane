@@ -411,6 +411,57 @@ above); the measurement has none: a full collection forced between batches (`--g
 retained, not how fast), instructions counted for one process, and the engine adapter's counters.
 Those rows stay Crane-only, with their history.
 
+### The dump rows: MCP tools timed as workloads
+
+`dump.*` (lane mdperf1, GitHub #557) time the HTML engine's document dumps as an agent calls
+them: Crane's MCP tools `get_page_markdown` and `list_page_links`, over the crane's Streamable HTTP
+MCP server, on the load suite's documentation page. No page script can reach a dump, so the page
+asks the runner to call the tool for it:
+
+- **An `mcp` page** (`"mcp": true` in `tests/perf/suite.json`, timed pages only) declares its rows
+  with `perf.add` as any timed page does. Each run calls `perf.mcp(tool, args, n)`, which posts a
+  `mcp` mark. The runner calls the tool `n` times on the page before it answers the mark
+  (`tools/perf_bench/runner.zig` `McpLink`, `tools/perf_bench/mcp.zig`: one stateless
+  2026-07-28 `tools/call` per HTTP request). So a run's instructions are the tool's: the HTTP
+  request, the dump and the JSON answer, plus one `fetch` of the mark per run.
+- **Only a Crane build serves the tools.** For a `crane` pin the runner opens the MCP listener on a
+  free port (`--mcp-port=<port>`, recorded as `<port>`) and hands the crane a bearer token in
+  `CRANE_MCP_TOKEN`. The token is made per launch from the operating system's entropy
+  (`Io.randomSecure`), so the crane prints only where it came from, and no log, journal or flag
+  line holds it. Every other engine's rows on the page are recorded unsupported, without a launch.
+  So is the retired console's.
+- **A page tool names its page.** The stateless era has no session and no selected page, so the
+  rows pass `pageId: 1`, list_pages' number for the crane's first window. The server's rate limit
+  (600 requests a token in 10 s) is far above what the rows ask; a 429 fails the row as
+  `RateLimited`.
+- **A failed call** fails its row: the record is an error naming the tool, the error and, for the
+  tool's own error, the start of its text (`Collector.mcpFailed`), because the instructions it read
+  are not the tool's.
+- **The page**, `workloads/dump.html`: its setup makes the document `load/docs.html` (113 KB). It
+  parses the markup, brings in the head's style sheet and the body under a base URL of the page's
+  own directory, and runs `docs.js`, which highlights every code block. That leaves about 7,250
+  elements, 5,760 of them spans.
+  - `dump.markdown-docs`: get_page_markdown, `full`, 4 calls a run. It reads again the styles the
+    first call resolved, as an agent's next read of an unchanged page does.
+  - `dump.markdown-docs-restyled`: the same, one call a run, after the root's class `restyled`
+    flips. A page rule `.restyled * { outline-offset: 0px }`, which changes nothing a dump reads, makes every element's style read it, so each call resolves
+    every style again: the first read after a load or a style change, as `crane --html-dump` makes
+    it.
+  - `dump.markdown-fit-docs`: `content` (fit mode), whose scoring walks the whole page first.
+  - `dump.links-docs`: list_page_links, every link with its accessible name and whether it is
+    hidden.
+- **What the rows found** (GitHub #557). A dump's reads are style reads, and they cost two things.
+  - **Its first read of each element is that element's first resolution.** In a document with no
+    animations no style update runs, and the read resolved without the ancestor filter the update
+    keeps. Style resolution was 87% of the cold Markdown dump. The filter alone saved little on
+    this page (its sheet has few descendant rules per element), and the rest is the cascade
+    itself (#599, a style sharing cache).
+  - **With every style cached, 40% of a warm call was per-read setup that cannot change during a
+    dump:** the active sheets checked again (`ensureActive`), the property registry looked up, and
+    the flat-tree lineage rebuilt from the root.
+  - The dumps now read through `dom.style.engine.TreeStyleReader`. It resolves with the filter,
+    prepares the per-read inputs once, and starts each read below the nearest ancestor it read.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even

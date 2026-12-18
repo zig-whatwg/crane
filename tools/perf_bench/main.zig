@@ -138,6 +138,7 @@ pub const proc = @import("proc.zig");
 pub const server = @import("server.zig");
 pub const engines = @import("engines.zig");
 pub const cdp = @import("cdp.zig");
+pub const mcp = @import("mcp.zig");
 pub const webdriver = @import("webdriver.zig");
 pub const collector = @import("collector.zig");
 pub const runner = @import("runner.zig");
@@ -1082,6 +1083,7 @@ test {
     _ = server;
     _ = engines;
     _ = cdp;
+    _ = mcp;
     _ = webdriver;
     _ = collector;
     _ = runner;
