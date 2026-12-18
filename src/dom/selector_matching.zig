@@ -956,7 +956,9 @@ pub const HasCache = struct {
         const allocator = self.allocator orelse return error.OutOfMemory;
         const old = self.table();
         const bigger = try allocator.alloc(Slot, old.len * 4);
-        @memset(bigger, .{});
+        // Every slot empty (a null anchor is zero bytes): one fill of bytes,
+        // not a store per field.
+        @memset(std.mem.sliceAsBytes(bigger), 0);
         for (old) |*slot| {
             const anchor = slot.anchor orelse continue;
             const list = slot.list orelse continue;
@@ -1994,8 +1996,8 @@ const Matcher = struct {
     }
 
     /// matchesHostHas's walk of the shadow tree `root` of `host`, its
-    /// matches' reads recorded in `reads`.
-    fn walkHostHasWith(self: *const Matcher, root: *NodeBase, host: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
+    /// matches' reads recorded in `reads`. Inline, as walkHasWith.
+    inline fn walkHostHasWith(self: *const Matcher, root: *NodeBase, host: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
@@ -2361,7 +2363,7 @@ const Matcher = struct {
     /// one being styled (`hasCacheHere`).
     fn matchesHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
         if (self.hasCacheHere()) |cache| return self.matchesHasCached(cache, node, null, list);
-        return self.walkHas(node, list);
+        return self.walkHasWith(node, list, self.state_reads);
     }
 
     /// The HasCache a :has() evaluated now goes through (GitHub #622): the
@@ -2443,16 +2445,15 @@ const Matcher = struct {
             invariant.fail(@src(), "a kept :has() result reads other states than a walk of its argument now");
     }
 
-    /// matchesHas's walk. A relative selector starting with a descendant or
-    /// child combinator can only match inside `node`'s subtree; one starting
-    /// with a sibling combinator only among its later siblings and their
-    /// subtrees.
-    fn walkHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
-        return self.walkHasWith(node, list, self.state_reads);
-    }
-
-    /// walkHas, its matches' reads recorded in `reads`.
-    fn walkHasWith(self: *const Matcher, node: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
+    /// matchesHas's walk, its matches' reads recorded in `reads`. A
+    /// relative selector starting with a descendant or child combinator can
+    /// only match inside `node`'s subtree; one starting with a sibling
+    /// combinator only among its later siblings and their subtrees.
+    /// Inline: the uncached path keeps the one call and the one copy of the
+    /// matcher it had before the cache (a separate function read 24
+    /// instructions more per :has() in lane has1's qsasubject micro case,
+    /// branch stacks on linux-2).
+    inline fn walkHasWith(self: *const Matcher, node: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
