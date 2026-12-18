@@ -735,8 +735,11 @@ pub fn bindWindowToGlobal(
     // realm's own wrapper of it once the world realm is made,
     // `refreshCachedDocument`). Set before the accessors are installed below:
     // V8 CHECKs that a cached accessor's private is there when it is read.
-    if (!realm_global.setCachedWindowAttribute(context, realm_global.window_proxy_cache_key, @ptrCast(global)) or
-        !realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, null))
+    // The context was just made around its global proxy, so the proxy is
+    // attached to its global object; anything but `.set` fails the realm
+    // rather than leave an accessor with no private.
+    if (realm_global.setCachedWindowAttribute(context, realm_global.window_proxy_cache_key, @ptrCast(global)) != .set or
+        realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, null) != .set)
         return error.OperationFailed;
 
     // The realm record - context, agent, global object: cross-realm errors,
@@ -901,8 +904,18 @@ fn refreshStaleDocument(realm: Context) void {
 /// or undefined while the Window has none. False when the wrapper could not
 /// be made: the realm reads the Document it read before until its next entry,
 /// which tries again (WrapperCache.document_cache_stale).
+///
+/// A realm whose global proxy a navigation handed on, or detached, has
+/// nothing to point: no path reaches its global object any more, which keeps
+/// the document it last read, and a write through the proxy would land on the
+/// next realm's global (realm_global.setCachedWindowAttribute). True, with no
+/// wrapper made and nothing left to try again.
 pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
     const context: *ffi.Context = @ptrCast(@alignCast(realm.engine_ctx orelse return true));
+    if (!realm_global.globalIsAttached(context)) {
+        clearDocumentCacheStale(realm);
+        return true;
+    }
     const isolate = ffi.v8_Isolate_GetCurrent() orelse return false;
     const document = @import("interfaces").Window.get_document(window) catch null;
     const wrapper: ?*ffi.Value = if (document) |doc|
@@ -923,9 +936,16 @@ pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
         markDocumentCacheStale(realm);
         return false;
     }
-    const set = realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, wrapper);
-    if (set) clearDocumentCacheStale(realm) else markDocumentCacheStale(realm);
-    return set;
+    switch (realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, wrapper)) {
+        .set, .not_attached => {
+            clearDocumentCacheStale(realm);
+            return true;
+        },
+        .failed => {
+            markDocumentCacheStale(realm);
+            return false;
+        },
+    }
 }
 
 /// A Window realm whose end is under way: a stack, one node per `endRealm`

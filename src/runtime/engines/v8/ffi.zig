@@ -4863,9 +4863,14 @@ pub extern fn v8_Object_SetCachedAccessorPropertyChecked(
     cache_key: [*]const u8,
     cache_key_len: c_int,
 ) bool;
-/// The private `key` of `context`'s global set to `value` (BORROWED), or to
-/// undefined for null: what a cached Window accessor answers.
-pub extern fn v8_Context_SetGlobalPrivate(context: *Context, key: [*]const u8, key_len: c_int, value: ?*Value) bool;
+/// Whether `context`'s global proxy is attached to `context`'s own global
+/// object: false once a navigation handed it on, or detached it.
+pub extern fn v8_Context_GlobalIsAttached(context: *Context) bool;
+/// The private `key` of `context`'s global object set to `value` (BORROWED),
+/// or to undefined for null: what a cached Window accessor answers. 1 set; 0
+/// nothing set, the global proxy not being attached to `context`'s global
+/// (v8_Context_GlobalIsAttached); -1 failed.
+pub extern fn v8_Context_SetGlobalPrivate(context: *Context, key: [*]const u8, key_len: c_int, value: ?*Value) c_int;
 /// `wrapper`'s own named shadow `name` (ASCII) made to agree with `present`:
 /// 1 changed, 0 nothing to do, -1 failed.
 pub extern fn v8_Object_SyncNamedShadow(wrapper: *Object, name: [*]const u8, name_len: c_int, present: bool, getter: AccessorNameGetterCallback) c_int;

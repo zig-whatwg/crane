@@ -25254,23 +25254,59 @@ bool v8_Object_SetCachedAccessorPropertyChecked(
     return obj->DefineProperty(ctx, key.As<Name>(), desc).FromMaybe(false);
 }
 
-/// Set the private property `key` (Private::ForApi) of `context`'s global -
-/// on the global object, through its proxy (V8 stores a property added
-/// through a JSGlobalProxy on its JSGlobalObject, where a cached accessor's
-/// lookup finds it) - to `value`, or to undefined when `value` is null. What a
+/// Whether `context`'s global proxy is attached to `context`'s own global
+/// object - its creation context is `context` (JSReceiver::GetCreationContext
+/// reads the proxy map's meta map, src/objects/js-objects-inl.h at
+/// 15.7.112.43) - so that a property set through the proxy lands on that
+/// global. False once a navigation handed the proxy on to a later context's
+/// global (Factory::ReinitializeJSGlobalProxy gives it that context's map)
+/// or detached it (Isolate::DetachGlobal makes its map contextless).
+static bool GlobalIsAttachedTo(Isolate* isolate, Local<Context> ctx, Local<Object> proxy) {
+    Local<Context> attached;
+    return proxy->GetCreationContext(isolate).ToLocal(&attached) && attached == ctx;
+}
+
+/// Whether `context`'s global proxy reaches `context`'s own global object
+/// (GlobalIsAttachedTo): whether v8_Context_SetGlobalPrivate can set its
+/// privates.
+bool v8_Context_GlobalIsAttached(Global<Context>* context) {
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    if (!context) return false;
+    Local<Context> ctx = context->Get(isolate);
+    if (ctx.IsEmpty()) return false;
+    return GlobalIsAttachedTo(isolate, ctx, ctx->Global());
+}
+
+/// Set the private property `key` (Private::ForApi) of `context`'s global
+/// object - through its proxy, the only path V8 >= 14 leaves an embedder to a
+/// JSGlobalObject - to `value`, or to undefined when `value` is null: what a
 /// cached Window accessor answers (v8_Object_SetCachedAccessorPropertyChecked).
-bool v8_Context_SetGlobalPrivate(Global<Context>* context, const char* key, int key_len, Global<Value>* value) {
+/// 1: set. 0: nothing set, because the proxy is not attached to `context`'s
+/// global object (GlobalIsAttachedTo). V8 stores a property set through a
+/// JSGlobalProxy on whatever global object the proxy is attached to NOW
+/// (LookupIterator::GetStoreTarget, src/objects/lookup-inl.h at 15.7.112.43),
+/// and a navigated-away context's Global() still answers the proxy its
+/// navigation handed on: such a write landed on the NEW realm's global (lane
+/// docfast1: the old realm's end cleared the new realm's `document`). Blink
+/// writes its cached document only for the frame's current, initialized
+/// context (LocalWindowProxy::UpdateDocument and UpdateDocumentProperty,
+/// local_window_proxy.cc at Chromium 157.0.8103.51) and leaves the old
+/// global's alone at DisposeContext. -1: failed (out of memory).
+int v8_Context_SetGlobalPrivate(Global<Context>* context, const char* key, int key_len, Global<Value>* value) {
     Isolate* isolate = Isolate::GetCurrent();
     NativeStepScope native_step(isolate);
     HandleScope handle_scope(isolate);
-    if (!context || !key) return false;
+    if (!context || !key) return -1;
     Local<Context> ctx = context->Get(isolate);
-    if (ctx.IsEmpty()) return false;
+    if (ctx.IsEmpty()) return -1;
+    Local<Object> proxy = ctx->Global();
+    if (!GlobalIsAttachedTo(isolate, ctx, proxy)) return 0;
     Local<String> name;
-    if (!String::NewFromUtf8(isolate, key, NewStringType::kInternalized, key_len).ToLocal(&name)) return false;
+    if (!String::NewFromUtf8(isolate, key, NewStringType::kInternalized, key_len).ToLocal(&name)) return -1;
     Local<Value> target = value ? value->Get(isolate) : Local<Value>();
     if (target.IsEmpty()) target = Undefined(isolate);
-    return ctx->Global()->SetPrivate(ctx, Private::ForApi(isolate, name), target).FromMaybe(false);
+    return proxy->SetPrivate(ctx, Private::ForApi(isolate, name), target).FromMaybe(false) ? 1 : -1;
 }
 
 /// Keep `wrapper`'s own named shadow `name` (ASCII: a name of the Document's
