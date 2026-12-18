@@ -341,73 +341,22 @@ const Pass = struct {
     /// box). Read lazily: `child` may be gone by now, its id naming nothing.
     fn removed(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
         if (child.id == 0) return;
-        if (self.tree.of(child)) |boxed| {
-            // The box it had at the last layout, in the level it left (its
-            // parent's, or past a display: contents parent its nearest boxed
-            // ancestor's): it goes.
-            if (!self.made.contains(boxed)) return self.detach(boxed);
-            // Made in this pass from the source as it is now (a report
-            // before this one generated the level it is in now): it stands,
-            // and what the child had in the level it left is unknown - that
-            // level is generated again. Past a parent with no box, which
-            // level that was is unknown too.
-            return self.parentLevel(parent);
-        }
-        switch (self.reader.kind(child)) {
-            // A Text node with no box made none.
-            .text => return,
-            // An element with none: display: none (nothing under it has a
-            // box), or display: contents - its children's boxes are in the
-            // level of its nearest boxed ancestor when it was laid out, which
-            // a box under it names (its parent may have moved since).
-            .element => switch (try self.boxUnder(child)) {
-                .none => return,
-                .found => |boxed| {
-                    const level = self.levelParent(boxed);
-                    if (level == none) return error.Whole;
-                    return self.regenerateLevel(level, none, true);
-                },
-                .unknown => return self.parentLevel(parent),
-            },
-            // Gone (freed since): what it made is unknown.
-            else => return self.parentLevel(parent),
-        }
-    }
-
-    /// What a removed child with no box of its own left is unknown: its
-    /// parent's level is generated again - the whole document when its
-    /// parent has no box either (where the child's boxes were is unknown).
-    fn parentLevel(self: *Pass, parent: LayoutNode) Error!void {
-        if (parent.id == self.document.id) return error.Whole;
-        const level = self.tree.of(parent) orelse return error.Whole;
-        if (self.tree.get(level).node_kind == .text) return;
+        // The box it had at the last layout, in the level it left (its
+        // parent's, or past a display: contents parent its nearest boxed
+        // ancestor's): it goes. One made in this pass came from the source
+        // as it is now and stands: the box it had before was superseded
+        // (`dropSuperseded` freed it).
+        if (self.tree.of(child)) |boxed| if (!self.made.contains(boxed)) return self.detach(boxed);
+        // No box of its own (or a new one): a display: contents element's children have
+        // theirs in the level it was generated into (`Tree.contents`), which
+        // is generated again; anything else made none (a Text node with no
+        // box, display: none, a node freed since that was neither).
+        const tree = self.tree;
+        const entry = tree.contents.fetchSwapRemove(child.id) orelse return;
+        const level = entry.value;
+        if (level >= tree.boxes.items.len or tree.get(level).flags.free or self.stale(level)) return;
+        if (tree.get(level).node_kind == .text) return;
         return self.regenerateLevel(level, none, true);
-    }
-
-    const Under = union(enum) { none, found: Index, unknown };
-
-    /// A box of a node under `node` (which has none): its ids alone are
-    /// read, no style, and past a bound the answer is unknown (as
-    /// `boxesUnder`).
-    fn boxUnder(self: *Pass, node: LayoutNode) Error!Under {
-        var budget: usize = 256;
-        return self.boxUnderBounded(node, &budget, 0);
-    }
-
-    fn boxUnderBounded(self: *Pass, node: LayoutNode, budget: *usize, depth: usize) Error!Under {
-        if (depth > 8) return .unknown;
-        for (try self.reader.children(node)) |child| {
-            if (budget.* == 0) return .unknown;
-            budget.* -= 1;
-            // One made in this pass is where the node is now: the box it
-            // had at the last layout was superseded (`dropSuperseded`).
-            if (self.tree.of(child)) |boxed| if (!self.made.contains(boxed)) return .{ .found = boxed };
-            if (self.reader.kind(child) == .element) switch (try self.boxUnderBounded(child, budget, depth + 1)) {
-                .none => {},
-                else => |answer| return answer,
-            };
-        }
-        return .none;
     }
 
     /// Take box `index` out of its level, its subtree freed - or generate

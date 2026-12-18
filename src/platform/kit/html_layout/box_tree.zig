@@ -330,6 +330,13 @@ pub const Tree = struct {
     root: Index = none,
     /// Each node's box.
     by_node: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
+    /// Each display: contents element generated, by id: the box whose level
+    /// holds its children's boxes. A removal read lazily finds them through
+    /// it - by the read, the element's own children may have moved
+    /// (incremental.zig `removed`; GitHub #584). An entry goes with the
+    /// element's removal or a whole layout; one left for an element no longer
+    /// display: contents costs a level generated again, never a wrong box.
+    contents: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
     /// Each replaced box's natural size; an <input>'s or <textarea>'s
     /// size/cols/rows attribute in `width`/`height` when it has no natural
     /// size of its own (replaced.zig) - beside the boxes, which a replaced
@@ -359,6 +366,7 @@ pub const Tree = struct {
         self.free.deinit(allocator);
         self.fragments.deinit(allocator);
         self.by_node.deinit(allocator);
+        self.contents.deinit(allocator);
         self.positioned.deinit(allocator);
         self.styles.deinit(allocator);
         if (self.paint_order) |order| allocator.free(order);
@@ -378,6 +386,7 @@ pub const Tree = struct {
         self.fragments.clearRetainingCapacity();
         self.fragment_garbage = 0;
         self.by_node.clearRetainingCapacity();
+        self.contents.clearRetainingCapacity();
         self.positioned.clearRetainingCapacity();
         self.invalidatePaintOrder(allocator);
         self.root = none;
@@ -924,7 +933,10 @@ pub const Builder = struct {
                     },
                     .contents => {
                         defer self.tree.styles.release(self.allocator, style);
-                        if (kind == .element) try self.childrenOf(parent, child, style);
+                        if (kind == .element) {
+                            try self.tree.contents.put(self.allocator, child.id, parent);
+                            try self.childrenOf(parent, child, style);
+                        }
                         return;
                     },
                     else => {},
