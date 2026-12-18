@@ -4539,6 +4539,10 @@ pub const AbNeed = struct {
     plan: ab_dirs.Plan,
     /// The worklist files the A/B's list must hold, sorted.
     required: []const []const u8,
+    /// The tip's worklist paths: an A/B made at an earlier tip is held to
+    /// its own tip's sample and to what the lane's areas reach here
+    /// (`abRunNeed`, lane mgpair1).
+    worklist: []const []const u8 = &.{},
 };
 
 pub const AbDerived = union(enum) {
@@ -4569,7 +4573,7 @@ pub fn deriveAb(arena: Allocator, git: Git, base: []const u8, tip: []const u8, p
     if (!p.required()) return .{ .none = p };
     const wl_text = (try git.show(arena, tip, "tests/wpt_0_1_worklist.txt")) orelse return .{ .bad = "tests/wpt_0_1_worklist.txt is not at the tip" };
     const worklist = try ab_dirs.worklistPaths(arena, wl_text);
-    return .{ .need = .{ .plan = p, .required = try ab_dirs.requiredList(arena, p, worklist) } };
+    return .{ .need = .{ .plan = p, .required = try ab_dirs.requiredList(arena, p, worklist), .worklist = worklist } };
 }
 
 /// The paths the tests/wpt gitlink's move changes inside the submodule;
@@ -4599,9 +4603,11 @@ fn gitlinkAt(arena: Allocator, git: Git, rev: []const u8) !?[]const u8 {
     return it.next();
 }
 
-/// What a plan's list is, for the report.
-fn abScope(arena: Allocator, p: ab_dirs.Plan) ![]const u8 {
-    if (p.wide) return "the whole worklist";
+/// What a plan's list is, for the report; `at`: the A/B's own tip, when
+/// the sample (or the whole worklist) was read there (`abRunNeed`).
+fn abScope(arena: Allocator, p: ab_dirs.Plan, at: ?[]const u8) ![]const u8 {
+    const where = if (at) |t| try std.fmt.allocPrint(arena, " of the worklist at the A/B's tip {s}", .{t}) else "";
+    if (p.wide) return if (at) |t| try std.fmt.allocPrint(arena, "the whole worklist at the A/B's tip {s}", .{t}) else "the whole worklist";
     var parts: std.ArrayList(u8) = .empty;
     try parts.appendSlice(arena, "targeted: ");
     if (p.dirs.len > 0) {
@@ -4610,6 +4616,7 @@ fn abScope(arena: Allocator, p: ab_dirs.Plan) ![]const u8 {
     }
     if (p.crane.len > 0) try parts.print(arena, "{d} changed Crane file(s), ", .{p.crane.len});
     try parts.appendSlice(arena, "the 1-in-4 sample");
+    try parts.appendSlice(arena, where);
     return parts.items;
 }
 
@@ -4629,7 +4636,7 @@ pub const AbFileWaivers = std.StringArrayHashMapUnmanaged(WaiverHit);
 
 /// Why `run`'s list does not stand for `need`, or null. A file `waived`
 /// names may be missing from the list; every other check still holds.
-pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed, waived: *const AbFileWaivers) !?[]const u8 {
+pub fn abListProblem(arena: Allocator, run: AbRun, need: AbRunNeed, waived: *const AbFileWaivers) !?[]const u8 {
     const list = run.list orelse return "no list.txt beside it: copy the A/B out's list.txt with ab.log (the list the A/B ran)";
     if (run.list_sha_logged) |logged| {
         const read = run.list_sha_read orelse "";
@@ -4645,6 +4652,67 @@ pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed, waived: *const 
     };
     if (lacking > 0) return try std.fmt.allocPrint(arena, "{s} lacks {d} of the {d} files the diff needs (the first: {s}): an A/B over the list `merge_gate --ab-plan` prints, or main's `ab-waived <file>` ruling for each file it may lack", .{ run.list_file, lacking, need.required.len, first });
     return null;
+}
+
+/// What one A/B's list must hold (lane mgpair1, GitHub #600; [ruling
+/// mgpair1-1]). The 1-in-4 sample is taken by line number, so main's
+/// insertions into the worklist after an A/B shift it; and a file main added
+/// after the A/B was never run with the lane's change. Read where the A/B
+/// ran: the sample (or, for a WIDE plan, the whole worklist) of the worklist
+/// at the A/B's own tip - the list wpt_ab drew - and, at the lane's tip, the
+/// files the lane's own areas reach (its mapped directories, a WIDE plan's
+/// included, and its Crane changes: `ab_dirs.reachedFiles`). A file main
+/// added after the A/B outside those areas is main's, gated by its own
+/// lane's A/B, and is not required: `left` names them. Between the A/B's
+/// tip and the lane's the worklist can differ only by main's change (the
+/// standing check refuses runner evidence across the lane's own).
+pub const AbRunNeed = struct {
+    required: []const []const u8,
+    plan: ab_dirs.Plan,
+    /// The A/B's tip (10 digits) when its worklist is not the lane tip's.
+    at: ?[]const u8 = null,
+    /// Worklist files main added after the A/B's tip that the lane's areas
+    /// do not reach, sorted.
+    left: []const []const u8 = &.{},
+};
+
+/// The directories a plan's targeted lines map - a WIDE plan's too, whose
+/// `dirs` the whole worklist made moot - sorted, each once.
+fn mappedDirs(arena: Allocator, p: ab_dirs.Plan) ![]const []const u8 {
+    if (!p.wide) return p.dirs;
+    var dirs: std.ArrayList([]const u8) = .empty;
+    for (p.hits) |h| switch (h.reach) {
+        .dirs => |ds| try dirs.appendSlice(arena, ds),
+        else => {},
+    };
+    return ab_dirs.sortUnique(arena, dirs.items);
+}
+
+pub fn abRunNeed(arena: Allocator, git: Git, need: AbNeed, run: AbRun) !AbRunNeed {
+    const same: AbRunNeed = .{ .required = need.required, .plan = need.plan };
+    const atip = (try git.resolve(arena, run.compare.tip)) orelse return same;
+    const text = (try git.show(arena, atip, "tests/wpt_0_1_worklist.txt")) orelse return same;
+    const at_ab = try ab_dirs.worklistPaths(arena, text);
+    if (at_ab.len == need.worklist.len) {
+        const equal = for (at_ab, need.worklist) |x, y| {
+            if (!mem.eql(u8, x, y)) break false;
+        } else true;
+        if (equal) return same;
+    }
+    var in_tip: std.StringHashMapUnmanaged(void) = .empty;
+    for (need.worklist) |w| try in_tip.put(arena, w, {});
+    var in_ab: std.StringHashMapUnmanaged(void) = .empty;
+    for (at_ab) |w| try in_ab.put(arena, w, {});
+    var out: std.ArrayList([]const u8) = .empty;
+    const drawn = if (need.plan.wide) at_ab else try ab_dirs.sample(arena, at_ab);
+    for (drawn) |w| if (in_tip.contains(w)) try out.append(arena, w);
+    try out.appendSlice(arena, try ab_dirs.reachedFiles(arena, try mappedDirs(arena, need.plan), need.plan.crane, need.worklist));
+    const required = try ab_dirs.sortUnique(arena, out.items);
+    var wanted: std.StringHashMapUnmanaged(void) = .empty;
+    for (required) |w| try wanted.put(arena, w, {});
+    var left: std.ArrayList([]const u8) = .empty;
+    for (need.worklist) |w| if (!in_ab.contains(w) and !wanted.contains(w)) try left.append(arena, w);
+    return .{ .required = required, .plan = need.plan, .at = atip[0..10], .left = try ab_dirs.sortUnique(arena, left.items) };
 }
 
 /// Whether `run`'s base stands for its tip's merge base with `main_ref`:
@@ -4688,7 +4756,7 @@ pub fn writeAbPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u
         .none => try w.print("no A/B required: no path the A/B map names changed\n", .{}),
         .need => |n| {
             for (n.plan.hits) |h| try w.print("  {s} -> {s} (line {d}): {s}\n", .{ h.path, h.pattern, h.line_no, try reachText(arena, h.reach) });
-            try w.print("list: {d} files ({s})\n", .{ n.required.len, try abScope(arena, n.plan) });
+            try w.print("list: {d} files ({s})\n", .{ n.required.len, try abScope(arena, n.plan, null) });
             if (n.plan.wide) return w.print("wpt_ab options: --full\n", .{});
             // A listed Crane test by name; any other changed Crane file
             // (a helper) lists every Crane test: the crane/ directory.
@@ -5411,7 +5479,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         .none => try report.note("A/B: not required (no path tools/merge_gate_ab_dirs.txt names changed)", .{}),
         .need => |n| {
             for (n.plan.hits) |h| try report.note("A/B: {s} -> {s} (line {d}): {s}", .{ h.path, h.pattern, h.line_no, try reachText(arena, h.reach) });
-            try report.note("A/B: its list must hold {d} files ({s})", .{ n.required.len, try abScope(arena, n.plan) });
+            try report.note("A/B: its list must hold {d} files ({s})", .{ n.required.len, try abScope(arena, n.plan, null) });
         },
     }
     // Per-file `ab-waived` rulings (lane mgred1): each binds, as any
@@ -5444,7 +5512,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (st.problem) |p| break :blk p;
             // An A/B made before the map is held to the rules it was made under.
             if (!try abPredatesMap(arena, git, run)) {
-                if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need, &ab_file_waivers)) |p| break :blk p;
+                if (ab_need == .need) if (try abListProblem(arena, run, try abRunNeed(arena, git, ab_need.need, run), &ab_file_waivers)) |p| break :blk p;
                 if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
             }
             break :blk null;
@@ -5471,10 +5539,12 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             try report.ok("A/B base: {s} stands by [ruling {s}]: {s} (without it: {s})", .{ run.compare.base, r.id, AbBaseKey.parse(r.key).?.reason, p });
         } else try report.ok("A/B base: {s}", .{base_st.how});
         if (ab_need == .need and !legacy) {
+            const run_need = try abRunNeed(arena, git, ab_need.need, run);
+            if (run_need.left.len > 0) try report.note("A/B list: {d} worklist file{s} main added after the A/B's tip {s} lie{s} outside the lane's areas and {s} not required ([ruling mgpair1-1]: main's own lane gated {s}): {s}", .{ run_need.left.len, if (run_need.left.len == 1) "" else "s", run_need.at.?, if (run_need.left.len == 1) "s" else "", if (run_need.left.len == 1) "is" else "are", if (run_need.left.len == 1) "it" else "them", try someOf(arena, run_need.left, 12) });
             var have: std.StringHashMapUnmanaged(void) = .empty;
             for (run.list orelse &.{}) |x| try have.put(arena, x, {});
             var waived_n: usize = 0;
-            for (ab_need.need.required) |f| {
+            for (run_need.required) |f| {
                 if (have.contains(f)) continue;
                 const b = (ab_file_waivers.get(f) orelse continue).binds;
                 waived_n += 1;
@@ -5483,8 +5553,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 try report.quote(try std.fmt.allocPrint(arena, "A/B list: {s} waived by [ruling {s}]", .{ f, b.ruling.id }));
             }
             if (waived_n == 0) {
-                try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
-            } else try report.ok("A/B list: {s} holds {d} of the {d} files the diff needs ({s}); {d} waived file by file above", .{ run.list_file, ab_need.need.required.len - waived_n, ab_need.need.required.len, try abScope(arena, ab_need.need.plan), waived_n });
+                try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, run_need.required.len, try abScope(arena, run_need.plan, run_need.at) });
+            } else try report.ok("A/B list: {s} holds {d} of the {d} files the diff needs ({s}); {d} waived file by file above", .{ run.list_file, run_need.required.len - waived_n, run_need.required.len, try abScope(arena, run_need.plan, run_need.at), waived_n });
         }
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
@@ -5618,57 +5688,169 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
 /// base of main's, or why the nearest is not.
 const FoundCost = struct { run: ?CostRun, nearest: ?[]const u8 };
 
-/// Which windows a search reads (lane linperf1): a Mac pair (a full
-/// verdict), a Linux instruction verdict, or a split pair's memory half - a
-/// Mac window with the memory pass of the same tip and base.
-const CostWant = union(enum) {
+/// Which windows a search reads (lane linperf1): a Mac pair (a window with
+/// the default pass, its verdict judged), a Linux instruction verdict, or a
+/// split pair's memory half - a Mac window with the memory pass. Since lane
+/// mgpair1 (GitHub #582) the memory half need not share the instruction
+/// window's tip or base: it stands for the lane's tip on its own
+/// (`Context.standing`), so every file of the lane's changed after it needs
+/// main's `evidence-stands` ruling for its tree.
+const CostWant = enum {
     full,
     instructions,
-    memory_of: struct { tip: []const u8, base: []const u8 },
+    memory,
 
     fn takes(want: CostWant, run: CostRun) bool {
         return switch (want) {
-            .full => !run.instructions_verdict,
+            .full => !run.instructions_verdict and run.default_pass,
             .instructions => run.instructions_verdict,
-            .memory_of => |p| !run.instructions_verdict and run.memory_pass and sameCommitPrefix(run.tip, p.tip) and sameCommitPrefix(run.base, p.base),
+            .memory => !run.instructions_verdict and run.memory_pass,
         };
     }
 };
 
 fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence) !FoundCost {
-    return findCostRunWhere(arena, ctx, git, opts, ev, .full);
+    const found = try findCostGroup(arena, ctx, git, opts, ev, .full);
+    const g = found.group orelse return .{ .run = null, .nearest = found.nearest };
+    return .{ .run = g.runs[0], .nearest = null };
 }
 
-fn findCostRunWhere(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence, want: CostWant) !FoundCost {
+/// Why a cost window does not stand as a pair (or a pair's part) for the
+/// tip, or null when it does.
+fn costRunProblem(arena: Allocator, ctx: *Context, git: Git, opts: Options, run: CostRun) !?[]const u8 {
+    if (run.verdict == null) return "no VERDICT line";
+    if (run.tip.len == 0) return "no WINDOW file naming the tip";
+    if (run.exit) |e| if (e > 1) return try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
+    const st = try ctx.standing(run.tip, .build);
+    if (st.problem) |p| {
+        // A pair on the cost base of the day that a later merge of
+        // main voided: say so, so main can rule on it at once.
+        if (costBaseOfTheDay(ctx.held, run.base) != null) return try dayBaseVoided(arena, ctx, run, p);
+        return p;
+    }
+    const base = (try git.resolve(arena, run.base)) orelse return "its base is no commit here";
+    if (!try git.isAncestor(arena, base, opts.main_ref)) return try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
+    switch (try costBase(arena, ctx, run)) {
+        .problem => |p| return p,
+        else => {},
+    }
+    return null;
+}
+
+/// One side of a cost pair (lane mgpair1, GitHub #582; [ruling mgpair1-1]):
+/// every window of one kind that stands for the tip, of one tip and one base
+/// (full commit ids). A pair too long for one window runs as several over
+/// disjoint workloads; each is judged by its own verdict, and together they
+/// must cover the rows the diff needs (`checkGroupRows`).
+const CostGroup = struct {
+    tip: []const u8,
+    base: []const u8,
+    runs: []const CostRun,
+
+    fn dirs(g: CostGroup, arena: Allocator) ![]const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (g.runs) |r| try names.append(arena, r.dir);
+        return mem.join(arena, ", ", names.items);
+    }
+
+    fn allMemory(g: CostGroup) bool {
+        for (g.runs) |r| if (!r.memory_pass) return false;
+        return true;
+    }
+};
+
+const FoundGroup = struct { group: ?CostGroup, nearest: ?[]const u8 };
+
+/// The windows of `want` that stand for the tip, grouped by tip and base;
+/// of the groups, the one at the newest tree decides - a tree that has
+/// another group's tree as its ancestor, else the later commit time, else
+/// the first in the evidence's order (lesson workflow-evidence-is-chosen-
+/// by-its-tree-and-the-run-that-decides-is-the-one-quoted). A window with no
+/// VERDICT line (a diagnostic run) joins no group. `nearest`: why the first
+/// window that does not stand does not, when no group is found.
+fn findCostGroup(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence, want: CostWant) !FoundGroup {
     var nearest: ?[]const u8 = null;
+    const Building = struct { tip: []const u8, base: []const u8, runs: std.ArrayList(CostRun) };
+    var groups: std.ArrayList(Building) = .empty;
     for (ev.costs) |run| {
         if (!want.takes(run)) continue;
-        const why: ?[]const u8 = blk: {
-            if (run.verdict == null) break :blk "no VERDICT line";
-            if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
-            if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
-            const st = try ctx.standing(run.tip, .build);
-            if (st.problem) |p| {
-                // A pair on the cost base of the day that a later merge of
-                // main voided: say so, so main can rule on it at once.
-                if (costBaseOfTheDay(ctx.held, run.base) != null) break :blk try dayBaseVoided(arena, ctx, run, p);
-                break :blk p;
-            }
-            const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
-            if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
-            switch (try costBase(arena, ctx, run)) {
-                .problem => |p| break :blk p,
-                else => {},
-            }
-            break :blk null;
-        };
-        if (why) |w| {
+        if (try costRunProblem(arena, ctx, git, opts, run)) |w| {
             if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.dir, w });
             continue;
         }
-        return .{ .run = run, .nearest = null };
+        // costRunProblem resolved both.
+        const tip = (try git.resolve(arena, run.tip)).?;
+        const base = (try git.resolve(arena, run.base)).?;
+        const g = for (groups.items) |*g| {
+            if (mem.eql(u8, g.tip, tip) and mem.eql(u8, g.base, base)) break g;
+        } else blk: {
+            try groups.append(arena, .{ .tip = tip, .base = base, .runs = .empty });
+            break :blk &groups.items[groups.items.len - 1];
+        };
+        try g.runs.append(arena, run);
     }
-    return .{ .run = null, .nearest = nearest };
+    if (groups.items.len == 0) return .{ .group = null, .nearest = nearest };
+    var best = &groups.items[0];
+    for (groups.items[1..]) |*g| {
+        if (mem.eql(u8, g.tip, best.tip)) continue;
+        if (try git.isAncestor(arena, best.tip, g.tip)) {
+            best = g;
+        } else if (!try git.isAncestor(arena, g.tip, best.tip)) {
+            const a = try git.commitTime(arena, best.tip);
+            const b = try git.commitTime(arena, g.tip);
+            if (a != null and b != null and b.? > a.?) best = g;
+        }
+    }
+    return .{ .group = .{ .tip = best.tip, .base = best.base, .runs = best.runs.items }, .nearest = null };
+}
+
+/// Whether `g`'s windows cover the rows `need` asks for (GitHub #582): no
+/// two of them measure one workload (an overlap leaves a row with two
+/// verdicts, and the lane would choose between them), and their union holds
+/// every workload the diff needs, or one window ran the whole suite. `what`
+/// names the windows ("window", "memory window"). One window reads as before.
+fn checkGroupRows(arena: Allocator, ctx: *Context, need: CostNeed, g: CostGroup, comptime what: []const u8, report: *Report) !void {
+    // Overlaps: a whole-suite window measures every workload.
+    for (g.runs, 0..) |a, i| for (g.runs[i + 1 ..]) |b| {
+        const shared: ?[]const u8 = blk: {
+            if (a.only.len == 0) break :blk if (b.workloads) |w| (if (w.len > 0) w[0] else "every workload") else "every workload";
+            if (b.only.len == 0) break :blk if (a.workloads) |w| (if (w.len > 0) w[0] else "every workload") else "every workload";
+            const wa = a.workloads orelse break :blk null;
+            const wb = b.workloads orelse break :blk null;
+            for (wa) |x| for (wb) |y| if (mem.eql(u8, x, y)) break :blk x;
+            break :blk null;
+        };
+        if (shared) |w| try report.refused("cost: {s} and {s}, {s}s of one tip {s} and base {s}, both measure {s}: a split pair's windows are disjoint - keep one, and move the superseded one to superseded/ beside evidence/", .{ a.dir, b.dir, what, g.tip[0..10], g.base[0..10], w });
+    };
+    if (g.runs.len == 1) {
+        const run = g.runs[0];
+        if (run.only.len == 0) return report.ok("cost: the " ++ what ++ " ran the whole suite", .{});
+        const measured = run.workloads orelse {
+            if (comptime mem.eql(u8, what, "memory window")) return report.note("cost: the memory window ran only {s} (--only) and names no workloads (a window from before lane costfast1): its rows are not checked", .{run.only});
+            if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
+                try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
+            return;
+        };
+        const gone = try cost_rows.missing(arena, need.workloads, measured);
+        if (gone.len == 0) return report.ok("cost: the " ++ what ++ "'s rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
+        if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
+            try report.refused("cost: the " ++ what ++ "'s rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
+        return;
+    }
+    var measured: std.ArrayList([]const u8) = .empty;
+    for (g.runs) |run| {
+        if (run.only.len == 0) return report.ok("cost: {s} ran the whole suite ({s}: the {d} {s}s of one tip and base)", .{ run.dir, try g.dirs(arena), g.runs.len, what });
+        const w = run.workloads orelse {
+            if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
+                try report.refused("cost: {s} ran only {s} (--only) and names no workloads (a window from before lane costfast1): a split pair's parts name their workloads", .{ run.dir, run.only });
+            return;
+        };
+        try measured.appendSlice(arena, w);
+    }
+    const gone = try cost_rows.missing(arena, need.workloads, measured.items);
+    if (gone.len == 0) return report.ok("cost: the {d} " ++ what ++ "s' rows cover the {d} workloads the diff needs ({s})", .{ g.runs.len, need.workloads.len, try g.dirs(arena) });
+    if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
+        try report.refused("cost: the {d} " ++ what ++ "s' rows do not cover {d} workload(s) the diff needs: {s} ({s}: a window over them, or a `cost-waived only` ruling)", .{ g.runs.len, gone.len, try someOf(arena, gone, 12), try g.dirs(arena) });
 }
 
 /// The window found, what its base is to its tip, and its verdict line,
@@ -5915,66 +6097,73 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     if (need.memory == null) try report.note("cost: the memory pass is not required (no path on the memory list, and no allocation call in the diff)", .{});
     const first = need.hits[0];
     const why = try std.fmt.allocPrint(arena, "{s}, row map line {d} {s}", .{ first.path, first.line.line_no, first.line.pattern });
-    const found = try findCostRun(arena, ctx, git, opts, ev);
-    // A Linux instruction verdict (lane linperf1): through the shadow week
-    // noted beside the pair, never read as it; once main accepts Linux
-    // verdicts, the pair where no Mac pair is.
-    var linux_run: ?CostRun = null;
+    // The pair's sides, each a group of windows of one tip and base (lane
+    // mgpair1, GitHub #582): a Mac pair, else - once main accepts Linux
+    // verdicts (lane linperf1) - a Linux instruction verdict, its memory
+    // half from Mac memory windows.
+    const full = try findCostGroup(arena, ctx, git, opts, ev, .full);
+    var linux: ?CostGroup = null;
     // Why no Linux instruction window stood, when one was there (lane build443: build435's W_new, its base the lane's
     // own merge commit, read "the evidence holds no perf_bench window output").
     var linux_nearest: ?[]const u8 = null;
     switch (opts.linux_verdicts) {
         .shadow => for (ev.costs) |r| if (r.instructions_verdict) try report.note("cost (shadow): {s}: a Linux instruction verdict on {s}, read beside the pair through the shadow week and never as it ([ruling linperf1-1]): {s}", .{ r.dir, r.host, if (r.verdict) |v| v.line else "no VERDICT line" }),
-        // A Mac window with no default pass (a split pair's memory half) is
-        // no pair of its own where a Linux instruction verdict is there.
-        .accepted => if (found.run == null or !found.run.?.default_pass) {
-            const lin = try findCostRunWhere(arena, ctx, git, opts, ev, .instructions);
-            linux_run = lin.run;
+        .accepted => if (full.group == null) {
+            const lin = try findCostGroup(arena, ctx, git, opts, ev, .instructions);
+            linux = lin.group;
             linux_nearest = lin.nearest;
         },
     }
-    const run = linux_run orelse found.run orelse {
+    const pair = linux orelse full.group orelse {
+        // Memory windows alone are a split pair's half, never its pair.
+        const memory_only = for (ev.costs) |r| {
+            if (CostWant.memory.takes(r) and !r.default_pass) break try std.fmt.allocPrint(arena, "and the evidence holds memory windows only ({s}, --steps without D): the pair's instruction side (a Linux window, --steps=D,C) is missing", .{r.dir});
+        } else null;
         if (!try waiverRuled(ctx, .@"cost-waived", "*", .{ .tip = .build }, report))
-            try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse linux_nearest orelse "and the evidence holds no perf_bench window output" });
+            try report.missing("cost pair: {s} changed, {s}", .{ why, full.nearest orelse linux_nearest orelse memory_only orelse "and the evidence holds no perf_bench window output" });
         return;
     };
-    try reportCostRun(arena, ctx, run, why, report);
+    for (pair.runs) |run| try reportCostRun(arena, ctx, run, why, report);
     // The rows: the whole suite, or every workload the diff needs.
-    if (run.only.len == 0) {
-        try report.ok("cost: the window ran the whole suite", .{});
-    } else if (run.workloads) |measured| {
-        const gone = try cost_rows.missing(arena, need.workloads, measured);
-        if (gone.len == 0) {
-            try report.ok("cost: the window's rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
-        } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
-            try report.refused("cost: the window's rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
-    } else if (!try waiverRuled(ctx, .@"cost-waived", "only", .{ .tip = .build }, report))
-        try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
-    // The memory pass: the window's own, or - for a Linux instruction
-    // verdict - a Mac window of the same tip and base (the split pair).
-    var memory_run: ?CostRun = null;
+    try checkGroupRows(arena, ctx, need, pair, "window", report);
+    // The memory pass: the pair's own, or a split pair's memory half - Mac
+    // memory windows that stand for the tip on their own, at the pair's tip
+    // or an earlier one (GitHub #582).
+    var memory: ?CostGroup = null;
     if (need.memory) |m| {
-        if (run.memory_pass) {
+        if (pair.allMemory()) {
             try report.ok("cost: the memory pass ran, as {s} needs", .{m});
-        } else if (linux_run != null and blk: {
-            memory_run = (try findCostRunWhere(arena, ctx, git, opts, ev, .{ .memory_of = .{ .tip = run.tip, .base = run.base } })).run;
-            break :blk memory_run != null;
-        }) {
-            try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s})", .{ m, run.host, memory_run.?.host, memory_run.?.dir });
-            try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ memory_run.?.dir, memory_run.?.verdict.?.line_no, memory_run.?.verdict.?.line });
-        } else if (!try waiverRuled(ctx, .@"cost-waived", "memory", .{ .tip = .build }, report))
-            try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling", .{m});
+        } else {
+            const found_m = try findCostGroup(arena, ctx, git, opts, ev, .memory);
+            if (found_m.group) |mg| {
+                memory = mg;
+                const host = mg.runs[0].host;
+                var where: []const u8 = "";
+                if (!mem.eql(u8, mg.tip, pair.tip)) {
+                    const st = try ctx.standing(mg.tip, .build);
+                    where = try std.fmt.allocPrint(arena, " at {s}, instructions at {s}: the memory windows stand for the tip {s}", .{ mg.tip[0..10], pair.tip[0..10], st.how });
+                }
+                try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s}){s}", .{ m, pair.runs[0].host, host, try mg.dirs(arena), where });
+                for (mg.runs) |mr| try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ mr.dir, mr.verdict.?.line_no, mr.verdict.?.line });
+                try checkGroupRows(arena, ctx, need, mg, "memory window", report);
+            } else if (!try waiverRuled(ctx, .@"cost-waived", "memory", .{ .tip = .build }, report)) {
+                const near = if (found_m.nearest) |n| try std.fmt.allocPrint(arena, "; no memory window stands - {s}", .{n}) else "";
+                try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling{s}", .{ m, near });
+            }
+        }
     }
-    if (run.instructions_verdict) {
-        try report.note("cost: a Linux instruction verdict on {s}: instructions judged, time reported, not judged; memory judged on a Mac", .{run.host});
-    } else if (mem.eql(u8, run.os, "linux"))
-        try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
-    try costVerdict(ctx, run, ev, held, report);
-    if (memory_run) |mr| {
+    for (pair.runs) |run| {
+        if (run.instructions_verdict) {
+            try report.note("cost: a Linux instruction verdict on {s}: instructions judged, time reported, not judged; memory judged on a Mac", .{run.host});
+        } else if (mem.eql(u8, run.os, "linux"))
+            try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
+    }
+    for (pair.runs) |run| try costVerdict(ctx, run, ev, held, report);
+    if (memory) |mg| for (mg.runs) |mr| {
         var half = mr;
         half.within = if (mr.verdict) |v| memoryWithin(v.line) else false;
         try costVerdict(ctx, half, ev, held, report);
-    }
+    };
 }
 
 /// An unstable WPT verify passes only when every unstable entry's test file
