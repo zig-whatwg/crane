@@ -439,3 +439,66 @@ test "clk574: a settled loop with no clock waiting to arm still waits for its wh
         return error.WaitCapped;
     }
 }
+
+/// Whether `event_loop`'s frame clock has callbacks and nothing coming for
+/// them - no timer, no rendering task, no turn in progress - read from its
+/// fields (rendering.zig waitsToArm, for a visible page).
+fn clockStalled(event_loop: *EventLoop) bool {
+    for (event_loop.frame_clocks.items) |frames| {
+        if (frames.timer_id != null or frames.rendering_task != null or frames.dispatch_token != null) continue;
+        if (frames.pending.items.len != 0) return true;
+    }
+    return false;
+}
+
+/// hasPendingWork's split ([ruling clk574-8]) changes no answer: it is
+/// hasPendingWorkBesidesArming, or a clock waiting to arm.
+fn expectSplitHolds(event_loop: *EventLoop, state: []const u8) !void {
+    const whole = event_loop.hasPendingWork();
+    const besides = event_loop.hasPendingWorkBesidesArming();
+    const stalled = clockStalled(event_loop);
+    if (whole != (besides or stalled)) {
+        std.debug.print("{s}: hasPendingWork {}, besides arming {}, a clock waiting to arm {}\n", .{ state, whole, besides, stalled });
+        return error.SplitChangedAnAnswer;
+    }
+}
+
+test "clk574: hasPendingWork is the loop's other work or a clock waiting to arm, in every state" {
+    if (comptime !is_testing) return error.SkipZigTest;
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const event_loop = try fixture.loop();
+    // Settled: nothing.
+    try expectSplitHolds(event_loop, "settled");
+    if (event_loop.hasPendingWork()) return error.SettledLoopBusy;
+    // A page timer.
+    var text = try fixture.evaluate("globalThis.t = setTimeout(() => {}, 10000); 'ok'");
+    testing.allocator.free(text);
+    try expectSplitHolds(event_loop, "a page timer");
+    if (!event_loop.hasPendingWorkBesidesArming()) return error.TimerNotWork;
+    text = try fixture.evaluate("clearTimeout(t); 'ok'");
+    testing.allocator.free(text);
+    // A frame armed: its timer.
+    text = try fixture.evaluate("requestAnimationFrame(() => { ran++; }); 'ok'");
+    testing.allocator.free(text);
+    try expectSplitHolds(event_loop, "a frame armed");
+    if (clockStalled(event_loop)) return error.ArmedClockStalled;
+    // Memory out until the clock waits to arm: pending work beside nothing
+    // else that memory could run.
+    fixture.injector.arm(.from, 0);
+    var turns: usize = 0;
+    while (!clockStalled(event_loop)) : (turns += 1) {
+        if (turns == 1000) return error.ClockNeverStalled;
+        _ = event_loop.runOnceBlocking(1);
+        try expectSplitHolds(event_loop, "memory out");
+    }
+    try expectSplitHolds(event_loop, "a clock waiting to arm");
+    if (!event_loop.hasPendingWork()) return error.IdleWhileACallbackWaits;
+    _ = fixture.injector.disarm();
+    try expectSplitHolds(event_loop, "memory back, before a turn");
+    // Memory back: the frame runs, and the loop settles.
+    try loop_settle.settle(fixture.browser);
+    try expectSplitHolds(event_loop, "settled again");
+    if (try fixture.ran() != 2) return error.CallbackNeverRan;
+}

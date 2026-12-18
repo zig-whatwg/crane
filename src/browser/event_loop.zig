@@ -1992,8 +1992,19 @@ pub const EventLoop = struct {
         return self.tasks.items.len > self.waiting or self.input_tasks.items.len != 0 or self.between_tasks.items.len != 0 or (self.suspended.items.len != 0 and self.resumedPending());
     }
 
-    /// Whether there is pending work that should keep the loop from idling.
+    /// Whether there is pending work that should keep the loop from idling:
+    /// any source of `hasPendingWorkBesidesArming`, or a frame clock with
+    /// work that could not arm, out of memory - the next turn arms it
+    /// (rendering.clockWaitsToArm, GitHub #574).
     pub fn hasPendingWork(self: *Self) bool {
+        return self.hasPendingWorkBesidesArming() or rendering.clockWaitsToArm(self);
+    }
+
+    /// `hasPendingWork` but for a frame clock waiting to arm: every other
+    /// source of work. An out-of-memory test whose failure never ends asks
+    /// it, since memory that stays out never lets the clock arm
+    /// (tests/html/oom_round.zig roundDone; [ruling clk574-8]).
+    pub fn hasPendingWorkBesidesArming(self: *Self) bool {
         // A task waiting for its document to be fully active again is not
         // work: only a task of this loop can make it so (reactivation), and
         // that task is work of its own (WebKit's
@@ -2017,9 +2028,6 @@ pub const EventLoop = struct {
         if (self.timer_manager) |mgr| {
             if (mgr.getActiveTimerCount() > 0) return true;
         }
-        // A frame clock with work that could not arm, out of memory: the
-        // next turn arms it (rendering.clockWaitsToArm, GitHub #574).
-        if (rendering.clockWaitsToArm(self)) return true;
         return false;
     }
 

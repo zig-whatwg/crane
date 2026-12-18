@@ -46,6 +46,25 @@ pub fn run(browser: *browser_mod.Browser, failing: *const FailingAllocator) void
     }
 }
 
+/// Whether a round's loop has nothing left that it can do: no pending work -
+/// or, while the round's failure is still armed and has been induced,
+/// nothing pending but a frame clock waiting to arm (GitHub #574,
+/// [ruling clk574-8]). Out of memory the clock cannot arm its timer or queue
+/// its rendering task, and it is pending work so that the loop never idles
+/// while a callback waits for a frame; it tries again once per refresh
+/// interval. A failure that never ends - FailingAllocator fails every
+/// allocation from its index on - never lets it arm, so a round that waits for
+/// idle waited out its whole bound instead (iframe_policy_container_oom_test's
+/// contentWindow sweep: 6.3 s at main 3c2311dd6, 136.5 s with the retry).
+/// Once memory is back the clock arms on the next turn: what the round left
+/// runs then (tests/html/clk574_frame_clock_oom_rearm_test.zig pins that).
+pub fn roundDone(browser: *browser_mod.Browser, failing: *const FailingAllocator) bool {
+    const event_loop = browser.event_loop orelse return true;
+    if (!event_loop.hasPendingWork()) return true;
+    if (failing.fail_index == std.math.maxInt(usize) or !failing.has_induced_failure) return false;
+    return !event_loop.hasPendingWorkBesidesArming();
+}
+
 /// One turn of `run`: a round's failure ends the round within a turn of it.
 const turn_ms: u64 = 50;
 
