@@ -76,18 +76,18 @@ fn enterInFormCommitsBeforeSubmission() !void {
     try pressEnter(page);
     // keydown, keypress, then the commit, then the implicit submission (the
     // form has one field and no submit button: it is submitted).
-    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Buy milk,keydown:Buy milk,keypress:Buy milk,change:Buy milk,submit,keyup:Buy milk");
+    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Buy milk,keydown:Buy milk,keypress:Buy milk,beforeinput(insertLineBreak):Buy milk,change:Buy milk,submit,keyup:Buy milk");
     // Nothing changed since that change: a second Enter submits again and
     // commits nothing.
     try page.run("events.length = 0;");
     try pressEnter(page);
-    try expectScript(page, "events.join(',')", "keydown:Buy milk,keypress:Buy milk,submit,keyup:Buy milk");
+    try expectScript(page, "events.join(',')", "keydown:Buy milk,keypress:Buy milk,beforeinput(insertLineBreak):Buy milk,submit,keyup:Buy milk");
     // A new edit is a new change; the blur after it commits nothing more.
     try page.run("events.length = 0;");
     try typeKey(page, "!");
     try pressEnter(page);
     try page.run("document.getElementById('i').blur();");
-    try expectScript(page, "events.join(',')", "keydown:Buy milk,keypress:Buy milk,beforeinput(insertText):Buy milk,input(insertText):Buy milk!,keyup:Buy milk!,keydown:Buy milk!,keypress:Buy milk!,change:Buy milk!,submit,keyup:Buy milk!,blur:Buy milk!");
+    try expectScript(page, "events.join(',')", "keydown:Buy milk,keypress:Buy milk,beforeinput(insertText):Buy milk,input(insertText):Buy milk!,keyup:Buy milk!,keydown:Buy milk!,keypress:Buy milk!,beforeinput(insertLineBreak):Buy milk!,change:Buy milk!,submit,keyup:Buy milk!,blur:Buy milk!");
 }
 
 test "Enter in a text field in a form fires change before the implicit submission, once per edit" {
@@ -100,7 +100,7 @@ fn enterWithNoFormCommits() !void {
     try page.run("document.body.innerHTML = '<input id=i>';" ++ record_events ++ "document.getElementById('i').focus();");
     try insertText(page, "Walk the dog");
     try pressEnter(page);
-    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Walk the dog,keydown:Walk the dog,keypress:Walk the dog,change:Walk the dog,keyup:Walk the dog");
+    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Walk the dog,keydown:Walk the dog,keypress:Walk the dog,beforeinput(insertLineBreak):Walk the dog,change:Walk the dog,keyup:Walk the dog");
     // The edit is committed: leaving the field fires no second change.
     try page.run("events.length = 0; document.getElementById('i').blur();");
     try expectScript(page, "events.join(',')", "blur:Walk the dog");
@@ -115,10 +115,11 @@ fn enterCommitsNothingTheUserDidNotChange() !void {
     defer page.close();
     try page.run("document.body.innerHTML = '<input id=i value=a><textarea id=t></textarea>';" ++ record_events ++ "document.getElementById('i').focus();");
     // A value only script set is no user edit: no change. And Enter types
-    // nothing into an input - no beforeinput or input for its "\r" (#581).
+    // nothing into an input - no input event, and its beforeinput is
+    // "insertLineBreak", never "insertText" of its "\r" (#581, #593).
     try page.run("document.getElementById('i').value = 'b';");
     try pressEnter(page);
-    try expectScript(page, "events.join(',')", "keydown:b,keypress:b,keyup:b");
+    try expectScript(page, "events.join(',')", "keydown:b,keypress:b,beforeinput(insertLineBreak):b,keyup:b");
     // A textarea's Enter is a line break, whatever text the key carries
     // ("\r" here, as CDP sends it: never typed as that character; GitHub
     // #581), and not a commit: no change until it loses focus. (The input's
@@ -150,7 +151,7 @@ fn changeListenerThatRemovesTheFieldStopsTheSubmission() !void {
     // (a form attribute naming no form), so nothing is submitted (Blink and
     // WebKit: "Form may never have been present, or may have been destroyed
     // by code responding to the change event").
-    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Write it,keydown:Write it,keypress:Write it,change:Write it,keyup:Write it");
+    try expectScript(page, "events.join(',')", "beforeinput(insertText):,input(insertText):Write it,keydown:Write it,keypress:Write it,beforeinput(insertLineBreak):Write it,change:Write it,keyup:Write it");
 }
 
 test "a change listener that leaves the field with no form owner stops the implicit submission" {
