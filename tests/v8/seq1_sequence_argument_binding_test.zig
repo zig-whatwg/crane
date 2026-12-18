@@ -61,8 +61,8 @@ const Probe = struct {
         pub const exposed_in_all_contexts = true;
         pub const properties = .{};
         pub const methods = .{};
-        pub const static_methods = .{ .{ "order", "call_static_order", 2 }, .{ "first", "call_static_first", 2 } };
-        pub const own_methods = .{ "order", "first" };
+        pub const static_methods = .{ .{ "order", "call_static_order", 2 }, .{ "first", "call_static_first", 2 }, .{ "objects", "call_static_objects", 2 } };
+        pub const own_methods = .{ "order", "first", "objects" };
         pub const inherited_methods = .{};
         pub const eager_properties = .{};
         pub const lazy_properties = .{};
@@ -71,10 +71,15 @@ const Probe = struct {
 
     pub const State = runtime.FlattenedState(Meta.BaseType, Meta.MixinTypes, struct {});
 
-    /// Codegen's tables for `sequence<EventTarget> items, DOMString label`.
+    /// Codegen's tables for `sequence<EventTarget> items, DOMString label`,
+    /// and for `objects`' `sequence<object> items, DOMString label`.
     pub const sequence_arguments = .{
         .{ "call_static_order", 0b1 },
         .{ "call_static_first", 0b1 },
+        .{ "call_static_objects", 0b1 },
+    };
+    pub const object_arguments = .{
+        .{ "call_static_objects", 0b1 },
     };
     pub const interface_arguments = .{
         .{ "call_static_order", 0, "EventTarget" },
@@ -82,6 +87,15 @@ const Probe = struct {
     };
 
     pub fn call_static_order(instance: *runtime.Instance, items: []const *runtime.Instance, label: runtime.DOMString) anyerror!void {
+        _ = instance;
+        _ = label;
+        seen.calls += 1;
+        seen.items = items.len;
+    }
+
+    /// `objects(sequence<object> items, DOMString label)`: elements that keep
+    /// handles of their own, as postMessage's transfer list's do.
+    pub fn call_static_objects(instance: *runtime.Instance, items: []const runtime.JSValue, label: runtime.DOMString) anyerror!void {
         _ = instance;
         _ = label;
         seen.calls += 1;
@@ -217,5 +231,34 @@ test "the converted sequence goes after the call, a thrown conversion's too" {
     ffi.v8_Isolate_RequestGarbageCollection(isolate);
     const left = @as(i64, @intCast(ffi.v8_Isolate_GetGlobalHandleBytes(isolate))) - before;
     if (left >= 2048) std.debug.print("768 calls left {d} bytes of global handles\n", .{left});
+    try testing.expect(left < 2048);
+}
+
+// A sequence whose elements keep handles of their own - `object`, as
+// postMessage's transfer list; a buffer source, as a BlobPart - is not a
+// copied type, but the slice never keeps the SEQUENCE's handle: each element
+// was read through a handle of its own, freed with the slice. The array's (or
+// the iterable's) goes at conversion. Kept, each call left it behind:
+// `new Blob(['x'])` one Global a call (tests/v8/streams_lifetime_test.zig).
+test "a sequence of objects leaves no handle of its own behind: the array's goes at conversion, each element's with the slice" {
+    defer test_agent.close();
+    try open();
+    const isolate = test_isolate.?;
+    const rounds =
+        \\for (let i = 0; i < 256; i++) {
+        \\  Seq1SequenceProbe.objects([{}, []], 'x');
+        \\  Seq1SequenceProbe.objects((function* () { yield {}; })(), 'x');
+        \\  try { Seq1SequenceProbe.objects([{}, 1], 'x'); } catch (e) {}
+        \\}
+        \\return 'done';
+    ;
+    try expectEval(rounds, "done");
+    try testing.expectEqual(@as(usize, 1), seen.items);
+    ffi.v8_Isolate_RequestGarbageCollection(isolate);
+    const before: i64 = @intCast(ffi.v8_Isolate_GetGlobalHandleBytes(isolate));
+    try expectEval(rounds, "done");
+    ffi.v8_Isolate_RequestGarbageCollection(isolate);
+    const left = @as(i64, @intCast(ffi.v8_Isolate_GetGlobalHandleBytes(isolate))) - before;
+    if (left >= 2048) std.debug.print("768 calls of sequence<object> left {d} bytes of global handles\n", .{left});
     try testing.expect(left < 2048);
 }
