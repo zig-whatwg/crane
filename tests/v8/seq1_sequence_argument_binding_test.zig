@@ -98,10 +98,13 @@ const Probe = struct {
 };
 
 /// The test's isolate and realm, every interface installed and the probe on
-/// the global, its agent allocating with std.testing.allocator.
+/// the global, its agent allocating with std.testing.allocator - what the
+/// binding converts arguments with. The realm makes its objects with the
+/// allocator of the agent's own Browser scope, as a Browser's realm does
+/// (an EventTarget made otherwise is refused at its init).
 fn open() !void {
     seen = .{};
-    const isolate = try test_agent.open(.{ .allocator = testing.allocator });
+    const isolate = try test_agent.open(.{ .allocator = testing.allocator, .realm_allocator = std.heap.page_allocator });
     if (test_context != null) return;
     const context = test_agent.context.?;
     const realm = try v8.context_manager.getOrCreate(context, std.heap.page_allocator);

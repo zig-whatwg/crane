@@ -83,11 +83,21 @@ fn parse() !Parsed {
     return .{ .arena = arena, .model = model, .file = file };
 }
 
-/// The delegate functions and argument tables codegen writes for Seqs.
+/// The delegate functions and argument tables codegen writes for Seqs. As
+/// the pipeline passes them: the own operations hold only the first
+/// operation of each name, and every overload is in `overload_ops`.
 fn delegatesOf(p: *Parsed, buffer: *std.Io.Writer.Allocating) ![]const u8 {
-    var ops: std.ArrayList(types.Operation) = .empty;
-    for (p.interface().members) |m| if (m.asOperation()) |o| try ops.append(p.arena.allocator(), o);
-    try writer.writeDelegateFunctions(&buffer.writer, "SeqsImpl", &p.model.type_registry, &.{}, ops.items, ops.items, .{ .model = &p.model });
+    const a = p.arena.allocator();
+    var own: std.ArrayList(types.Operation) = .empty;
+    var all: std.ArrayList(types.Operation) = .empty;
+    for (p.interface().members) |m| if (m.asOperation()) |o| {
+        try all.append(a, o);
+        const first = for (own.items) |seen| {
+            if (std.mem.eql(u8, seen.name orelse "", o.name orelse "")) break false;
+        } else true;
+        if (first) try own.append(a, o);
+    };
+    try writer.writeDelegateFunctions(&buffer.writer, "SeqsImpl", &p.model.type_registry, &.{}, own.items, all.items, .{ .model = &p.model });
     return buffer.written();
 }
 
