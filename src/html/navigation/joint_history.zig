@@ -1775,12 +1775,13 @@ pub const JointHistory = struct {
     /// reads the navigable's ACTIVE document - the page shown now, not the
     /// evicted one - and step 7 writes the navigable's active entry's
     /// document state, so the evicted entry would keep the empty reasons its
-    /// unload built and its next document would report nothing: Crane writes
-    /// the evicted document's own document state. And rather than walk the
-    /// kept page's frame tree again (its iframes' navigables are parked off
-    /// its navigable while it is kept), it adds the reason to the tree that
-    /// page's unload built (step 19): a kept page runs no script and no task,
-    /// so a new build would give that tree plus the reason. Chrome, the one
+    /// unload built and its next document would report nothing
+    /// (whatwg/html#13471): Crane writes the evicted document's own document
+    /// state. And rather than walk the kept page's frame tree again (its
+    /// iframes' navigables are parked off its navigable while it is kept),
+    /// it adds the reason to the tree that page's unload built (step 19): a
+    /// kept page runs no script and no task, so a new build would give that
+    /// tree plus the reason. Chrome, the one
     /// engine that ships NotRestoredReasons, likewise replaces the entry's
     /// tree at the eviction with one carrying the reason on the evicted
     /// frame (render_frame_host_impl.cc
