@@ -2,7 +2,8 @@
  * The process and Browsers through crane.h, from C (GitHub #521): process
  * init and shutdown, crane_version, and crane_browser_create with each
  * field of crane_browser_options_t - profile_dir, user_agent, each proxy
- * kind, accept_insecure_certs, focus_mode, color_scheme, js_memory_limit -
+ * kind, accept_insecure_certs, focus_mode, color_scheme, js_memory_limit,
+ * the back/forward cache's switch, size and time to live (GitHub #591) -
  * and an older embedder's shorter struct.
  *
  * Copyright (c) Crane contributors. MIT License.
@@ -364,5 +365,129 @@ CRANE_C_CASE(browser_js_memory_limit_crashes) {
     crane_tab_id other = 0;
     CHECK_OK(crane_c_open(bystander, "data:text/html,<title>b</title>", &other));
     CHECK_EVAL(bystander, other, "[1, 2, 3].map((x) => x * 2).join()", "{\"type\":\"string\",\"value\":\"2,4,6\"}");
+    return 0;
+}
+
+/* ---- The back/forward cache (GitHub #591) ------------------------------ */
+
+/* Navigate `tab` to the server's `path`, loaded. */
+static crane_status go_to(crane_browser_t *b, crane_c_server *server, crane_tab_id tab, const char *path) {
+    char url[128];
+    return crane_tab_navigate(b, tab, crane_c_server_url(server, path, url, sizeof url), CRANE_READY_COMPLETE, NULL);
+}
+
+/* Traverse `tab` by `delta` to the server's `path`: its NAVIGATION_COMMITTED
+ * says whether the page was shown again from the back/forward cache
+ * (`*restored`), and the page has loaded (or was shown) before it answers. */
+static int traverse_to(crane_c_test *t, crane_c_events *events, crane_browser_t *b, crane_tab_id tab, int32_t delta,
+                       const char *path, bool *restored) {
+    size_t from = crane_c_event_count(events);
+    CHECK_OK(crane_tab_traverse_history(b, tab, delta));
+    long committed = crane_c_wait(events, CRANE_EVENT_NAVIGATION_COMMITTED, tab, from);
+    CHECK_MSG(committed >= 0, "no NAVIGATION_COMMITTED after traversing by %d", (int)delta);
+    crane_c_event e = crane_c_event_at(events, (size_t)committed);
+    size_t url_len = strlen(e.url), path_len = strlen(path);
+    CHECK_MSG(url_len >= path_len && strcmp(e.url + url_len - path_len, path) == 0, "the traversal committed %s, not %s",
+              e.url, path);
+    *restored = (e.detail & CRANE_COMMITTED_RESTORED) != 0;
+    /* A page loaded anew: its load has run before the case reads it. */
+    if (!*restored) CHECK_MSG(crane_c_wait(events, CRANE_EVENT_LOAD, tab, (size_t)committed) >= 0, "no LOAD after %s", path);
+    return 0;
+}
+
+/* A Browser made with `options` (a recorder's, crane_c_recorded_options),
+ * and a tab of it on the server's /a then /b. */
+static int a_then_b(crane_c_test *t, crane_browser_options_t *options, crane_c_server *server, crane_browser_t **b,
+                    crane_tab_id *tab) {
+    CHECK_OK(crane_c_browser(t, options, b));
+    CHECK_OK(crane_tab_create(*b, NULL, false, tab));
+    CHECK_OK(go_to(*b, server, *tab, "/a"));
+    CHECK_OK(go_to(*b, server, *tab, "/b"));
+    return 0;
+}
+
+CRANE_C_CASE(browser_disable_back_forward_cache) {
+    /* Chrome's --disable-back-forward-cache, an embedder's option: no page
+     * is kept, a traversal back loads it again, and its not restored
+     * reasons say "masked", as Chrome reports a disabled cache. */
+    crane_c_server *server = crane_c_serve(t);
+    crane_c_events *events = crane_c_recorder(t);
+    CHECK(server != NULL && events != NULL);
+    crane_browser_options_t options = crane_c_recorded_options(events);
+    options.disable_back_forward_cache = true;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    if (a_then_b(t, &options, server, &b, &tab) != 0) return 1;
+    bool restored = true;
+    if (traverse_to(t, events, b, tab, -1, "/a", &restored) != 0) return 1;
+    CHECK_MSG(!restored, "a Browser with its back/forward cache disabled restored /a from it");
+    CHECK_EVAL(b, tab, "performance.getEntriesByType('navigation')[0].notRestoredReasons.reasons.map((r) => r.reason).join()",
+               "{\"type\":\"string\",\"value\":\"masked\"}");
+    return 0;
+}
+
+CRANE_C_CASE(browser_back_forward_cache_size) {
+    /* back_forward_cache_size 1: the Browser keeps the newest page it left,
+     * and only that one. */
+    crane_c_server *server = crane_c_serve(t);
+    crane_c_events *events = crane_c_recorder(t);
+    CHECK(server != NULL && events != NULL);
+    crane_browser_options_t options = crane_c_recorded_options(events);
+    options.back_forward_cache_size = 1;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    if (a_then_b(t, &options, server, &b, &tab) != 0) return 1;
+    CHECK_OK(go_to(b, server, tab, "/c"));
+    bool restored = false;
+    if (traverse_to(t, events, b, tab, -1, "/b", &restored) != 0) return 1;
+    CHECK_MSG(restored, "/b, the newest page left, was not restored from a cache of size 1");
+    if (traverse_to(t, events, b, tab, -1, "/a", &restored) != 0) return 1;
+    CHECK_MSG(!restored, "/a was restored from a cache of size 1 that had kept /b after it");
+    return 0;
+}
+
+CRANE_C_CASE(browser_back_forward_cache_ttl) {
+    /* back_forward_cache_ttl_seconds 1: a page left two seconds ago is gone
+     * from the cache; with the default time to live (600 s) it stays. */
+    crane_c_server *server = crane_c_serve(t);
+    crane_c_events *events = crane_c_recorder(t);
+    CHECK(server != NULL && events != NULL);
+    crane_browser_options_t options = crane_c_recorded_options(events);
+    options.back_forward_cache_ttl_seconds = 1;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    if (a_then_b(t, &options, server, &b, &tab) != 0) return 1;
+    crane_c_events *default_events = crane_c_recorder(t);
+    CHECK(default_events != NULL);
+    crane_browser_options_t default_options = crane_c_recorded_options(default_events);
+    crane_browser_t *kept = NULL;
+    crane_tab_id kept_tab = 0;
+    if (a_then_b(t, &default_options, server, &kept, &kept_tab) != 0) return 1;
+    sleep(2);
+    bool restored = true;
+    if (traverse_to(t, events, b, tab, -1, "/a", &restored) != 0) return 1;
+    CHECK_MSG(!restored, "/a was restored two seconds after it was left, past a time to live of 1 s");
+    if (traverse_to(t, default_events, kept, kept_tab, -1, "/a", &restored) != 0) return 1;
+    CHECK_MSG(restored, "/a was not restored two seconds after it was left, with the default time to live");
+    return 0;
+}
+
+CRANE_C_CASE(browser_back_forward_cache_older_options_struct) {
+    /* An embedder built against crane.h before the back/forward cache's
+     * fields: its struct ends at js_memory_limit, and the cache keeps its
+     * defaults whatever the bytes past it hold. */
+    crane_c_server *server = crane_c_serve(t);
+    crane_c_events *events = crane_c_recorder(t);
+    CHECK(server != NULL && events != NULL);
+    crane_browser_options_t options = crane_c_recorded_options(events);
+    options.struct_size = (uint32_t)offsetof(crane_browser_options_t, disable_back_forward_cache);
+    options.disable_back_forward_cache = true;
+    options.back_forward_cache_size = 7;
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    if (a_then_b(t, &options, server, &b, &tab) != 0) return 1;
+    bool restored = false;
+    if (traverse_to(t, events, b, tab, -1, "/a", &restored) != 0) return 1;
+    CHECK_MSG(restored, "an older options struct turned the back/forward cache off");
     return 0;
 }
