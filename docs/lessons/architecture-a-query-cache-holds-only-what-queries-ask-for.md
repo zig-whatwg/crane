@@ -17,10 +17,13 @@ The rework ([ruling qperf1-13]):
 
 Speed stayed equal on every query row, the first ask after a mutation costs 1.001 of base, and making a list costs less than the walk it replaces (two queries after a mutation: 0.78).
 
+The same pass found a second cache of the same lane costing memory it never used. GitHub #552's items cache (the list of a getElementsByName list's items) was a field of every NodeList's state, so each of 53,000 childNodes lists, which never fill it, grew by 32 bytes, and the Browser arena's size classes made that about 57 bytes per list: +3 MB on the page that reads every element's childNodes. Moving the items, with the list's name, into one allocation only named lists make left a childNodes list 8 bytes smaller than before (peak RSS 0.33 MB below base).
+
 **Fix**: For any per-document cache that queries fill:
 1. Key it by what the query asked (a token, a name), never by everything the walk saw.
 2. Make each entry only on a repeat ask at the same version, so a mutate-then-query loop never pays for one.
 3. Copy the result to an exact-size slice (`allocator.dupe`), not `toOwnedSlice`, which may keep the block's growth room when it shrinks in place.
 4. Put many small groups (values) in one sorted array of pairs, not a hash map of lists.
+5. Never add a cache's storage as a field of a state every object of the type has: put it out of line, behind a pointer only the objects that fill it allocate.
 
-**Takeaway**: **A cache whose size follows the document instead of the queries will fail the memory pass on large pages. Make entries per asked key, exact-size, and group small entries into one sorted array.**
+**Takeaway**: **A cache whose size follows the document instead of the queries, or that every object carries whether it fills it or not, will fail the memory pass on large pages. Make entries per asked key, exact-size, out of line, and group small entries into one sorted array.**
