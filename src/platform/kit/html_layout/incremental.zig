@@ -900,7 +900,8 @@ const Pass = struct {
         // The old boxes not linked again: freed with their subtrees.
         for (old.items) |child| {
             const kept = if (tree.get(child).node_kind == .element) blk: {
-                if (!can_reuse or child == exclude) break :blk false;
+                // Never offered (a stale box, `exclude`): freed.
+                if (!can_reuse or !parents.contains(child)) break :blk false;
                 break :blk !reusable.contains(tree.get(child).node.id);
             } else false;
             if (kept) continue;
