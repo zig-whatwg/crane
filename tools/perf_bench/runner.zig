@@ -2086,6 +2086,7 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} },
         .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} },
         .{ .page = "memory/instance.html", .kind = .instances, .instances = 4, .settle_ms = 3000, .workloads = &.{"memory.instances"} },
+        .{ .page = "workloads/dump.html", .kind = .timed, .mcp = true, .workloads = &.{"dump.markdown-docs"} },
     };
     for (pages, 0..) |page, page_index| for ([_]Pass{ .default, .memory, .pressure }) |pass| for (0..3) |run| for (0..2) |instance| {
         var names: [2]LaunchNames = undefined;
@@ -2096,7 +2097,9 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
             urls[i] = try passUrl(a, 8123, page, names[i].instance_token, 10, 3, 200, 500, pass);
             var launched = pin;
             launched.binary = names[i].binary;
-            launches[i] = try engines.launchWith(a, launched, urls[i], names[i].profile, 0, .{ .remote_debugging = pass == .pressure });
+            // An mcp page's listener, on each launch's own port (a free one).
+            const mcp_port: u16 = if (page.mcp) @intCast(9444 + 1000 * i) else 0;
+            launches[i] = try engines.launchWith(a, launched, urls[i], names[i].profile, 0, .{ .remote_debugging = pass == .pressure, .mcp_port = mcp_port });
             // The role's name is nowhere the engine can read it.
             try testing.expect(std.mem.indexOf(u8, urls[i], "crane") == null);
             try testing.expect(std.mem.indexOf(u8, names[i].profile, "crane") == null);
@@ -2104,7 +2107,7 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         try testing.expectEqual(urls[0].len, urls[1].len);
         try testing.expectEqual(names[0].profile.len, names[1].profile.len);
         try testing.expectEqual(launches[0].argv.len, launches[1].argv.len);
-        for (launches[0].argv, launches[1].argv) |x, y| if (!std.mem.startsWith(u8, x, "--remote-debugging-port=")) try testing.expectEqual(x.len, y.len);
+        for (launches[0].argv, launches[1].argv) |x, y| if (!std.mem.startsWith(u8, x, "--remote-debugging-port=") and !std.mem.startsWith(u8, x, "--mcp-port=")) try testing.expectEqual(x.len, y.len);
         try testing.expectEqual(launches[0].cwd.?.len, launches[1].cwd.?.len);
         try testing.expectEqual(launches[0].env.len, launches[1].env.len);
     };
@@ -2182,4 +2185,29 @@ test "--skip: an engine left out of a page by name; its workloads there recorded
         try testing.expectEqual(@as(u32, 2), r.run);
         try journal.validate(r);
     }
+}
+
+test "an mcp link refuses a tool name that is not one and arguments that are no JSON object, before any request" {
+    var link: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = 1, .token = @splat('a') };
+    try testing.expectError(error.BadToolName, link.call("get_page_markdown\r\nX: y", "{}", 1));
+    try testing.expectError(error.BadArguments, link.call("get_page_markdown", "[1]", 1));
+    try testing.expectError(error.BadArguments, link.call("get_page_markdown", "{", 1));
+    // A launch that is ending starts no call.
+    link.beginStop();
+    try testing.expectError(error.LaunchEnding, link.call("get_page_markdown", "{}", 1));
+    // Zero calls is nothing to do.
+    var idle: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = 1, .token = @splat('a') };
+    try idle.call("get_page_markdown", "{}", 0);
+}
+
+test "an mcp link whose listener went away fails at once once it was reached; the error names the tool, never the token" {
+    const port = try freePort(testing.io);
+    var link: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = port, .token = @splat('t'), .reached = true };
+    const err = link.call("get_page_markdown", "{}", 3);
+    try testing.expectError(error.ConnectionRefused, err);
+    // What the runner records for it (Live.onMcp).
+    const why = try std.fmt.allocPrint(testing.allocator, "{s}: {t}", .{ "get_page_markdown", error.ConnectionRefused });
+    defer testing.allocator.free(why);
+    try testing.expectEqualStrings("get_page_markdown: ConnectionRefused", why);
+    try testing.expect(std.mem.indexOf(u8, why, &link.token) == null);
 }
