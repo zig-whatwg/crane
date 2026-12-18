@@ -94,6 +94,8 @@ pub fn querySelector(scope: *runtime.Instance, selectors: []const u8) Error!?*ru
     matcher.nth_cache = &nth_cache;
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
     matcher.attribute_operands = &operands;
+    const has_scope = QueryHas.begin(&matcher, scope.ctx.getAllocator(), selectors, list);
+    defer has_scope.end();
     const fast = FastPath.of(list);
     var first: ?*NodeBase = null;
     const Sink = struct {
@@ -125,6 +127,8 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
     matcher.nth_cache = &nth_cache;
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
     matcher.attribute_operands = &operands;
+    const has_scope = QueryHas.begin(&matcher, allocator, selectors, list);
+    defer has_scope.end();
     const fast = FastPath.of(list);
     const Sink = struct {
         list: *std.ArrayList(*NodeBase),
@@ -171,6 +175,8 @@ pub fn closest(element: *runtime.Instance, selectors: []const u8) Error!?*runtim
     const list = parsed.list();
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(element) };
     matcher.attribute_operands = &operands;
+    const has_scope = QueryHas.begin(&matcher, element.ctx.getAllocator(), selectors, list);
+    defer has_scope.end();
     // Steps 3-4: "this's inclusive ancestors that are elements, in reverse
     // tree order".
     var current: ?*NodeBase = node;
@@ -211,6 +217,81 @@ const Selectors = struct {
 
     fn deinit(self: *Selectors) void {
         if (self.kept == null) self.own.deinit();
+    }
+};
+
+/// A query's :has() results (GitHub #622, [ruling has1-3]): querySelector,
+/// querySelectorAll and closest keep them for the call in a HasCache of
+/// their own - Blink's SelectorQuery opens a CheckPseudoHasCacheScope for
+/// QueryAll, QueryFirst and Closest (core/css/selector_query.cc), WebKit's
+/// SelectorDataList a SelectorMatchingState per execution and closest,
+/// Stylo's dom_apis SelectorCaches per call - when the list has a :has()
+/// that is evaluated on other elements than the candidates (`asksOthers`):
+/// `.section:has(.flag) .title` asks the same section for every title. A
+/// candidate's own :has() is asked once per candidate, so a list with only
+/// those, or with none, makes no cache - and one with no `(` at all is not
+/// even looked at: a :has() is a function token, escaped or not.
+const QueryHas = struct {
+    cache: ?*HasCache = null,
+    allocator: std.mem.Allocator = undefined,
+    document: ?*runtime.Instance = null,
+
+    fn begin(matcher: *Matcher, allocator: std.mem.Allocator, text: []const u8, list: *const SelectorList) QueryHas {
+        if (std.mem.indexOfScalar(u8, text, '(') == null) return .{};
+        if (!asksOthers(list, true)) return .{};
+        // No memory: the query walks every argument, as before.
+        const cache = allocator.create(HasCache) catch return .{};
+        cache.* = .{};
+        cache.open(allocator);
+        matcher.has_cache = cache;
+        return .{ .cache = cache, .allocator = allocator, .document = matcher.document };
+    }
+
+    fn end(self: QueryHas) void {
+        const cache = self.cache orelse return;
+        if (debug_checks) tally(self.document, cache);
+        cache.close();
+        self.allocator.destroy(cache);
+    }
+
+    /// Debug builds: the query's walks and kept answers, added to its
+    /// document's counters (StyleEngine.Rare.has_cache) for tests
+    /// (tests/html/has1_query_test.zig) - when the document has them.
+    fn tally(document: ?*runtime.Instance, cache: *const HasCache) void {
+        const engine = @import("style/hooks.zig").engineOf(document orelse return) orelse return;
+        const rare = engine.rare orelse return;
+        rare.has_cache.evaluations += cache.evaluations;
+        rare.has_cache.hits += cache.hits;
+    }
+
+    /// Whether a :has() in `list` is evaluated on another element than the
+    /// one `list` is matched against - `subject` false when `list` itself is
+    /// matched against other elements: in a compound left of a combinator,
+    /// or in an argument matched against siblings or the host
+    /// (:nth-child(of S), :host(S)). The positions StateReads.non_subject
+    /// counts in style matching.
+    fn asksOthers(list: *const SelectorList, subject: bool) bool {
+        for (list.selectors) |*complex| {
+            if (compoundAsksOthers(&complex.compound, subject)) return true;
+            for (complex.combinators) |*pair| {
+                if (compoundAsksOthers(&pair.compound, false)) return true;
+            }
+        }
+        return false;
+    }
+
+    fn compoundAsksOthers(compound: *const CompoundSelector, subject: bool) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .PseudoClass => |*pseudo| switch (pseudo.kind) {
+                .Has => if (!subject) return true,
+                .Is, .Where, .Not => |argument| if (asksOthers(argument, subject)) return true,
+                .NthChild, .NthLastChild => |pattern| if (pattern.of) |of| if (asksOthers(of, false)) return true,
+                .Host => |argument| if (argument) |host| if (asksOthers(host, false)) return true,
+                else => {},
+            },
+            else => {},
+        };
+        return false;
     }
 };
 
