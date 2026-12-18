@@ -39,8 +39,9 @@ const infra = @import("infra");
 const InternalStateAccessor = @import("webidl").utils.InternalStateAccessor;
 const engine = @import("engine");
 const NodeList = interfaces.NodeList;
-const node_holds = @import("dom").node_holds;
-const live_collections = @import("dom").live_collections;
+const dom = @import("dom");
+const node_holds = dom.node_holds;
+const live_collections = dom.live_collections;
 
 pub const State = NodeList.State;
 
@@ -96,7 +97,12 @@ pub const InternalState = struct {
     /// collection, kept but not counted.
     root_hold: node_holds.MemberHold = .{},
     cache: live_collections.IndexCache = .{},
-    control_name: ?[]const u8 = null,
+    /// A named list's name (getElementsByName, a form's named controls and
+    /// images) and, for getElementsByName, the items its count walked
+    /// (live_collections.ItemList; GitHub #552), valid with `cache`. Out of
+    /// line: a list with no name - every childNodes list - pays one pointer,
+    /// 8 bytes fewer than the name's slice it replaced.
+    named: ?*Named = null,
 
     /// Type of live collection (determines what nodes match)
     live_type: LiveCollectionType = .children,
@@ -130,9 +136,26 @@ pub const InternalState = struct {
     pub fn deinit(self: *InternalState, list: *runtime.Instance) void {
         self.held.release();
         self.root_hold.release(list, live_collections.root_slot);
-        if (self.control_name) |name| self.allocator.free(name);
+        if (self.named) |named| {
+            named.items.deinit(self.allocator);
+            self.allocator.free(named.name);
+            self.allocator.destroy(named);
+        }
         // Note: filter_name and filter_namespace are slices into
         // other owned memory, don't free them here
+    }
+};
+
+/// A named list's out-of-line state (`InternalState.named`).
+const Named = struct {
+    name: []const u8,
+    items: live_collections.ItemList = .{},
+
+    fn make(allocator: std.mem.Allocator, name: []const u8) !*Named {
+        const named = try allocator.create(Named);
+        errdefer allocator.destroy(named);
+        named.* = .{ .name = try allocator.dupe(u8, name) };
+        return named;
     }
 };
 
@@ -152,7 +175,7 @@ pub fn installHooks() void {
 
 fn makeElementsByName(list: *runtime.Instance, document: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     internal.is_live = true;
     internal.root = document;
     internal.root_generation = runtime.SlabAllocator.generationOf(document);
@@ -162,7 +185,7 @@ fn makeElementsByName(list: *runtime.Instance, document: *runtime.Instance, name
 
 fn makeNamedControls(list: *runtime.Instance, collection: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     // The same retained root mechanism serves a collection as a labels target.
     try makeLabels(list, collection);
     internal.live_type = .named_controls;
@@ -171,7 +194,7 @@ fn makeNamedControls(list: *runtime.Instance, collection: *runtime.Instance, nam
 fn namedControlAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime.Instance {
     const collection = internal.root orelse return null;
     if (runtime.SlabAllocator.generationOf(collection) != internal.root_generation or runtime.instance_lifecycle.isCleanedUp(collection)) return null;
-    const name = internal.control_name orelse return null;
+    const name = (internal.named orelse return null).name;
     const length = interfaces.HTMLCollection.get_length(collection) catch return null;
     var index: u32 = 0;
     while (index < length) : (index += 1) {
@@ -185,7 +208,7 @@ fn namedControlAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime
 
 fn makeNamedFormImages(list: *runtime.Instance, form: *runtime.Instance, name: []const u8) !void {
     const internal = getInternal(list) orelse return error.InvalidState;
-    internal.control_name = try internal.allocator.dupe(u8, name);
+    internal.named = try Named.make(internal.allocator, name);
     // Hold the form directly: a temporary backing HTMLCollection would have
     // no native owner (MemberHold only counts nodes), codex-lpo Q6.
     try makeLabels(list, form);
@@ -195,7 +218,7 @@ fn makeNamedFormImages(list: *runtime.Instance, form: *runtime.Instance, name: [
 fn namedFormImageAt(internal: *InternalState, wanted: ?u32, count: *u32) ?*runtime.Instance {
     const form = internal.root orelse return null;
     if (runtime.SlabAllocator.generationOf(form) != internal.root_generation or runtime.instance_lifecycle.isCleanedUp(form)) return null;
-    const name = internal.control_name orelse return null;
+    const name = (internal.named orelse return null).name;
     const forms = @import("html").form_associated;
     const root = forms.rootOf(form);
     var node: ?*runtime.Instance = root;
@@ -356,10 +379,9 @@ fn getLiveLength(internal: *InternalState) u32 {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return 0;
-            var walk = NameWalk{ .root = root, .name = internal.control_name orelse return 0 };
-            const length = internal.cache.count(&walk);
-            if (walk.failed) internal.cache = .{};
-            return length;
+            const named = internal.named orelse return 0;
+            var walk = NameWalk.init(root, named.name) orelse return 0;
+            return named.items.count(&internal.cache, internal.allocator, &walk);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -417,10 +439,9 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
     switch (internal.live_type) {
         .elements_by_name => {
             if (!prepareCache(internal)) return null;
-            var walk = NameWalk{ .root = root, .name = internal.control_name orelse return null };
-            const node = internal.cache.item(&walk, index);
-            if (walk.failed) internal.cache = .{};
-            return node;
+            const named = internal.named orelse return null;
+            var walk = NameWalk.init(root, named.name) orelse return null;
+            return named.items.item(&internal.cache, &walk, index);
         },
         .named_controls => {
             // Form-owner association needs invalidation beyond tree versions.
@@ -471,13 +492,20 @@ fn prepareCache(internal: *InternalState) bool {
     const link = live_collections.Link{ .instance = root, .generation = internal.root_generation };
     if (link.get() == null) {
         internal.cache = .{};
+        dropItems(internal);
         return false;
     }
     const document = live_collections.nodeDocument(root);
     const version = if (document) |doc| live_collections.treeVersion(doc) else null;
-    _ = internal.cache.begin(link, document, version);
+    // A cache that begins again (a moved version, an adopted root) drops the
+    // items counted under it.
+    if (!internal.cache.begin(link, document, version)) dropItems(internal);
     if (root_base) |base| internal.cache.keyDocument(base);
     return true;
+}
+
+fn dropItems(internal: *InternalState) void {
+    if (internal.named) |named| named.items.drop();
 }
 
 const ChildrenWalk = struct {
@@ -491,46 +519,60 @@ const ChildrenWalk = struct {
     }
 };
 
-/// HTML getElementsByName steps: all HTML descendants whose null-namespace
-/// name attribute is identical to the query, in tree order. Empty matches a
-/// present name="", never a missing name. Blink NameNodeList uses this filter.
+/// HTML 3.1.3 getElementsByName: "all the HTML elements in that document
+/// that have a name attribute whose value is identical to the elementName
+/// argument, in tree order" - a present name="" matches "", a missing name
+/// never does (Blink NameNodeList::ElementMatches, name_node_list.cc; WebKit
+/// NameNodeList::elementMatches; Gecko Document::MatchNameAttribute).
+///
+/// The walk follows the document's own tree links (NodeBase: light tree
+/// only, so no shadow tree and no template contents) and reads each
+/// element's namespace and name attribute in place (dom.element_data), in
+/// its Browser's tables found once: no allocation, no generated-layer call
+/// per node. It read each node through get_firstChild, get_nextSibling,
+/// get_namespaceURI and call_getAttributeNS, two DOMStrings allocated per
+/// element - 44% of getElementsByName's reads in getAttributeNS alone
+/// (GitHub #552's profile).
 const NameWalk = struct {
-    root: *runtime.Instance,
+    root: *dom.NodeBase,
     name: []const u8,
-    failed: bool = false,
+    scope: *runtime.BrowserScope,
+
+    fn init(root: *runtime.Instance, name: []const u8) ?NameWalk {
+        const base = dom.instance_bridge.getNodeBase(@ptrCast(root)) orelse return null;
+        return .{ .root = base, .name = name, .scope = runtime.BrowserScope.ofInstance(root) };
+    }
 
     pub fn first(self: *@This()) ?*runtime.Instance {
-        return self.seek(interfaces.Node.get_firstChild(self.root) catch null);
+        return self.seek(self.root.firstChild());
     }
     pub fn next(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
-        return self.seek(self.nextInTree(node));
+        const base = dom.instance_bridge.getNodeBase(@ptrCast(node)) orelse return null;
+        return self.seek(self.following(base));
     }
-    fn seek(self: *@This(), start: ?*runtime.Instance) ?*runtime.Instance {
+    fn seek(self: *@This(), start: ?*dom.NodeBase) ?*runtime.Instance {
         var current = start;
-        while (current) |node| : (current = self.nextInTree(node)) {
-            if (self.matches(node) catch {
-                self.failed = true;
-                return null;
-            }) return node;
+        while (current) |node| : (current = self.following(node)) {
+            if (self.matches(node)) |element| return element;
         }
         return null;
     }
-    fn nextInTree(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
-        if (interfaces.Node.get_firstChild(node) catch null) |child| return child;
+    /// The node after `node` in tree order among the root's descendants.
+    fn following(self: *@This(), node: *dom.NodeBase) ?*dom.NodeBase {
+        if (node.firstChild()) |child| return child;
         var current = node;
         while (current != self.root) {
-            if (interfaces.Node.get_nextSibling(current) catch null) |sibling| return sibling;
-            current = (interfaces.Node.get_parentNode(current) catch null) orelse return null;
+            if (current.next_sibling) |sibling| return sibling;
+            current = current.parent_node orelse return null;
         }
         return null;
     }
-    fn matches(self: *@This(), node: *runtime.Instance) !bool {
-        if ((try interfaces.Node.get_nodeType(node)) != interfaces.Node.get_ELEMENT_NODE()) return false;
-        var namespace = (try interfaces.Element.get_namespaceURI(node)) orelse return false;
-        defer namespace.deinit(node.ctx.allocator);
-        if (!std.mem.eql(u8, namespace.asSlice(), "http://www.w3.org/1999/xhtml")) return false;
-        var value = (try interfaces.Element.call_getAttributeNS(node, null, runtime.DOMString.initInterned("name"))) orelse return false;
-        defer value.deinit(node.ctx.allocator);
-        return std.mem.eql(u8, value.asSlice(), self.name);
+    fn matches(self: *@This(), node: *dom.NodeBase) ?*runtime.Instance {
+        if (node.node_type != dom.NodeBase.ELEMENT_NODE) return null;
+        const element = node.registeredInstance() orelse return null;
+        const data = dom.element_data.ofIn(element, self.scope) orelse return null;
+        if (!data.name.isHtml()) return null;
+        const value = data.findValue(null, "name") orelse return null;
+        return if (std.mem.eql(u8, value, self.name)) element else null;
     }
 };

@@ -1175,6 +1175,23 @@ pub const View = struct {
         return null;
     }
 
+    /// Index of the attribute whose name is `id` (one id per name in a
+    /// Browser: attribute_names.find), or null: one u32 compare per entry
+    /// and no name decoded, as `indexOfLocal` compares a static id.
+    pub fn indexOfNameId(self: View, id: attribute_names.NameId) ?usize {
+        for (self.data.stored(), 0..) |entry, index| {
+            if (entry.name == id) return index;
+        }
+        return null;
+    }
+
+    /// The value id of the attribute at `index` (one id per value in a
+    /// Browser: attribute_values), or null past the end. No bytes read.
+    pub fn valueIdAt(self: View, index: usize) ?attribute_values.ValueId {
+        const entry = self.data.storedAt(index) orelse return null;
+        return entry.value;
+    }
+
     /// Index of the FIRST attribute whose qualified name is `qualified_name`.
     /// Two attributes in different namespaces can share one.
     pub fn indexOfQualifiedName(self: View, qualified_name: []const u8) ?usize {

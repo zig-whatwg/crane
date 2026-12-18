@@ -1175,6 +1175,64 @@ pub fn convertArgAt(
     return value;
 }
 
+/// `convertArgAt` for an operation argument whose type may borrow its string
+/// (conv.argReadBorrows): a String that fits `buffer` - the CALLER's, which
+/// lives until the operation's result is converted - reaches the impl as a
+/// DOMString over `buffer` with no heap copy (conv.borrowedArgument: Gecko's
+/// FakeString); anything else converts as `convertArgAt` converts it. Lane
+/// qperf1 (GitHub #551): the copy was an agentAlloc, a memcpy and an
+/// agentFree on every call with a string argument, 11% of
+/// `document.getElementById(id)`.
+pub fn convertArgAtBorrowing(
+    comptime T: type,
+    comptime mode: ArgMode,
+    comptime null_to_empty: bool,
+    allocator: std.mem.Allocator,
+    isolate: *v8.Isolate,
+    frame: *CallFrame,
+    info: *const v8.FunctionCallbackInfo,
+    index: c_int,
+    buffer: []u8,
+) !T {
+    if (comptime !argBorrows(T, mode)) {
+        return convertArgAt(T, mode, null_to_empty, allocator, isolate, frame, info, index);
+    }
+    invariant.assert(buffer.len == conv.argument_buffer_len, @src());
+    var read: ArgumentRead = undefined;
+    v8.FunctionCallbackInfo.v8_FunctionCallbackInfo_ReadArgument(info, index, &read, buffer.ptr, @intCast(buffer.len));
+    var value: T = converted: {
+        if (conv.borrowedArgument(T, &read, buffer)) |borrowed| break :converted borrowed;
+        if (try conv.fromArgumentRead(T, mode.interface, mode.integer, null_to_empty, allocator, info, index, &read, buffer)) |fast| break :converted fast;
+        const raw = info.get(index);
+        const arg = if (null_to_empty) nullToEmptyString(isolate, raw) else raw;
+        const context = frame.currentContext() orelse {
+            v8.v8_Value_Dispose(arg);
+            return conv.ConversionError.TypeError;
+        };
+        break :converted try convertArgReleasingWith(T, mode, allocator, isolate, context, arg);
+    };
+    try finishArgChecks(T, mode, allocator, &value);
+    return value;
+}
+
+/// Whether an operation argument of type `T` converted by `mode` borrows a
+/// String that fits the caller's buffer (`convertArgAtBorrowing`).
+fn argBorrows(comptime T: type, comptime mode: ArgMode) bool {
+    // argReadBorrows last: it reads a union's arms table, which only the
+    // types argReadConverts admits have.
+    return comptime !mode.byte_string and argHandleIsCopied(T) and conv.argReadConverts(T, mode.interface) and conv.argReadBorrows(T);
+}
+
+/// The bytes the caller of `convertArgAtBorrowing` keeps for the operation
+/// argument `params[i]`: a string buffer for one that may borrow, none for
+/// any other (its conversion reads into a buffer of its own).
+fn argBufferLen(comptime params: anytype, comptime modes: ArgModes, comptime i: usize) usize {
+    if (i >= params.len) return 0;
+    const P = params[i].type orelse return 0;
+    // A variadic argument is a slice, which never borrows.
+    return if (argBorrows(P, argMode(modes, i - 1))) conv.argument_buffer_len else 0;
+}
+
 /// The checks codegen's tables add to an argument's conversion
 /// (`convertArgChecked`): a restricted float's finiteness, a ByteString's
 /// code units, an `object`'s type. What the conversion made is freed when one
@@ -4895,6 +4953,14 @@ pub fn V8Interface(comptime Interface: type) type {
         ) !?*v8.Value {
             const info = ArgView(null_to_empty){ .raw = raw_info, .isolate = isolate };
             const js_arg_count = info.length();
+            // The string arguments the impl borrows (convertArgAtBorrowing),
+            // here so they outlive the call and its result's conversion.
+            var buffer1: [argBufferLen(params, modes, 1)]u8 = undefined;
+            var buffer2: [argBufferLen(params, modes, 2)]u8 = undefined;
+            var buffer3: [argBufferLen(params, modes, 3)]u8 = undefined;
+            var buffer4: [argBufferLen(params, modes, 4)]u8 = undefined;
+            // An operation with fewer arguments names fewer of them.
+            _ = .{ &buffer1, &buffer2, &buffer3, &buffer4 };
 
             // Call method based on parameter count
             const zig_result = blk: {
@@ -4917,7 +4983,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
@@ -4936,7 +5002,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
@@ -4964,7 +5030,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
@@ -4984,7 +5050,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
                             break :arg_blk default_val;
@@ -4998,7 +5064,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle second parameter - may be optional
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5022,7 +5088,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     }
 
                     const arg3 = if (js_arg_count >= 3) arg_blk: {
-                        break :arg_blk try convertArgAt(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2);
+                        break :arg_blk try convertArgAtBorrowing(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2, &buffer3);
                     } else arg_blk: {
                         // Get default value for optional parameter
                         if (comptime getDefaultArgValue(Param3Type)) |default_val| {
@@ -5043,7 +5109,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle first parameter - may be optional
                     const arg1 = if (js_arg_count >= 1) arg_blk: {
-                        break :arg_blk try convertArgAt(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0);
+                        break :arg_blk try convertArgAtBorrowing(Param1Type, comptime argMode(modes, 0), comptime nullToEmptyBit(null_to_empty, 0), allocator, isolate, frame, info.raw, 0, &buffer1);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param1Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5057,7 +5123,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                     // Handle second parameter - may be optional
                     const arg2 = if (js_arg_count >= 2) arg_blk: {
-                        break :arg_blk try convertArgAt(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1);
+                        break :arg_blk try convertArgAtBorrowing(Param2Type, comptime argMode(modes, 1), comptime nullToEmptyBit(null_to_empty, 1), allocator, isolate, frame, info.raw, 1, &buffer2);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param2Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5070,7 +5136,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     defer freeArgument(Param2Type, allocator, arg2);
 
                     const arg3 = if (js_arg_count >= 3) arg_blk: {
-                        break :arg_blk try convertArgAt(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2);
+                        break :arg_blk try convertArgAtBorrowing(Param3Type, comptime argMode(modes, 2), comptime nullToEmptyBit(null_to_empty, 2), allocator, isolate, frame, info.raw, 2, &buffer3);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param3Type)) |default_val| {
                             break :arg_blk default_val;
@@ -5083,7 +5149,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     defer freeArgument(Param3Type, allocator, arg3);
 
                     const arg4 = if (js_arg_count >= 4) arg_blk: {
-                        break :arg_blk try convertArgAt(Param4Type, comptime argMode(modes, 3), comptime nullToEmptyBit(null_to_empty, 3), allocator, isolate, frame, info.raw, 3);
+                        break :arg_blk try convertArgAtBorrowing(Param4Type, comptime argMode(modes, 3), comptime nullToEmptyBit(null_to_empty, 3), allocator, isolate, frame, info.raw, 3, &buffer4);
                     } else arg_blk: {
                         if (comptime getDefaultArgValue(Param4Type)) |default_val| {
                             break :arg_blk default_val;
@@ -6390,19 +6456,27 @@ pub fn V8Interface(comptime Interface: type) type {
             fn read(self: *PropertyName, property: *v8.Name, info: anytype) ?[]const u8 {
                 if (!v8.v8_Name_IsString(property)) return null;
                 const str: *v8.String = @ptrCast(property);
-                const length: usize = @intCast(@max(v8.v8_String_Utf8Length_Raw(str), 0));
+                // One pass into the stack buffer for a key that fits (lane
+                // qperf1, GitHub #551): it was Utf8Length, then WriteUtf8,
+                // on every read of a named-property interface's property.
+                var length: c_int = 0;
+                if (v8.v8_String_ReadWtf8_Raw(str, &self.stack, self.stack.len, &length) == 1) {
+                    return self.stack[0..@intCast(@max(length, 0))];
+                }
+                return self.readLong(str, @intCast(@max(length, 0)), info);
+            }
+
+            /// A key past the stack buffer: copied into O's Browser's memory.
+            fn readLong(self: *PropertyName, str: *v8.String, needed: usize, info: anytype) ?[]const u8 {
+                @branchHint(.cold);
+                const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
                 // Room for WriteUtf8's terminating NUL.
-                const buffer: []u8 = if (length < self.stack.len) self.stack[0 .. length + 1] else blk: {
-                    @branchHint(.cold);
-                    const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
-                    const bytes = alloc.alloc(u8, length + 1) catch return null;
-                    self.heap = bytes;
-                    self.heap_allocator = alloc;
-                    break :blk bytes;
-                };
-                const written = v8.v8_String_WriteUtf8_Raw(str, buffer.ptr, @intCast(buffer.len));
+                const bytes = alloc.alloc(u8, needed + 1) catch return null;
+                self.heap = bytes;
+                self.heap_allocator = alloc;
+                const written = v8.v8_String_WriteUtf8_Raw(str, bytes.ptr, @intCast(bytes.len));
                 if (written < 0) return null;
-                return buffer[0..@min(@as(usize, @intCast(written)), length)];
+                return bytes[0..@min(@as(usize, @intCast(written)), needed)];
             }
 
             fn deinit(self: *PropertyName) void {
@@ -6927,48 +7001,109 @@ pub fn V8Interface(comptime Interface: type) type {
 
         // The V8 named interceptors: each reads its key's text and runs the
         // step above.
+        //
+        // keyBufferNote: each callback only DECLARES its key (PropertyName,
+        // a 256-byte stack buffer) with runtime safety off, so ReleaseSafe
+        // does not fill the 256 bytes with 0xAA on every property read of a
+        // named-property interface (lane qperf1, GitHub #551: 5% of
+        // `document.getElementById`'s property read). The user's approval,
+        // 2026-11-06 18:04 UTC ("ok to turn off ReleaseSafe's safety around
+        // the buffer"; Z2): the declaration only - the steps are a function
+        // of their own, `@setRuntimeSafety` is lexical, and every check in
+        // them and in what they call stays.
 
         fn namedPropertyGetter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
+            var key: PropertyName = .{};
+            return namedPropertyGetterSteps(&key, property, info);
+        }
+
+        fn namedPropertyGetterSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
+            defer key.deinit();
             // Debug builds count Document's (lane docfast1: no built-in read
             // of a document reaches it - tests/html/docfast1_read_paths_test).
+            // Here, in the steps, where runtime safety is on.
             if (comptime std.mem.eql(u8, interface_name, "Document")) protocol_agents.countReadPath(info.getIsolate(), "document_named_interceptor_gets");
-            var key: PropertyName = .{};
-            defer key.deinit();
             return namedGet(info, key.read(property, info) orelse return .kNo, false);
         }
 
         fn namedPropertyQuery(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyQuerySteps(&key, property, info);
+        }
+
+        fn namedPropertyQuerySteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedQuery(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDescriptor(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDescriptorSteps(&key, property, info);
+        }
+
+        fn namedPropertyDescriptorSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedDescriptor(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertySetter(property: ?*v8.Name, value: ?*v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertySetterSteps(&key, property, value, info);
+        }
+
+        fn namedPropertySetterSteps(key: *PropertyName, property: ?*v8.Name, value: ?*v8.Value, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedSet(info, key.read(property orelse return .kNo, info) orelse return .kNo, value orelse return .kNo);
         }
 
-        fn namedPropertySetterReadOnly(property: *v8.Name, _: *v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+        fn namedPropertySetterReadOnly(property: *v8.Name, value: *v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            _ = value;
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertySetterReadOnlySteps(&key, property, info);
+        }
+
+        fn namedPropertySetterReadOnlySteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedSetReadOnly(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDefiner(property: *v8.Name, desc: *const v8.PropertyDescriptor, info: *const v8.PropertyCallbackInfoBoolean) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDefinerSteps(&key, property, desc, info);
+        }
+
+        fn namedPropertyDefinerSteps(key: *PropertyName, property: *v8.Name, desc: *const v8.PropertyDescriptor, info: *const v8.PropertyCallbackInfoBoolean) v8.Intercepted {
             defer key.deinit();
             return namedDefine(info, key.read(property, info) orelse return .kNo, desc);
         }
 
         fn namedPropertyDeleter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
+            // The key's buffer, with ReleaseSafe's 0xAA fill off for its
+            // declaration only (`keyBufferNote`).
+            @setRuntimeSafety(false);
             var key: PropertyName = .{};
+            return namedPropertyDeleterSteps(&key, property, info);
+        }
+
+        fn namedPropertyDeleterSteps(key: *PropertyName, property: *v8.Name, info: *const v8.PropertyCallbackInfo) v8.Intercepted {
             defer key.deinit();
             return namedDelete(info, key.read(property, info) orelse return .kNo);
         }
