@@ -1566,8 +1566,11 @@ fn takePendingEdit(element: *Instance) bool {
 /// that change ..., then: set entry's user validity to true; fire an event
 /// named change at the element, with the bubbles attribute initialized to
 /// true." A textarea commits the same way (its section: "any time the user
-/// commits the change"), as in every browser.
-fn commitUserEdit(entry: *Instance) void {
+/// commits the change"), as in every browser. Enter in an input commits
+/// through this too, before implicit submission (user_input.zig
+/// `defaultKeyDownAction`; GitHub #516): one commit, so the blur after it
+/// finds nothing pending.
+pub fn commitUserEdit(entry: *Instance) void {
     if (!form_associated.isInput(entry) and !form_associated.isTextArea(entry)) return;
     if (!takePendingEdit(entry)) return;
     // HTML focus update step 2.1: commit user validity before change.

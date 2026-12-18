@@ -43,6 +43,24 @@ pub const Reason = enum {
     /// another environment contended for, and the page was evicted
     /// (web_locks registry, `contend`). HTML's list names no reason for it.
     weblocks_contention,
+    // Why a top-level document could never be kept (lane bfh1, GitHub #534;
+    // [ruling bfh1-11]): reasons of HTML's own list of user-agent specific
+    // blocking reasons (specs/whatwg/html.md, "nrr-details-reason"), as
+    // Chrome reports them (content/browser/back_forward_cache/
+    // back_forward_cache_can_store_document_result.cc, NotRestoredReason-
+    // ToReportString, at 2a51551387: kRelatedActiveContentsExist,
+    // kHTTPMethodNotGET, kSchemeNotHTTPOrHTTPS). A traversal that skipped
+    // the cache for one of them said nothing before.
+    /// "The browsing context group of this Document had more than one
+    /// top-level browsing context": an opener, or another top-level page
+    /// in its group, could reach it.
+    non_trivial_browsing_context_group,
+    /// "The Document was created from an HTTP request whose method was not
+    /// `GET`."
+    request_method_not_get,
+    /// "The Document was created from a response whose URL's scheme was not
+    /// an HTTP(S) scheme."
+    response_scheme_not_http_or_https,
 
     /// The reason's string: "navigation-failure" for .navigation_failure.
     pub fn name(self: Reason) []const u8 {
@@ -61,6 +79,9 @@ pub const Reason = enum {
             .unload_listener => "unload-listener",
             .webtransport => "webtransport",
             .weblocks_contention => "weblocks-contention",
+            .non_trivial_browsing_context_group => "non-trivial-browsing-context-group",
+            .request_method_not_get => "request-method-not-get",
+            .response_scheme_not_http_or_https => "response-scheme-not-http-or-https",
         };
     }
 };
@@ -72,7 +93,10 @@ pub const BlockingDetails = struct {
     reasons: std.EnumSet(Reason) = .empty,
     /// The order of first recording ("append to a set").
     order: [std.meta.fieldNames(Reason).len]Reason = undefined,
-    len: usize = 0,
+    /// A byte: every Document holds this struct inline (document_state), and
+    /// a usize here grew it by 8 bytes once the reasons outnumbered 16
+    /// (tests/dom/nav2b7_document_state_size_test.zig pins the size).
+    len: u8 = 0,
 
     /// "Append details to document's bfcache blocking details": a reason
     /// already in the set is not appended again.

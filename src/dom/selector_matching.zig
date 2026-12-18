@@ -28,6 +28,8 @@ const NodeBase = @import("node_base.zig").NodeBase;
 const instance_bridge = @import("instance_bridge.zig");
 const element_data = @import("element_data.zig");
 const attribute_values = @import("attribute_values.zig");
+const attribute_names = @import("attribute_names.zig");
+const query_index = @import("query_index.zig");
 /// A reader's view of an element's data: its attributes' ids decode with its
 /// Browser's tables (lane nd2 batch 2). Passed by value.
 const ElementData = element_data.View;
@@ -89,6 +91,8 @@ pub fn querySelector(scope: *runtime.Instance, selectors: []const u8) Error!?*ru
     var nth_cache = NthIndexCache{ .allocator = scope.ctx.getAllocator() };
     defer nth_cache.deinit();
     matcher.nth_cache = &nth_cache;
+    var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
+    matcher.attribute_operands = &operands;
     const fast = FastPath.of(list);
     var first: ?*NodeBase = null;
     const Sink = struct {
@@ -98,6 +102,7 @@ pub fn querySelector(scope: *runtime.Instance, selectors: []const u8) Error!?*ru
         }
     };
     if (try forEachById(&matcher, scope_node, list, fast, &first, Sink.take)) return if (first) |node| instanceOf(node) else null;
+    if (try forEachByIndex(&matcher, scope_node, list, fast, &first, Sink.take)) return if (first) |node| instanceOf(node) else null;
     var walk = Walk.init(scope_node);
     while (walk.next()) |node| {
         if (matcher.matchesForQuery(node, list, fast)) return instanceOf(node);
@@ -117,6 +122,8 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
     var nth_cache = NthIndexCache{ .allocator = allocator };
     defer nth_cache.deinit();
     matcher.nth_cache = &nth_cache;
+    var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
+    matcher.attribute_operands = &operands;
     const fast = FastPath.of(list);
     const Sink = struct {
         list: *std.ArrayList(*NodeBase),
@@ -128,6 +135,7 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
     };
     const sink: Sink = .{ .list = out, .allocator = allocator };
     if (try forEachById(&matcher, scope_node, list, fast, &sink, Sink.take)) return;
+    if (try forEachByIndex(&matcher, scope_node, list, fast, &sink, Sink.take)) return;
     var walk = Walk.init(scope_node);
     while (walk.next()) |node| {
         if (matcher.matchesForQuery(node, list, fast)) try out.append(allocator, node);
@@ -144,6 +152,9 @@ pub fn matches(element: *runtime.Instance, selectors: []const u8) Error!bool {
     var parsed = try Selectors.get(matcher.document, element.ctx.getAllocator(), selectors);
     defer parsed.deinit();
     if (node.node_type != ELEMENT_NODE) return false;
+    // No attribute operands: for one element, looking each name and value
+    // up costs more than reading the element's few attributes as bytes
+    // (query.matches-attr read 6% more instructions with them).
     // Step 3: match against this, with scoping root this.
     return matcher.matchesList(.{ .node = node }, parsed.list());
 }
@@ -153,10 +164,12 @@ pub fn matches(element: *runtime.Instance, selectors: []const u8) Error!bool {
 /// Parsed through the document's cache.
 pub fn closest(element: *runtime.Instance, selectors: []const u8) Error!?*runtime.Instance {
     const node = instance_bridge.getNodeBase(element) orelse return closestGeneral(element, selectors);
-    const matcher = Matcher.initForQuery(node, element);
+    var matcher = Matcher.initForQuery(node, element);
     var parsed = try Selectors.get(matcher.document, element.ctx.getAllocator(), selectors);
     defer parsed.deinit();
     const list = parsed.list();
+    var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(element) };
+    matcher.attribute_operands = &operands;
     // Steps 3-4: "this's inclusive ancestors that are elements, in reverse
     // tree order".
     var current: ?*NodeBase = node;
@@ -299,6 +312,192 @@ fn forEachById(matcher: *const Matcher, scope_node: *NodeBase, list: *const Sele
     }
     return true;
 }
+
+/// The index path of querySelector and querySelectorAll (lane qperf1,
+/// GitHub #553, [rulings qperf1-4, qperf1-13] design B): a one-selector list
+/// whose subject compound has a class or an attribute selector in no
+/// namespace finds its candidates in the document's query index
+/// (dom.query_index) - the elements with that class, with an attribute of
+/// that name, or with that name and an exact value - instead of walking the
+/// document, and the full matcher tests each, so the answer is the general
+/// walk's (tests/dom/qperf1_query_index_test.zig compares them). The made
+/// list with the fewest elements is read; a requirement asked for the first
+/// time at a version is marked wanted, and one asked the second time is
+/// made, with the compound's other wanted ones, in one walk. Only the
+/// document's own tree: the scope's root is the Document (a shadow tree and
+/// a disconnected tree walk). False when the index path does not apply - no
+/// such selector, no made list (the first query of a requirement at a
+/// version walks) - and the caller walks. Not yet: a subject with only a
+/// tag name (no tag-name lists, GitHub #565), and a query after a mutation,
+/// which drops the index instead of updating it (GitHub #566).
+fn forEachByIndex(matcher: *const Matcher, scope_node: *NodeBase, list: *const SelectorList, fast: FastPath, context: anytype, comptime take: anytype) error{OutOfMemory}!bool {
+    if (list.selectors.len != 1) return false;
+    const complex = &list.selectors[0];
+    if (complex.is_relative) return false;
+    const document = matcher.document orelse return false;
+    const document_node = instance_bridge.getNodeBase(document) orelse return false;
+    if (rootOf(scope_node) != document_node) return false;
+    // Something to index by, before any look-up.
+    if (!IndexPlan.applies(&complex.compound, matcher)) return false;
+    const scope = runtime.BrowserScope.ofInstance(document);
+    // The requirements' ids first: a class operand's look-up can free a
+    // parked record, which the index must see before it is read
+    // (query_index.Slot.current drops it then).
+    var plan: IndexPlan = .{};
+    switch (plan.read(&complex.compound, matcher, scope)) {
+        .none => return false,
+        // A requirement no element has: nothing matches.
+        .nothing => return true,
+        .some => {},
+    }
+    const tree_ordered_map = @import("tree_ordered_map.zig");
+    const index = tree_ordered_map.queryIndex(document) orelse return false;
+    const candidates = plan.candidates(index, document_node, scope) orelse return false;
+    const whole = scope_node == document_node;
+    // An element's query tests each candidate for being inside it, a walk
+    // up the tree: past a few dozen candidates the walk of its own subtree
+    // is the cheaper answer.
+    if (!whole and candidates.count() > max_scoped_candidates) return false;
+    var it = candidates.iterator();
+    while (it.next()) |node| {
+        if (!whole and !isDescendant(node, scope_node)) continue;
+        if (matcher.matchesForQuery(node, list, fast) and !try take(context, node)) return true;
+    }
+    return true;
+}
+
+/// The most index candidates an element's query (not the document's) tests
+/// before it walks its own subtree instead.
+const max_scoped_candidates = 64;
+
+/// The subject compound's requirements the index answers (at most
+/// `query_index.max_keys`): each a list's key and, for an exact value every
+/// element compares identically, the value.
+const IndexPlan = struct {
+    requirements: [query_index.max_keys]Requirement = undefined,
+    len: usize = 0,
+
+    const Requirement = struct {
+        key: query_index.Key,
+        /// An exact value of the one name `key` names.
+        value: ?attribute_values.ValueId = null,
+    };
+
+    const Read = enum { none, nothing, some };
+
+    /// Whether the compound has a requirement the index can answer.
+    fn applies(compound: *const CompoundSelector, matcher: *const Matcher) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .Class => if (!matcher.quirks) return true,
+            .Attribute => |*attribute| if (attribute.namespace == .none) return true,
+            else => {},
+        };
+        return false;
+    }
+
+    /// Reads the compound's requirements as ids: `.nothing` when one names a
+    /// class, a name or a value no element has (nothing matches), `.none`
+    /// when none applies.
+    fn read(self: *IndexPlan, compound: *const CompoundSelector, matcher: *const Matcher, scope: *runtime.BrowserScope) Read {
+        for (compound.simple_selectors) |*simple| {
+            if (self.len == self.requirements.len) break;
+            const requirement: Requirement = switch (simple.*) {
+                .Class => |*class| blk: {
+                    if (matcher.quirks) continue;
+                    // No table: no element has a class.
+                    const table = attribute_values.classTable(scope) orelse return .nothing;
+                    // The class matcher's own operand (null: a name kept as
+                    // bytes, which the index does not key).
+                    const token = matcher.classOperand(table, class) orelse continue;
+                    if (token == .empty) return .nothing;
+                    break :blk .{ .key = .class(token) };
+                },
+                .Attribute => |*attribute| blk: {
+                    if (attribute.namespace != .none) continue;
+                    const cased = attribute.lower_name.ptr != attribute.name.ptr;
+                    const written = attribute_names.find(scope, null, null, attribute.name);
+                    const lower = if (cased) attribute_names.find(scope, null, null, attribute.lower_name) else written;
+                    if (!cased or !matcher.html_document) {
+                        // One name for every element.
+                        const name = (if (cased and matcher.html_document) lower else written) orelse return .nothing;
+                        if (exactValue(attribute, matcher)) |bytes| {
+                            const value = valueIdOf(scope, bytes) orelse return .nothing;
+                            break :blk .{ .key = .name(name, name), .value = value };
+                        }
+                        break :blk .{ .key = .name(name, name) };
+                    }
+                    // Lowercase for HTML elements, as written for the rest.
+                    const first = lower orelse written orelse return .nothing;
+                    break :blk .{ .key = .name(first, written orelse first) };
+                },
+                else => continue,
+            };
+            self.add(requirement);
+        }
+        return if (self.len == 0) .none else .some;
+    }
+
+    /// Adds `requirement`; a second one with the same key keeps the one with
+    /// an exact value.
+    fn add(self: *IndexPlan, requirement: Requirement) void {
+        for (self.requirements[0..self.len]) |*held| {
+            if (!std.meta.eql(held.key, requirement.key)) continue;
+            if (held.value == null) held.value = requirement.value;
+            return;
+        }
+        self.requirements[self.len] = requirement;
+        self.len += 1;
+    }
+
+    /// The smallest made requirement's candidates - after making, in one
+    /// walk, every requirement asked for the second time at this version
+    /// (the rest are marked wanted) - or null when none is made.
+    fn candidates(self: *const IndexPlan, index: *query_index.Index, root: *NodeBase, scope: *runtime.BrowserScope) ?query_index.Candidates {
+        const requirements = self.requirements[0..self.len];
+        var to_make: [query_index.max_keys]query_index.Key = undefined;
+        var count: usize = 0;
+        for (requirements) |requirement| {
+            if (index.list(requirement.key) != null) continue;
+            if (index.want(requirement.key)) {
+                to_make[count] = requirement.key;
+                count += 1;
+            }
+        }
+        // No memory: those stay wanted and the made ones are read.
+        if (count > 0) index.make(to_make[0..count], root, scope) catch {};
+        var best: ?query_index.Candidates = null;
+        for (requirements) |requirement| {
+            const nodes = index.list(requirement.key) orelse continue;
+            const these: query_index.Candidates = if (requirement.value) |value|
+                index.withValue(requirement.key, @fromBackingInt(requirement.key.first), value, scope) orelse .{ .nodes = nodes }
+            else
+                .{ .nodes = nodes };
+            if (best == null or these.count() < best.?.count()) best = these;
+        }
+        return best;
+    }
+
+    /// An exact value every element compares identically - so its value id
+    /// names exactly the elements with it: no `i`, and not one of HTML's
+    /// case-insensitive values in an HTML document.
+    fn exactValue(attribute: *const AttributeSelector, matcher: *const Matcher) ?[]const u8 {
+        const value = switch (attribute.matcher) {
+            .Exact => |m| m.value,
+            else => return null,
+        };
+        return switch (attribute.case) {
+            .insensitive => null,
+            .sensitive => value,
+            .default => if (attribute.html_case_insensitive_value and matcher.html_document) null else value,
+        };
+    }
+
+    fn valueIdOf(scope: *runtime.BrowserScope, value: []const u8) ?attribute_values.ValueId {
+        if (value.len == 0) return .empty;
+        const table = attribute_values.tableOf(scope) orelse return null;
+        return table.find(value);
+    }
+};
 
 /// Whether `node` is a descendant of `ancestor` (not `ancestor` itself).
 fn isDescendant(node: *NodeBase, ancestor: *NodeBase) bool {
@@ -805,7 +1004,7 @@ fn rootOf(node: *NodeBase) *NodeBase {
 pub const SelectKind = enum { none, drop_down, list_box };
 
 pub fn selectKindOf(data: ElementData) SelectKind {
-    if (!std.mem.eql(u8, data.localName(), "select") or !namespaceIs(data, html_namespace)) return .none;
+    if (!std.mem.eql(u8, data.localName(), "select") or !isHtml(data)) return .none;
     if (data.findAttribute(null, "multiple") != null) return .list_box;
     if (data.findAttribute(null, "size")) |size| {
         const n = std.fmt.parseInt(u32, std.mem.trim(u8, size.value, " \t\n\r\x0c"), 10) catch 0;
@@ -825,6 +1024,70 @@ pub fn parse(allocator: std.mem.Allocator, selectors: []const u8) Error!Selector
 // ============================================================================
 // Tree walking
 // ============================================================================
+
+/// One query's attribute operands (lane qperf1, GitHub #553): for an
+/// attribute selector in no namespace, the attribute name id each of its two
+/// names has in the query's Browser (attribute_names.find) - the name as
+/// written, and the lowercase one an HTML element in an HTML document
+/// compares - and, for an exact value, the value's id (attribute_values
+/// Table.find). Looked up when the query first meets the selector, with no
+/// record made and no reference taken: matching runs no script, so no
+/// attribute of the Browser changes while the query runs, and a name or a
+/// value no record has is no attribute's. An element's attributes are then
+/// compared as ids, where each entry's name was decoded and compared as
+/// bytes - a third of `querySelector('[data-testid="card-37"]')`'s
+/// instructions. Blink compares an attribute's QualifiedName and its
+/// AtomicString value the same way, by pointer (selector_query.cc
+/// MatchCompound, attribute_item.Matches and AttributeValueMatchesExact);
+/// WebKit's compiled checker compares the same pointers; Gecko compares its
+/// atoms (dom_apis.rs query_selector_single_query, attr_matches).
+///
+/// Per query, on the stack: nothing outlives it, and the selector - which
+/// may be the document's cached one - is not written.
+const AttributeOperands = struct {
+    /// The Browser of the query's scope: an element of another Browser (none
+    /// in one tree) is matched by bytes.
+    scope: *runtime.BrowserScope,
+    len: usize = 0,
+    entries: [capacity]Entry = undefined,
+
+    /// A selector with more attribute selectors than this matches the rest
+    /// by bytes. Small: in ReleaseSafe the table is filled on every query,
+    /// matches() and closest() included.
+    const capacity = 8;
+
+    const Entry = struct {
+        selector: *const AttributeSelector,
+        /// [0]: the name as written; [1]: its ASCII lowercase. Null when no
+        /// attribute of the Browser has that name.
+        names: [2]?attribute_names.NameId,
+        /// An exact value's id; null when no attribute of the Browser has
+        /// that value. Read only when `exact`.
+        value: ?attribute_values.ValueId,
+        exact: bool,
+    };
+
+    /// `attribute`'s operands in `scope`, looked up on first use; null when
+    /// the element is another Browser's or the table is full.
+    fn of(self: *AttributeOperands, attribute: *const AttributeSelector, scope: *runtime.BrowserScope) ?*const Entry {
+        if (scope != self.scope) return null;
+        for (self.entries[0..self.len]) |*entry| {
+            if (entry.selector == attribute) return entry;
+        }
+        if (self.len == capacity) return null;
+        const written = attribute_names.find(self.scope, null, null, attribute.name);
+        const lower = if (attribute.lower_name.ptr == attribute.name.ptr) written else attribute_names.find(self.scope, null, null, attribute.lower_name);
+        const value: ?attribute_values.ValueId = switch (attribute.matcher) {
+            .Exact => |m| if (m.value.len == 0)
+                .empty
+            else if (attribute_values.tableOf(self.scope)) |table| table.find(m.value) else null,
+            else => null,
+        };
+        self.entries[self.len] = .{ .selector = attribute, .names = .{ written, lower }, .value = value, .exact = attribute.matcher == .Exact };
+        self.len += 1;
+        return &self.entries[self.len - 1];
+    }
+};
 
 /// The element descendants of a root, in tree order (not into shadow trees
 /// or template contents, which are not children).
@@ -987,6 +1250,13 @@ fn nextElementSibling(node: *NodeBase) ?*NodeBase {
     return null;
 }
 
+/// Whether the element is in the HTML namespace: its name record's
+/// namespace (element_name.namespaceOf), one byte compared where the URI's
+/// 28 were on every element a cased type or attribute selector met.
+inline fn isHtml(data: ElementData) bool {
+    return data.name.isHtml();
+}
+
 fn namespaceIs(data: ElementData, ns: []const u8) bool {
     const own = data.namespaceSlice() orelse return false;
     return std.mem.eql(u8, own, ns);
@@ -1043,6 +1313,10 @@ const Matcher = struct {
     /// The query's child indices (querySelector and querySelectorAll; null
     /// for matches() and closest(), which look at one element).
     nth_cache: ?*NthIndexCache = null,
+    /// The query's attribute operands (`AttributeOperands`; null for the
+    /// style engine's matching and the general paths): attribute selectors
+    /// in no namespace match by name and value ids.
+    attribute_operands: ?*AttributeOperands = null,
     /// The style engine's matching (`StyleMatcher`): the pseudo-element the
     /// subject compound must name - null for the element itself - and where
     /// the per-element dynamic state a match read is recorded.
@@ -1095,7 +1369,10 @@ const Matcher = struct {
     fn matchesForQuery(self: *const Matcher, node: *NodeBase, list: *const SelectorList, fast: FastPath) bool {
         return switch (fast) {
             .none => self.matchesList(.{ .node = node }, list),
-            .filtered => |filter| self.passesFilter(node, filter) and self.matchesList(.{ .node = node }, list),
+            // The subject filter rejects most elements: inline, with the
+            // element's data read once for it and the subject compound.
+            .filtered => |filter| if (dataOf(node)) |data| self.passesFilter(data, filter) and
+                self.matchesFiltered(node, &list.selectors[0], data) else false,
             .all => true,
             .tag => |tag| if (dataOf(node)) |data| self.matchesType(data, tag.name, tag.lower_name, .any) else false,
             .class => |name| if (dataOf(node)) |data| self.hasClass(data, name) else false,
@@ -1108,13 +1385,22 @@ const Matcher = struct {
     /// ID selector: an element failing it fails the selector, so it is
     /// rejected without the full matcher (WebKit's SelectorDataList does the
     /// same with the rightmost compound).
-    fn passesFilter(self: *const Matcher, node: *NodeBase, filter: SubjectFilter) bool {
-        const data = dataOf(node) orelse return false;
+    inline fn passesFilter(self: *const Matcher, data: ElementData, filter: SubjectFilter) bool {
         return switch (filter) {
             .tag => |tag| self.matchesType(data, tag.name, tag.lower_name, .any),
             .class => |name| self.hasClass(data, name),
             .id => |id| self.idIs(data, id),
         };
+    }
+
+    /// `.filtered`, once the subject filter passed: the one complex selector,
+    /// with the element's data the filter read (`matchesComplex` read it
+    /// again).
+    fn matchesFiltered(self: *const Matcher, node: *NodeBase, complex: *const ComplexSelector, data: ElementData) bool {
+        const subject: Subject = .{ .node = node };
+        if (!self.matchesCompoundData(subject, &complex.compound, data)) return false;
+        if (complex.combinators.len == 0 and !complex.is_relative) return true;
+        return self.matchCombinators(complex, 0, subject) == .matched;
     }
 
     /// "Match a selector against an element": any complex selector of the
@@ -1260,6 +1546,14 @@ const Matcher = struct {
         if (compound.simple_selectors.len == 1 and compound.simple_selectors[0] == .Universal and
             compound.simple_selectors[0].Universal.namespace == .any) return true;
         const data = dataOf(subject.node) orelse return false;
+        return self.matchesCompoundData(subject, compound, data);
+    }
+
+    /// `matchesCompound` for an element whose data the caller read. Inline:
+    /// every compound of every complex selector comes through here, :has()'s
+    /// and :is()'s included, and the call cost them 1-4% of their
+    /// instructions.
+    inline fn matchesCompoundData(self: *const Matcher, subject: Subject, compound: *const CompoundSelector, data: ElementData) bool {
         for (compound.simple_selectors) |*simple| {
             if (!self.matchesSimple(subject.node, data, simple)) return false;
         }
@@ -1378,7 +1672,7 @@ const Matcher = struct {
         const local = data.localName();
         // A name written in lowercase is both forms: no namespace test.
         if (lower_name.ptr == name.ptr) return std.mem.eql(u8, local, name);
-        const wanted = if (self.html_document and namespaceIs(data, html_namespace)) lower_name else name;
+        const wanted = if (self.html_document and isHtml(data)) lower_name else name;
         return std.mem.eql(u8, local, wanted);
     }
 
@@ -1505,13 +1799,18 @@ const Matcher = struct {
         // the name only when the selector's name has upper case, and the
         // value only for HTML's list without a modifier: read it then.
         const name_cased = attribute.lower_name.ptr != attribute.name.ptr;
-        const name_html = name_cased and self.html_document and namespaceIs(data, html_namespace);
+        const name_html = name_cased and self.html_document and isHtml(data);
         const wanted = if (name_html) attribute.lower_name else attribute.name;
         if (attribute.namespace == .none) {
+            // A query compares the element's attributes as ids
+            // (`AttributeOperands`), with the bytes below as its answer.
+            if (self.attribute_operands) |operands| {
+                if (operands.of(attribute, data.scope)) |found| return self.matchesAttributeByIds(data, attribute, found, name_html);
+            }
             // At most one attribute in no namespace has the name.
             const entry = data.findAttribute(null, wanted) orelse return false;
             const value_html = name_html or (attribute.html_case_insensitive_value and attribute.case == .default and
-                self.html_document and namespaceIs(data, html_namespace));
+                self.html_document and isHtml(data));
             return matchesValue(attribute, &entry, value_html);
         }
         var it = data.attributeIterator();
@@ -1520,21 +1819,45 @@ const Matcher = struct {
             if (!std.mem.eql(u8, entry.local_name, wanted)) continue;
             // The value's case rule, read only for an attribute that is there.
             const value_html = name_html or (attribute.html_case_insensitive_value and attribute.case == .default and
-                self.html_document and namespaceIs(data, html_namespace));
+                self.html_document and isHtml(data));
             if (matchesValue(attribute, &entry, value_html)) return true;
         }
         return false;
+    }
+
+    /// `matchesAttribute` for an attribute selector in no namespace, by the
+    /// query's operands: the entry whose name id is the wanted name's (at
+    /// most one attribute in no namespace has it), then an exact value
+    /// matched case-sensitively by its value id - one record per value in a
+    /// Browser, so equal ids are equal bytes - and any other value test over
+    /// the value's bytes, as `matchesValue` tests them.
+    fn matchesAttributeByIds(self: *const Matcher, data: ElementData, attribute: *const AttributeSelector, operands: *const AttributeOperands.Entry, name_html: bool) bool {
+        const name = operands.names[@intFromBool(name_html)] orelse return false;
+        const index = data.indexOfNameId(name) orelse return false;
+        const value_html = name_html or (attribute.html_case_insensitive_value and attribute.case == .default and
+            self.html_document and isHtml(data));
+        if (operands.exact and !valueIsInsensitive(attribute, value_html, null)) {
+            const wanted = operands.value orelse return false;
+            return data.valueIdAt(index) == wanted;
+        }
+        const entry: AttributeEntry = .{
+            .namespace_uri = null,
+            .prefix = null,
+            .local_name = if (name_html) attribute.lower_name else attribute.name,
+            .value = data.valueAt(index) orelse return false,
+        };
+        return matchesValue(attribute, &entry, value_html);
     }
 
     /// CSS Namespaces 3 section 6: a named prefix constrains the attribute's
     /// expanded name. This path is entered only by the new resolved-URI arm.
     fn matchesNamespacedAttribute(self: *const Matcher, data: ElementData, attribute: *const AttributeSelector, uri: []const u8) bool {
         const name_cased = attribute.lower_name.ptr != attribute.name.ptr;
-        const name_html = name_cased and self.html_document and namespaceIs(data, html_namespace);
+        const name_html = name_cased and self.html_document and isHtml(data);
         const wanted = if (name_html) attribute.lower_name else attribute.name;
         const entry = data.findAttribute(if (uri.len == 0) null else uri, wanted) orelse return false;
         const value_html = name_html or (attribute.html_case_insensitive_value and attribute.case == .default and
-            self.html_document and namespaceIs(data, html_namespace));
+            self.html_document and isHtml(data));
         return matchesValue(attribute, &entry, value_html);
     }
 
@@ -1764,11 +2087,7 @@ const Matcher = struct {
 /// one, an attribute (in no namespace) on HTML's list of an HTML element in
 /// an HTML document compares ASCII case-insensitively.
 fn matchesValue(attribute: *const AttributeSelector, entry: *const AttributeEntry, html: bool) bool {
-    const insensitive = switch (attribute.case) {
-        .insensitive => true,
-        .sensitive => false,
-        .default => attribute.html_case_insensitive_value and html and entry.namespace_uri == null,
-    };
+    const insensitive = valueIsInsensitive(attribute, html, entry.namespace_uri);
     const value = entry.value;
     return switch (attribute.matcher) {
         .Presence => true,
@@ -1790,6 +2109,18 @@ fn matchesValue(attribute: *const AttributeSelector, entry: *const AttributeEntr
         // [att|=val]: exactly val, or val immediately followed by "-".
         .DashMatch => |m| eql(value, m.value, insensitive) or
             (value.len > m.value.len and value[m.value.len] == '-' and eql(value[0..m.value.len], m.value, insensitive)),
+    };
+}
+
+/// Whether the attribute selector's value matches ASCII case-insensitively:
+/// its `i` modifier, or - with no modifier - HTML 4.16.2's list of
+/// attributes whose values an HTML element in an HTML document (`html`)
+/// compares that way, for an attribute in no namespace.
+fn valueIsInsensitive(attribute: *const AttributeSelector, html: bool, namespace_uri: ?[]const u8) bool {
+    return switch (attribute.case) {
+        .insensitive => true,
+        .sensitive => false,
+        .default => attribute.html_case_insensitive_value and html and namespace_uri == null,
     };
 }
 
@@ -2019,7 +2350,7 @@ pub fn languageOf(start: *NodeBase) []const u8 {
         if (node.node_type == ELEMENT_NODE) {
             if (dataOf(node)) |data| {
                 if (element_data.getAttributeByNamespaceAndLocalName(data, xml_namespace, "lang")) |attr| return attr.value;
-                if (namespaceIs(data, html_namespace) or namespaceIs(data, svg_namespace)) {
+                if (isHtml(data) or namespaceIs(data, svg_namespace)) {
                     if (element_data.getAttributeByNamespaceAndLocalName(data, null, "lang")) |attr| return attr.value;
                 }
             }

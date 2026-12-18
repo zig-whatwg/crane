@@ -20,6 +20,13 @@ fn expectClean(text: []const u8) !void {
     }
 }
 
+test "releases publish to crane-casa/crane, the organization's name since 2026-12-17" {
+    // The release tool's `gh release` calls, every release body's links and the
+    // installer line all read this slug: github.com/zig-whatwg only redirects
+    // here, and only until another account takes that name.
+    try testing.expectEqualStrings("crane-casa/crane", notes.repo_slug);
+}
+
 test "the per-target summary says the floor, system libraries and how the binary was smoke-tested, with no host" {
     const a = testing.allocator;
     const native = try notes.summaryLine(a, false, "glibc 2.31+", .native);
@@ -93,7 +100,7 @@ test "NOTES.md names the commit, the assets with their summaries and the build t
     }, "5:14 AM ET 2026-12-01");
     defer a.free(text);
     try testing.expectStringStartsWith(text,
-        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-nightly-2026-12-01](https://github.com/zig-whatwg/crane/releases/tag/libcrane-nightly-2026-12-01) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
+        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-nightly-2026-12-01](https://github.com/crane-casa/crane/releases/tag/libcrane-nightly-2026-12-01) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
         \\
         \\Automated nightly build of `main` at `abc123def` (abc123def0000000000000000000000000000000). Not a release: releases are the `vX.Y.Z` tags, which the one-line installer installs by default.
         \\
@@ -118,7 +125,7 @@ test "the library's NOTES.md opens with a link back to the program's release ([r
     }, "5:14 AM ET 2026-12-08");
     defer a.free(text);
     try testing.expectStringStartsWith(text,
-        \\**Looking for the `crane-nightly` program?** It is its own release: [nightly-2026-12-08](https://github.com/zig-whatwg/crane/releases/tag/nightly-2026-12-08).
+        \\**Looking for the `crane-nightly` program?** It is its own release: [nightly-2026-12-08](https://github.com/crane-casa/crane/releases/tag/nightly-2026-12-08).
         \\
         \\Automated nightly build of Crane's C ABI library
     );
@@ -133,7 +140,7 @@ test "NOTES.md says how to install the nightly beside a release: the one-line in
     defer a.free(text);
     for ([_][]const u8{
         // The installer, pinned to this nightly.
-        "curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version nightly-2026-12-03",
+        "curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --version nightly-2026-12-03",
         // By hand: the binary is crane-nightly, linked onto PATH.
         "tar -xzf crane-nightly-2026-12-03-<target>.tar.gz",
         "ln -sf \"$PWD/crane-nightly-2026-12-03-<target>/bin/crane-nightly\" ~/.local/bin/crane-nightly",
@@ -189,13 +196,13 @@ test "a release's NOTES.md: Crane <version> from its tag, the crane program, the
     }, "5:14 AM ET 2026-12-15");
     defer a.free(text);
     try testing.expectStringStartsWith(text,
-        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-v9.8.7](https://github.com/zig-whatwg/crane/releases/tag/libcrane-v9.8.7) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
+        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-v9.8.7](https://github.com/crane-casa/crane/releases/tag/libcrane-v9.8.7) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
         \\
         \\Crane 9.8.7, built from the tag `v9.8.7` at `abc123def` (abc123def0000000000000000000000000000000).
         \\
     );
     for ([_][]const u8{
-        "curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version v9.8.7",
+        "curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash -s -- --version v9.8.7",
         "tar -xzf crane-v9.8.7-<target>.tar.gz",
         "ln -sf \"$PWD/crane-v9.8.7-<target>/bin/crane\" ~/.local/bin/crane",
         "crane --version",
@@ -223,7 +230,7 @@ test "a release's library NOTES.md links the crane program's release and says no
     }, "5:14 AM ET 2026-12-15");
     defer a.free(text);
     try testing.expectStringStartsWith(text,
-        \\**Looking for the `crane` program?** It is its own release: [v9.8.7](https://github.com/zig-whatwg/crane/releases/tag/v9.8.7).
+        \\**Looking for the `crane` program?** It is its own release: [v9.8.7](https://github.com/crane-casa/crane/releases/tag/v9.8.7).
         \\
         \\Crane 9.8.7's C ABI library, built from the tag `v9.8.7` at `abc123def` (abc123def0000000000000000000000000000000).
     );

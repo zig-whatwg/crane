@@ -61,7 +61,10 @@ fn collect(browser: *browser_mod.Browser) !void {
 }
 
 fn hostPageReplacedTwice() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    // No back/forward cache: this test's premise is a host page that is
+    // destroyed when it is navigated away from (since GitHub #534 a host
+    // page is kept as a popup's is - [ruling bfh1-16]).
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .back_forward_cache_size = 0 });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
@@ -96,7 +99,10 @@ fn realmCount(browser: *browser_mod.Browser) !usize {
 }
 
 fn hostPageNavigatedOften() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    // No back/forward cache: this test's premise is a host page that is
+    // destroyed when it is navigated away from (since GitHub #534 a host
+    // page is kept as a popup's is - [ruling bfh1-16]).
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .back_forward_cache_size = 0 });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;

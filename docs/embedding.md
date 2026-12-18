@@ -38,6 +38,19 @@ defer result.deinit();
 
 The C ABI ([`include/crane.h`](../include/crane.h)) is thread-safe: every call blocks until the Browser's thread answers, and each options struct begins with `struct_size`.
 
+### The back/forward cache
+
+A Browser keeps up to 8 pages its tabs left, for 600 s, so that going back shows one again without loading it (Firefox's cap, Blink's time to live). Under memory pressure it gives them back: all of them at the OS's critical level, all but the newest 3 at its warning, and it keeps no more than that until the level drops - the level the platform reads (macOS's memory-pressure source; on Linux, `/proc/meminfo` and the process's cgroup) or a CDP client simulates (`Memory.simulatePressureNotification`). An embedder that never goes back - a crawler, a page dump - can turn the cache off, or size it:
+
+```zig
+var browser = try crane.Browser.create(allocator, .{
+    .back_forward_cache_size = 0, // none kept (Chrome's --disable-back-forward-cache); default 8
+    .back_forward_cache_ttl_seconds = 60, // default 600
+});
+```
+
+From C, `crane_browser_options_t` has `disable_back_forward_cache`, `back_forward_cache_size` and `back_forward_cache_ttl_seconds` (0: the defaults), as Android WebView's `setBackForwardCacheEnabled` and `BackForwardCacheSettings`.
+
 ## Embedding Crane from C
 
 The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane compiles in - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](../include/crane.h)):

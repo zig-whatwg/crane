@@ -1036,10 +1036,13 @@ pub const Browser = struct {
         // Destroy current context if any
         var replaced_tab: ?TabId = null;
         if (self.current_context) |old_ctx| {
-            // The pages the back/forward cache keeps were opened from this
-            // page: they leave while its realm - their realms' parent - and
-            // the loop still live.
-            @import("back_forward_cache.zig").evictAllIn(self.scope);
+            // The pages the back/forward cache keeps for the page that ends
+            // leave with it, first (Context.deinit evicts its own
+            // traversable's), and so do those of every popup it opened, whose
+            // realms descend from its realm (`evictPagesOpenedFrom`); another
+            // tab's stay restorable (lane bfh1, GitHub #534: a host page's own
+            // pages are cached too now).
+            if (old_ctx.browsing_context) |old_bc| self.evictPagesOpenedFrom(old_bc);
             // HTML "close a top-level traversable" for the page the fresh one
             // replaces - its tab closes - before it is destroyed: beforeunload
             // (checking if unloading is canceled), then pagehide and unload,
@@ -2018,9 +2021,11 @@ pub const Browser = struct {
     /// its last tab - it is a browser context, which a client may open a tab
     /// in again (chrome-devtools-mcp never disposes its isolated contexts) -
     /// so it gives that memory back the way the OS's critical memory pressure
-    /// has it given back (`notifyMemoryPressure`, platform_events.zig): a
-    /// full collection at the loop's next task, then the heap's relief and
-    /// the allocator's release. Without it, the closed pages stayed until
+    /// has it given back (platform_events.zig `releaseMemory`): a full
+    /// collection at the loop's next task, then the heap's relief and the
+    /// allocator's release - with no memory-pressure level, which would keep
+    /// the Browser's back/forward cache down for the tabs it opens next
+    /// (GitHub #590). Without it, the closed pages stayed until
     /// V8's memory reducer collected them, 30 s after their contexts were
     /// disposed (GH #138: 87 MB of five closed pages' heap until then). A tab
     /// closed while others stay open is left to the engine's own pacing, as
@@ -2028,7 +2033,8 @@ pub const Browser = struct {
     fn releaseIfNoTabLeft(self: *Browser) void {
         var first: [1]u64 = undefined;
         if (self.traversableIds(&first) != 0) return;
-        self.notifyMemoryPressure(.critical);
+        const events = @import("platform_events.zig").of(self.scope) orelse return;
+        events.releaseMemory();
     }
 
     /// Release tab `tab`'s navigations held before their fetch (CDP
@@ -2462,14 +2468,43 @@ pub const Browser = struct {
         return @import("dom").auxiliary_navigables.definitelyClose(window, prompt);
     }
 
+    /// The back/forward cache's pages of every traversable `ending` opened -
+    /// its popups, and theirs - leave now, while `ending`'s realm and the
+    /// loop live: each one's realm descends from `ending`'s (a popup's first
+    /// realm is made with its creator's as its parent, every later one with
+    /// the one before it), and a realm ends before its parent. Another tab's
+    /// pages, and the popups another page opened, stay (lane bfh1, GitHub
+    /// #534; bfb_cache_test "the page that opened a popup ending evicts its
+    /// cached pages first").
+    fn evictPagesOpenedFrom(self: *Browser, ending: *html_mod.BrowsingContext) void {
+        const cache = self.scope.existing(@import("back_forward_cache.zig").BackForwardCache) orelse return;
+        const navigables = @import("dom").browser_state.existingNavigablesIn(self.scope) orelse return;
+        for (navigables.contexts()) |bc| {
+            if (bc == ending or bc.parent != null) continue;
+            // The opener chain, bounded: an opener is set as a context is
+            // made, so it never loops; the bound is a guard.
+            var opener = bc.opener;
+            var depth: usize = 0;
+            while (opener) |o| : ({
+                opener = o.opener;
+                depth += 1;
+            }) {
+                if (depth == 64) break;
+                if (o != ending) continue;
+                cache.evictTraversable(@ptrCast(bc));
+                break;
+            }
+        }
+    }
+
     /// "Destroy a top-level traversable" for a page the host made, once it
     /// is unloaded: its realm ended (Context.deinit), its fetches let go.
     fn endHostPage(self: *Browser, ctx: *Context) void {
-        // The pages the back/forward cache keeps leave first, while their
-        // realms' parents and the loop live - the Browser's, all of them, as
-        // Browser.navigate does (a cached page's realm may be a child of the
-        // page that ends).
-        @import("back_forward_cache.zig").evictAllIn(self.scope);
+        // The page's own cached pages leave with it (Context.deinit evicts
+        // its traversable's, first), and so do those of every popup it
+        // opened (`evictPagesOpenedFrom`); another tab's stay restorable
+        // (lane bfh1, GitHub #534).
+        if (ctx.browsing_context) |bc| self.evictPagesOpenedFrom(bc);
         if (self.current_context == ctx) {
             self.current_context = null;
         } else for (self.tabs.items, 0..) |tab, i| {
@@ -2679,7 +2714,11 @@ pub const Browser = struct {
     /// handed to the EventSink the platform's observers post through
     /// (platform_events.zig) - so it is answered exactly as the OS's is: at
     /// `.critical` by tasks of the window's loop and of every running
-    /// worker's, at `.warning` and `.normal` by nothing. Chrome's embedders
+    /// worker's, at `.warning` and `.normal` by nothing but the Browser's
+    /// back/forward cache, which keeps the level until the next one (GitHub
+    /// #590: none kept while critical, 3 at a warning; back_forward_cache.zig
+    /// `moderate_pressure_size`) - an embedder that raised it lowers it
+    /// with `.normal`. Chrome's embedders
     /// call base::MemoryPressureListener::NotifyMemoryPressure, which is the
     /// path its own monitor takes (base/memory/memory_pressure_listener.cc,
     /// Chromium 157.0.8103.78). Any thread, while the Browser lives; nothing

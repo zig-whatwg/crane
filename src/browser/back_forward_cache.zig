@@ -30,6 +30,12 @@
 //! opener's realm, which would end them otherwise - and before the loop goes
 //! (the lesson "A step deferred to a loop dies with the loop").
 //!
+//! Memory pressure gives pages back (GitHub #590, [ruling bfm1-1]): the
+//! cache keeps the Browser's last memory-pressure level - the platform's
+//! `memory_pressure` event, or an embedder's or a remote end's
+//! (Browser.notifyMemoryPressure) - and holds itself below a cap while the
+//! level lasts (`pressureChanged`, `moderate_pressure_size`).
+//!
 //! This module installs dom.bfcache's Cache (`installHooks`, at process
 //! start); the navigation code reaches it only through dom.bfcache.
 const std = @import("std");
@@ -71,11 +77,52 @@ pub const default_size: usize = 8;
 /// The default time a page stays in the cache, in seconds (BrowserConfig).
 pub const default_ttl_seconds: u64 = 600;
 
+/// How many pages a Browser keeps while its memory pressure is at the
+/// platform's `warning` level (Chrome's moderate): 3, or its configured size
+/// when that is smaller. At `critical` it keeps none; at `normal`, its size.
+/// HTML leaves the cache to the user agent; golden rule 2, [ruling bfm1-1],
+/// read 2026-12-17:
+/// - Chrome holds its cache at a pressure target while the level lasts:
+///   moderate 3 for a visible tab and 1 for a hidden one, critical 0, pruned
+///   when the level changes and lifted when it drops (chromium 4548f8fffaaf,
+///   content/browser/back_forward_cache/back_forward_cache_impl.cc
+///   GetConfiguredPressureLimit, GetTargetCacheSize, OnReleaseMemory;
+///   stateful memory pressure, base/memory_coordinator/
+///   memory_coordinator_features.cc kStatefulMemoryPressure, on by default
+///   on Windows, macOS and Linux). Memory.simulatePressureNotification sets
+///   that level too (base/memory_coordinator/memory_pressure_source.cc).
+/// - WebKit empties its cache at critical pressure and keeps nothing while
+///   it lasts (WebKit a1929a7c61ef, Source/WebCore/page/MemoryRelease.cpp
+///   releaseCriticalMemory: pruneToSizeNow(0); Source/WebCore/history/
+///   BackForwardCache.cpp canCache: not while isUnderMemoryPressure(),
+///   which Source/WTF/wtf/MemoryPressureHandler.h makes critical only); a
+///   warning prunes nothing.
+/// - Firefox evicts every cached page at each low-memory notification
+///   (firefox cd555a874a30, docshell/shistory/nsSHistory.cpp
+///   nsSHistoryObserver::Observe "memory-pressure" ->
+///   GloballyEvictAllDocumentViewers), which it sends at critical pressure
+///   and again at every polling interval while it lasts
+///   (xpcom/base/AvailableMemoryWatcherMac.cpp); a warning prunes nothing.
+/// All three keep the cache down while critical pressure lasts, so Crane
+/// keeps the level as state rather than pruning once: the platform's
+/// observers post a level only when it changes, and a single prune would
+/// let the cache fill again under the same pressure. At a warning only
+/// Chrome prunes; Crane does too (GitHub #590), to Chrome's figure for a
+/// visible tab - a headless Crane's tabs are visible, and its cache is one
+/// per Browser, so 3 for the Browser is at most what Chrome keeps for one
+/// visible tab (and the reach of Firefox's per-tab VIEWER_WINDOW, 3 entries
+/// around the current one).
+pub const moderate_pressure_size: usize = 3;
+
 /// A Browser's cache: a supplement of its scope (runtime.BrowserScope.of).
 pub const BackForwardCache = struct {
     allocator: Allocator,
     /// How many pages it keeps; 0 keeps none.
     size: usize = default_size,
+    /// The Browser's memory-pressure level, as last heard
+    /// (`pressureChanged`): while it is above normal the cache keeps fewer
+    /// pages than `size` (`effectiveSize`).
+    pressure: platform.MemoryPressureLevel = .normal,
     /// How long a page stays, in milliseconds.
     ttl_ms: u64 = default_ttl_seconds * std.time.ms_per_s,
     /// The pages, oldest first.
@@ -146,6 +193,17 @@ pub const BackForwardCache = struct {
         return self.entries.items.len;
     }
 
+    /// How many pages it keeps at the memory-pressure level it last heard:
+    /// its size, at most `moderate_pressure_size` at a warning, none while
+    /// critical.
+    pub fn effectiveSize(self: *const BackForwardCache) usize {
+        return switch (self.pressure) {
+            .normal => self.size,
+            .warning => @min(self.size, moderate_pressure_size),
+            .critical => 0,
+        };
+    }
+
     fn keptCount(self: *const BackForwardCache) usize {
         var n: usize = 0;
         for (self.entries.items) |entry| {
@@ -162,10 +220,11 @@ pub const BackForwardCache = struct {
     }
 
     /// Keep `page`, its tasks and timers suspended. The oldest pages beyond
-    /// `size` are queued for eviction. False when nothing was kept.
+    /// the size it keeps now (`effectiveSize`) are queued for eviction.
+    /// False when nothing was kept.
     pub fn store(self: *BackForwardCache, page: KeptPage) bool {
         const loop = self.loop orelse return false;
-        if (self.size == 0) return false;
+        if (self.effectiveSize() == 0) return false;
         {
             self.lockList();
             defer self.unlockList();
@@ -194,7 +253,7 @@ pub const BackForwardCache = struct {
             self.entries.appendAssumeCapacity(.{ .page = page, .stored_at_ms = platform.monotonicMillis() });
         }
         // Oldest first: the ones beyond the size go.
-        var over = self.keptCount() -| self.size;
+        var over = self.keptCount() -| self.effectiveSize();
         for (self.entries.items) |*entry| {
             if (over == 0) break;
             if (entry.evicting) continue;
@@ -355,6 +414,41 @@ pub const BackForwardCache = struct {
         self.cancelTtl();
     }
 
+    /// The Browser's memory-pressure level is `level` now (its platform's
+    /// `memory_pressure` event, platform_events.zig - a task of the loop,
+    /// posted before the collection the event asks for, so that the
+    /// collection frees the evicted pages' realms). The oldest pages leave
+    /// at once until no more than the level allows remain - every one at
+    /// `critical` - and while the level lasts no more than that are kept
+    /// (`store`; at critical the navigation code keeps none: `hookEnabled`).
+    /// A page already leaving goes now too. `normal` lifts the cap.
+    pub fn pressureChanged(self: *BackForwardCache, level: platform.MemoryPressureLevel) void {
+        self.pressure = level;
+        self.pruneTo(self.effectiveSize());
+    }
+
+    /// Evict now, oldest first, until at most `limit` pages are kept; the
+    /// pages whose eviction is queued go now as well.
+    fn pruneTo(self: *BackForwardCache, limit: usize) void {
+        var over = self.keptCount() -| limit;
+        var index: usize = 0;
+        // `evictAt` removes the page at `index`, and the next one moves into
+        // its place; an eviction's steps run no script, so nothing else moves.
+        while (index < self.entries.items.len) {
+            if (self.entries.items[index].evicting) {
+                self.evictAt(index);
+                continue;
+            }
+            if (over > 0) {
+                over -= 1;
+                self.evictAt(index);
+                continue;
+            }
+            index += 1;
+        }
+        self.armTtl();
+    }
+
     /// Evict the page at `index` now: out of the list, its tasks dropped,
     /// then the navigation code's steps.
     fn evictAt(self: *BackForwardCache, index: usize) void {
@@ -427,8 +521,20 @@ pub const BackForwardCache = struct {
         const stored = oldest orelse return;
         const due = stored + @as(i64, @intCast(self.ttl_ms));
         const wait: u64 = @intCast(@max(0, due - platform.monotonicMillis()));
-        self.ttl_timer = timer.setTimeout(wait, &ttlFired, self);
+        // An UNREFERENCED timer (runtime.timer setUnreferencedTimeout, lane
+        // idle3): an armed one is no pending work, so a Browser with pages
+        // cached is idle for an embedder that runs its loop until idle (a
+        // tab the host made keeps its pages since GitHub #534) - yet a loop
+        // that waits still wakes at the deadline and gives the pages' memory
+        // back on time ([ruling bfh1-16]). The cache owns `self`: the timer
+        // drops nothing.
+        self.ttl_timer = timer.setUnreferencedTimeout(wait, &ttlFired, self, &keepCache);
     }
+
+    /// The time-to-live timer's drop: the cache is its owner's, not the
+    /// timer's, so a timer manager that ends with the timer armed frees
+    /// nothing.
+    fn keepCache(_: ?*anyopaque) void {}
 
     fn cancelTtl(self: *BackForwardCache) void {
         if (self.ttl_timer == 0) return;
@@ -501,7 +607,12 @@ fn cacheOfObject(object: *const anyopaque) ?*BackForwardCache {
 
 fn hookEnabled(realm: runtime.Context) bool {
     const cache = cacheOfRealm(realm) orelse return false;
-    return cache.loop != null and cache.size > 0;
+    // Under critical memory pressure it keeps nothing: the navigable's check
+    // then says so before the page is unloaded - pagehide persisted false,
+    // not restored reasons "masked" (HTMLIFrameElement mayKeepInBfcache), as
+    // WebKit refuses a page while critical (BackForwardCache::canCache)
+    // rather than keeping it to evict it at once.
+    return cache.loop != null and cache.effectiveSize() > 0;
 }
 
 fn hookStore(page: KeptPage) bool {
@@ -576,6 +687,14 @@ pub fn installHooks() void {
         .evict_traversable = &hookEvictTraversable,
         .prune = &hookPrune,
     });
+}
+
+/// The Browser whose scope is `scope` heard memory pressure at `level`
+/// (platform_events.zig, a task of its window loop): its cache gives pages
+/// back and keeps fewer while the level lasts (`pressureChanged`).
+pub fn pressureChangedIn(scope: *runtime.BrowserScope, level: platform.MemoryPressureLevel) void {
+    const cache = scope.existing(BackForwardCache) orelse return;
+    cache.pressureChanged(level);
 }
 
 /// Every page the Browser whose scope is `scope` keeps leaves now: the page

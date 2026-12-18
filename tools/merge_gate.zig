@@ -11,6 +11,15 @@
 //!              [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
 //!   merge_gate --cost-plan --tip=<sha> [--main=<ref>]
 //!   merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
+//!   merge_gate --check-message=<file>
+//!
+//! `--check-message` is the release-note check (lane notes2, #589): the merge
+//! commit's message, drafted in <file> before main commits the merge, must
+//! carry `Release-note-category:` (and, unless it is Internal, a public
+//! `Release-note:`) - the nightly's notes are grouped by them
+//! (tools/release/changes.zig). A message without them is refused with the
+//! exact line to add. A lane tip is not a merge commit, so the lane's own
+//! check cannot see the message; this one runs on the message main wrote.
 //!
 //! The evidence directory (default <main checkout>/wpt-results/lanes/<lane>/
 //! evidence/, gitignored: the logs are megabytes, and a committed record
@@ -38,7 +47,9 @@
 //! - `rulings.txt`: `<ruling id>\t<kind>\t<key>` per ruled finding - kinds
 //!   wpt-loss (a file path, or `<test id> :: <subtest>`), bug-gate (a CRASH
 //!   path, a NEW difference's `<test>\t<subtest>`, or `*`), cost (`<workload>
-//!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`),
+//!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`, or
+//!   a worklist file the A/B's list may lack: lane mgred1), red-waived
+//!   (main's reason the change needs no red: below),
 //!   exemption, build-difference, handle-baseline, handle-unsettled and
 //!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
@@ -62,6 +73,30 @@
 //! as an A/B's evidence would (`ab-waived`) or a build's (`cost-waived`), or
 //! the A/B's or the window's own tip (`bug-gate *`, `cost *`). A waiver that
 //! binds to no tree is refused with each tree and why it does not stand.
+//!
+//! The red (lane mgred1, GitHub #594; the user's approval of 2026-12-17
+//! 9:20 AM ET): a branch that changes code tools/merge_gate_red_paths.txt
+//! names (read at the merge base; docs, test files and gate data never
+//! count; a merge base without the file reads no rule) needs a red log: a
+//! crane-remote log on a CLEAN tree - a DIRTY one is refused, "re-run it
+//! clean at <commit>" - at a commit that is a proper ancestor of the tip and
+//! still lacks one of the branch's code changes (a red at a commit holding
+//! the whole fix failed with the fix in; one that reached main through a
+//! merge before the merge base is an earlier change's red, while main's own
+//! first-parent commit counts), in which a test fails by name:
+//! `error: '<name>' failed:` under its suite's launcher line, or verify
+//! mode's `VERIFY FAIL <name>: batched a/b ..., alone c/d` (a flake's red is
+//! its repeat count). That test must pass at the tip by name: a `VERIFY PASS
+//! <name>` line, or a launcher batch line of its suite at a clean tree that
+//! stands for the tip, selecting it (no filter, or a pattern that matches
+//! the whole name) with every selected test passing and none skipped, its
+//! `test "<decl>"` still in the tip - the launcher prints no other passing
+//! test's name. Each red accepted is printed with both lines and quoted for
+//! the merge message (`checkRed`). Main's `red-waived` ruling (`<id>\tred-
+//! waived\t<why>\t<tree>`: a pure refactor, a performance-only change with
+//! no behaviour to fail, coverage that already exists) stands in for one, at
+//! the tree it was ruled for. On 2026-12-16 and 17 two lanes' reds came from
+//! dirty trees and were caught only by reading them.
 //!
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
@@ -285,6 +320,10 @@ const stdout_stream = @import("stdout_stream.zig");
 const cost_rows = @import("cost_rows.zig");
 const ab_dirs = @import("ab_dirs.zig");
 const release_targets = @import("release_targets");
+// The notes' trailer rules: the file the release tool prints the notes with (a relative import, so build.zig needs no change).
+const release_changes = @import("release/changes.zig");
+// The launcher's filter glob: a green batch line selected a test by name only as the launcher matches it (a relative import, as above).
+const launcher_filter = @import("test_launcher/filter.zig");
 
 const mem = std.mem;
 
@@ -568,7 +607,7 @@ pub const ProcessGit = struct {
 /// null, and the `flaky` ruling is refused.
 pub const GhIssues = struct {
     io: Io,
-    repo: []const u8 = "zig-whatwg/crane",
+    repo: []const u8 = "crane-casa/crane",
 
     pub fn issues(self: *GhIssues) Issues {
         return .{ .ctx = self, .stateFn = stateImpl };
@@ -1925,6 +1964,273 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
 }
 
 // ---------------------------------------------------------------------------
+// The tests a job log shows failing and passing, by name: the red (lane
+// mgred1, GitHub #594).
+
+/// How a red test failed.
+pub const FailKind = enum {
+    /// `error: '<name>' failed:` - the build runner's line for a test the
+    /// launcher failed (its verdict on the next line: FAIL, FLAKY or
+    /// ORDER-DEPENDENT).
+    fail,
+    flaky,
+    order_dependent,
+    /// `VERIFY FAIL <name>: batched a/b in one process, alone c/d`: verify
+    /// mode's repeat runs, `failures` of them not a pass out of `runs` (a
+    /// flake's red is a count).
+    verify,
+};
+
+/// A test a log shows failing.
+pub const FailingTest = struct {
+    /// The launcher's suite (`test_launcher: <suite>: ...`), "" if none.
+    suite: []const u8,
+    name: []const u8,
+    kind: FailKind,
+    /// Verify mode: the runs that were not a pass, of `runs`.
+    failures: u32 = 1,
+    runs: u32 = 1,
+    /// `<file>:<n>: <line>`.
+    shown: []const u8,
+};
+
+/// A test verify mode passed: `VERIFY PASS <name>: ...`.
+pub const VerifyPass = struct { suite: []const u8, name: []const u8, shown: []const u8 };
+
+/// A launcher batch line: `test_launcher: <suite>: [filter <patterns>: k of
+/// N tests; ]seed <s>, batch <b>: PASS p SKIP s FAIL f ORDER-DEPENDENT o
+/// FLAKY y NOT-RUN r LAUNCHER-ERROR e; ...`.
+pub const Batch = struct {
+    suite: []const u8,
+    /// The filter's patterns as the launcher joins them (", "), or null:
+    /// every test of the suite was selected.
+    filter: ?[]const u8 = null,
+    /// `k of N tests`: k, when filtered.
+    selected: ?u64 = null,
+    pass: u64 = 0,
+    skip: u64 = 0,
+    /// FAIL, ORDER-DEPENDENT, FLAKY, NOT-RUN and LAUNCHER-ERROR together.
+    bad: u64 = 0,
+    shown: []const u8,
+
+    /// Every test it selected ran and passed: nothing failed or was
+    /// skipped (a skipped test may be the one asked about), and at least one
+    /// ran.
+    pub fn allPassed(b: Batch) bool {
+        if (b.bad != 0 or b.skip != 0 or b.pass == 0) return false;
+        return if (b.selected) |k| k == b.pass else true;
+    }
+
+    /// Whether the batch selected the test `name`: no filter, or a pattern
+    /// of it matches the whole name (tools/test_launcher/filter.zig). The
+    /// launcher joins its patterns with ", ", which a test's name may hold
+    /// (a filter that is one whole name), so the whole text is tried too.
+    pub fn selects(b: Batch, name: []const u8) bool {
+        const f = b.filter orelse return true;
+        if (launcher_filter.glob(f, name)) return true;
+        var it = mem.splitSequence(u8, f, ", ");
+        while (it.next()) |p| if (launcher_filter.glob(p, name)) return true;
+        return false;
+    }
+};
+
+/// What a job log shows of tests by name: the failing ones (a red's), the
+/// ones verify mode passed and the launcher's batch lines (a green's).
+pub const TestRun = struct {
+    file: []const u8,
+    tree: []const u8,
+    clean: bool,
+    tree_line: []const u8,
+    os: ?Os,
+    stamp: u64,
+    failing: []const FailingTest = &.{},
+    verify_pass: []const VerifyPass = &.{},
+    batches: []const Batch = &.{},
+
+    pub fn fails(r: TestRun, name: []const u8) bool {
+        for (r.failing) |f| if (mem.eql(u8, f.name, name)) return true;
+        return false;
+    }
+};
+
+/// `VERIFY PASS|FAIL <name>: batched a/b in one process, alone c/d`: the
+/// name and the four counts, or null.
+fn parseVerifyLine(l: []const u8) ?struct { pass: bool, name: []const u8, batched_ok: u32, batched: u32, alone_ok: u32, alone: u32 } {
+    const pass = mem.startsWith(u8, l, "VERIFY PASS ");
+    if (!pass and !mem.startsWith(u8, l, "VERIFY FAIL ")) return null;
+    const rest = l["VERIFY PASS ".len..];
+    const at = mem.lastIndexOf(u8, rest, ": batched ") orelse return null;
+    const name = rest[0..at];
+    var it = mem.tokenizeAny(u8, rest[at + ": batched ".len ..], " /,");
+    const bo = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    const b = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    // "in one process, alone c/d"
+    while (it.next()) |w| if (mem.eql(u8, w, "alone")) break;
+    const ao = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    const a = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    if (name.len == 0 or bo > b or ao > a) return null;
+    return .{ .pass = pass, .name = name, .batched_ok = bo, .batched = b, .alone_ok = ao, .alone = a };
+}
+
+/// A launcher batch line (`Batch`), or null.
+pub fn parseBatchLine(l: []const u8, shown: []const u8) ?Batch {
+    const head = "test_launcher: ";
+    if (!mem.startsWith(u8, l, head)) return null;
+    const rest = l[head.len..];
+    const colon = mem.indexOf(u8, rest, ": ") orelse return null;
+    const suite = rest[0..colon];
+    if (suite.len == 0 or mem.indexOfScalar(u8, suite, ' ') != null) return null;
+    const after = rest[colon + 2 ..];
+    const seed = mem.indexOf(u8, after, "seed ") orelse return null;
+    const batch_at = mem.indexOf(u8, after, ", batch ") orelse return null;
+    var b: Batch = .{ .suite = suite, .shown = shown };
+    if (mem.startsWith(u8, after, "filter ")) {
+        // "filter <patterns>: k of N tests; seed ...": the patterns may hold
+        // ": " (a whole test name), so the count is after the last one.
+        const semi = mem.lastIndexOf(u8, after[0..seed], "; ") orelse return null;
+        const count_at = mem.lastIndexOf(u8, after[0..semi], ": ") orelse return null;
+        if (count_at < "filter ".len) return null;
+        b.filter = after["filter ".len..count_at];
+        var it = mem.tokenizeScalar(u8, after[count_at + 2 .. semi], ' ');
+        b.selected = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
+    } else if (seed != 0) return null;
+    const counts = after[batch_at..];
+    b.pass = numberAfter(counts, " PASS ") orelse return null;
+    b.skip = numberAfter(counts, " SKIP ") orelse 0;
+    for ([_][]const u8{ " FAIL ", " ORDER-DEPENDENT ", " FLAKY ", " NOT-RUN ", " LAUNCHER-ERROR " }) |key| b.bad += numberAfter(counts, key) orelse 0;
+    return b;
+}
+
+/// The tests `log`'s output shows failing and passing by name, or null when
+/// it shows none (no launcher line, no verify line, no failure).
+///
+/// A failure is an `error: '<name>' failed:` line under a launcher batch
+/// line (its suite: the build runner prints it after the launcher's batch
+/// line for the step), or a `VERIFY FAIL` line; a verify line's suite is the
+/// `test_launcher: <suite>: verify:` line that follows the suite's verify
+/// lines. The command is not read: a red may be any step (test-merge-gate,
+/// perf-bench-test) or a script, and its own output names what failed.
+pub fn testRun(arena: Allocator, file: []const u8, log: RemoteLog) !?TestRun {
+    var failing: std.ArrayList(FailingTest) = .empty;
+    var passes: std.ArrayList(VerifyPass) = .empty;
+    var batches: std.ArrayList(Batch) = .empty;
+    // Verify lines wait for their suite's summary line.
+    var pending_fail: usize = 0;
+    var pending_pass: usize = 0;
+    var current: ?[]const u8 = null;
+    var n = log.body_line;
+    var lines = mem.splitScalar(u8, log.body, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.startsWith(u8, l, "test_launcher: ")) {
+            if (mem.indexOf(u8, l, ": verify: ")) |at| {
+                const suite = l["test_launcher: ".len..at];
+                for (failing.items[pending_fail..]) |*f| if (f.kind == .verify) {
+                    f.suite = suite;
+                };
+                for (passes.items[pending_pass..]) |*p| p.suite = suite;
+                pending_fail = failing.items.len;
+                pending_pass = passes.items.len;
+                continue;
+            }
+            if (parseBatchLine(l, "")) |b| {
+                var batch = b;
+                batch.shown = try shownLine(arena, file, .{ .line_no = n, .line = l });
+                try batches.append(arena, batch);
+                current = b.suite;
+            }
+            continue;
+        }
+        if (parseVerifyLine(l)) |v| {
+            const shown = try shownLine(arena, file, .{ .line_no = n, .line = l });
+            if (v.pass) {
+                try passes.append(arena, .{ .suite = "", .name = v.name, .shown = shown });
+            } else try failing.append(arena, .{ .suite = "", .name = v.name, .kind = .verify, .failures = (v.batched - v.batched_ok) + (v.alone - v.alone_ok), .runs = v.batched + v.alone, .shown = shown });
+            continue;
+        }
+        const head = "error: '";
+        const tail = "' failed:";
+        if (mem.startsWith(u8, l, head) and mem.endsWith(u8, l, tail) and l.len > head.len + tail.len) {
+            const suite = current orelse continue;
+            const name = l[head.len .. l.len - tail.len];
+            var kind: FailKind = .fail;
+            // The launcher's verdict on the next line.
+            var peek = lines;
+            if (peek.next()) |next| {
+                const v = mem.trim(u8, next, " \t\r");
+                if (mem.startsWith(u8, v, "FLAKY ")) kind = .flaky else if (mem.startsWith(u8, v, "ORDER-DEPENDENT ")) kind = .order_dependent;
+            }
+            try failing.append(arena, .{ .suite = suite, .name = name, .kind = kind, .shown = try shownLine(arena, file, .{ .line_no = n, .line = l }) });
+        }
+    }
+    if (failing.items.len == 0 and passes.items.len == 0 and batches.items.len == 0) return null;
+    return .{ .file = file, .tree = log.tree, .clean = log.clean, .tree_line = log.tree_line, .os = log.os, .stamp = log.stamp, .failing = failing.items, .verify_pass = passes.items, .batches = batches.items };
+}
+
+/// The declaration a launcher test name came from: what follows its first
+/// `.test.` (`internal.state_machine.test.State - setClient ...` -> `State -
+/// setClient ...`), or null.
+pub fn testDecl(name: []const u8) ?[]const u8 {
+    const at = mem.indexOf(u8, name, ".test.") orelse return null;
+    const d = name[at + ".test.".len ..];
+    return if (d.len == 0) null else d;
+}
+
+/// How the declaration reads in Zig source: `test "<decl>"`, with `\` and
+/// `"` escaped as a string literal writes them.
+pub fn testDeclSource(arena: Allocator, decl: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "test \"");
+    for (decl) |c| {
+        if (c == '\\' or c == '"') try out.append(arena, '\\');
+        try out.append(arena, c);
+    }
+    try out.append(arena, '"');
+    return out.items;
+}
+
+/// The red policy (tools/merge_gate_red_paths.txt at the merge base): the
+/// code whose change needs a red (`<pattern> TAB why`), less the paths a
+/// `!<pattern> TAB why` line takes out.
+pub const RedList = struct {
+    patterns: []const cost_rows.Entry,
+    exclusions: []const cost_rows.Entry,
+
+    /// The pattern that makes `path` code that needs a red, or null.
+    pub fn needs(l: RedList, path: []const u8) ?*const cost_rows.Entry {
+        for (l.exclusions) |*e| if (globMatch(e.text, path)) return null;
+        for (l.patterns) |*e| if (globMatch(e.text, path)) return e;
+        return null;
+    }
+};
+
+pub fn parseRedList(arena: Allocator, text: []const u8, problem: *cost_rows.Problem) (Allocator.Error || error{BadLine})!RedList {
+    var patterns: std.ArrayList(cost_rows.Entry) = .empty;
+    var exclusions: std.ArrayList(cost_rows.Entry) = .empty;
+    var it = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, " \r");
+        if (l.len == 0 or l[0] == '#') continue;
+        const tab = mem.indexOfScalar(u8, l, '\t') orelse {
+            problem.* = .{ .line_no = n, .text = "not <path pattern> TAB why, or !<path pattern> TAB why" };
+            return error.BadLine;
+        };
+        const head = mem.trim(u8, l[0..tab], " ");
+        const why = mem.trim(u8, l[tab + 1 ..], " ");
+        if (head.len == 0 or (head[0] == '!' and head.len == 1) or why.len == 0) {
+            problem.* = .{ .line_no = n, .text = "a pattern and why are required: <path pattern> TAB why, or !<path pattern> TAB why" };
+            return error.BadLine;
+        }
+        if (head[0] == '!') {
+            try exclusions.append(arena, .{ .line_no = n, .text = head[1..], .why = why });
+        } else try patterns.append(arena, .{ .line_no = n, .text = head, .why = why });
+    }
+    return .{ .patterns = patterns.items, .exclusions = exclusions.items };
+}
+
+// ---------------------------------------------------------------------------
 // wpt_ab.
 
 pub const FileLine = struct {
@@ -2593,7 +2899,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed", @"floor-retired" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base", @"cost-base", @"floor-moved", @"floor-removed", @"floor-retired", @"red-waived" };
 
 pub const Ruling = struct {
     id: []const u8,
@@ -2617,7 +2923,8 @@ pub fn waiverParts(kind: RulingKind, key: []const u8) ?struct { key: []const u8,
     const tab = mem.indexOfScalar(u8, key, '\t');
     const first = if (tab) |t| key[0..t] else key;
     const waiver = switch (kind) {
-        .@"ab-waived", .@"cost-waived" => true,
+        // red-waived (lane mgred1): its key is main's reason, never `*`.
+        .@"ab-waived", .@"cost-waived", .@"red-waived" => true,
         .@"bug-gate", .cost => mem.eql(u8, first, "*"),
         else => false,
     };
@@ -2679,6 +2986,13 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         if (kind == .flaky and FlakyKey.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
             continue;
+        }
+        if (kind == .@"red-waived") {
+            const why = mem.trim(u8, (waiverParts(kind, key) orelse unreachable).key, " ");
+            if (why.len == 0 or mem.eql(u8, why, "*")) {
+                try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: red-waived wants <id>\\tred-waived\\t<why the change needs no red: a pure refactor, a performance-only change, coverage that already exists>\\t<the tree main ruled it for>", .{n}));
+                continue;
+            }
         }
         if (waiverParts(kind, key)) |w| {
             if (w.tree) |t| if (!isCommitText(t)) {
@@ -3294,6 +3608,12 @@ pub const Options = struct {
     /// merge base's.
     verify_plan: bool = false,
     macos_paths: ?[]const u8 = null,
+    /// `--red-paths=<file>`: the red policy from this file instead of the
+    /// merge base's (lane mgred1).
+    red_paths: ?[]const u8 = null,
+    /// `--check-message=<file>`: check a drafted merge message's release-note
+    /// trailers and stop (lane notes2).
+    check_message: ?[]const u8 = null,
     /// Where the other lanes' evidence directories are (`<root>/<lane>/
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
@@ -3356,6 +3676,9 @@ pub const Evidence = struct {
     floor: []const Item = &.{},
     /// The merge trains the lane is in: each `train.txt` (lane gate2).
     trains: []const TrainFile = &.{},
+    /// What each crane-remote log shows of tests by name (`testRun`): the
+    /// reds and the greens (lane mgred1).
+    runs: []const TestRun = &.{},
 };
 
 /// The passing whole-suite test runs among `files` (other lanes' evidence):
@@ -3387,6 +3710,7 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
     var bad: std.ArrayList([]const u8) = .empty;
     var rulings: []Ruling = &.{};
     var trains: std.ArrayList(TrainFile) = .empty;
+    var runs: std.ArrayList(TestRun) = .empty;
     var dirs: std.StringArrayHashMapUnmanaged(void) = .empty;
     const text_of = struct {
         fn f(list: []const EvidenceFile, path: []const u8) ?[]const u8 {
@@ -3465,7 +3789,9 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
         if (parseRemoteLog(f.text)) |log| {
             const found = try nativeItems(arena, f.path, log);
             try items.appendSlice(arena, found);
-            if (found.len == 0) try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: a crane-remote log with no `zig build` gate ({s})", .{ f.path, log.command[0..@min(log.command.len, 120)] }));
+            const run = try testRun(arena, f.path, log);
+            if (run) |r| try runs.append(arena, r);
+            if (found.len == 0 and run == null) try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: a crane-remote log with no `zig build` gate ({s})", .{ f.path, log.command[0..@min(log.command.len, 120)] }));
             continue;
         }
         if (mem.indexOf(u8, f.text, "A/B START ") != null and mem.indexOf(u8, f.text, "==== THE A/B ") != null) {
@@ -3480,7 +3806,7 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
         try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: no crane-remote header, not a wpt_ab or perf_bench window output", .{f.path}));
     }
     try abs.appendSlice(arena, window_abs.items);
-    return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items, .trains = trains.items };
+    return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items, .trains = trains.items, .runs = runs.items };
 }
 
 /// Why evidence at `tree` does not count for the tip, or null when it does
@@ -4112,39 +4438,79 @@ fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8,
 /// `cost *` its window's.
 pub const WaiverFor = union(enum) { tip: Reach, evidence: []const u8 };
 
-/// Finds a waiver of `kind` for `key` (`waiverParts`) that binds: main's
-/// ruling, for a tree that stands for what it waives (`WaiverFor`). The tree
-/// is the line's own column, or else each commit main's lines for its id
-/// name. A waiver that binds to nothing is refused once, with every tree it
-/// was tried for and why that tree does not stand; a line from another batch
-/// beside one that binds is passed over. Marks what it read used.
-fn waiverRuled(ctx: *Context, kind: RulingKind, key: []const u8, want: WaiverFor, report: *Report) !bool {
+/// What a search for a waiver found (`waiverFind`).
+pub const WaiverHit = union(enum) {
+    /// No line of that kind and key.
+    none,
+    /// The line that binds, the tree it binds for, how that tree stands and
+    /// main's held-files line.
+    binds: struct { ruling: *Ruling, tree: []const u8, how: []const u8, src: []const u8 },
+    /// Lines of that kind and key, none of which binds: the first, and why
+    /// each tree it was tried for does not stand.
+    refused: struct { ruling: *Ruling, why: []const u8, unheld: bool },
+};
+
+/// Finds a waiver of `kind` for `key` (`waiverParts`; null: any key) that
+/// binds: main's ruling, for a tree that stands for what it waives
+/// (`WaiverFor`). The tree is the line's own column, or else each commit
+/// main's lines for its id name. Reports nothing and marks nothing used.
+fn waiverFind(ctx: *Context, kind: RulingKind, key: ?[]const u8, want: WaiverFor) !WaiverHit {
     const arena = ctx.arena;
     var why: std.ArrayList(u8) = .empty;
     var refused: ?*Ruling = null;
     for (ctx.rulings) |*r| {
-        if (r.kind != kind or !mem.eql(u8, r.key, key)) continue;
+        if (r.kind != kind) continue;
+        if (key) |k| if (!mem.eql(u8, r.key, k)) continue;
         var buf: [256]u8 = undefined;
-        const src = rulingSource(ctx.held, r.id, &buf) orelse {
-            r.used = true;
-            try report.refused("ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
-            return true;
-        };
-        r.used = true;
+        const src = rulingSource(ctx.held, r.id, &buf) orelse
+            return .{ .refused = .{ .ruling = r, .why = try std.fmt.allocPrint(arena, "rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.line_no, r.id }), .unheld = true } };
         const trees: []const []const u8 = if (r.tree) |t| try arena.dupe([]const u8, &.{t}) else try ctx.heldCommits(r.id);
         if (trees.len == 0) try why.print(arena, "; rulings.txt:{d} names no tree, and main's [ruling {s}] line names no commit", .{ r.line_no, r.id });
         for (trees) |t| switch (try ctx.waiverBinds(t, want)) {
-            .binds => |how| {
-                const s = mem.trim(u8, src, " ");
-                try report.ok("ruling {s} ({t} {s}) for {s}, {s}: {s}", .{ r.id, kind, key, t, how, s[0..@min(s.len, 240)] });
-                return true;
-            },
+            .binds => |how| return .{ .binds = .{ .ruling = r, .tree = t, .how = how, .src = mem.trim(u8, src, " ") } },
             .not => |p| try why.print(arena, "; rulings.txt:{d} for {s}: {s}", .{ r.line_no, t, p }),
         };
         if (refused == null) refused = r;
     }
-    const r = refused orelse return false;
-    try report.refused("ruling {s} ({t} {s}) binds to no tree that stands here{s}. A waiver counts only for the tree it was ruled for: name it in rulings.txt ({s}\\t{t}\\t{s}\\t<that tree>), or ask main for a ruling at this tip", .{ r.id, kind, key, why.items, r.id, kind, key });
+    const r = refused orelse return .none;
+    return .{ .refused = .{ .ruling = r, .why = why.items, .unheld = false } };
+}
+
+/// Marks the lines of `kind` (and `key`, unless null) used, up to and
+/// including `last` when it is given: the lines the search read.
+fn markWaivers(ctx: *Context, kind: RulingKind, key: ?[]const u8, last: ?*Ruling) void {
+    for (ctx.rulings) |*r| {
+        if (r.kind != kind) continue;
+        if (key) |k| if (!mem.eql(u8, r.key, k)) continue;
+        r.used = true;
+        if (last) |l| if (r == l) return;
+    }
+}
+
+/// The refusal of a waiver that binds to no tree.
+fn reportWaiverRefused(report: *Report, kind: RulingKind, hit: anytype) !void {
+    const r = hit.ruling;
+    if (hit.unheld) return report.refused("ruling {s}: {s}", .{ r.id, hit.why });
+    try report.refused("ruling {s} ({t} {s}) binds to no tree that stands here{s}. A waiver counts only for the tree it was ruled for: name it in rulings.txt ({s}\\t{t}\\t{s}\\t<that tree>), or ask main for a ruling at this tip", .{ r.id, kind, r.key, hit.why, r.id, kind, r.key });
+}
+
+/// `waiverFind`, reported: an OK line naming the waiver, its tree and main's
+/// line, or one REFUSED line with every tree it was tried for and why that
+/// tree does not stand; a line from another batch beside one that binds is
+/// passed over. Marks the lines it read used. False: no line at all.
+fn waiverRuled(ctx: *Context, kind: RulingKind, key: ?[]const u8, want: WaiverFor, report: *Report) !bool {
+    const hit = try waiverFind(ctx, kind, key, want);
+    switch (hit) {
+        .none => return false,
+        .binds => |b| {
+            markWaivers(ctx, kind, key, b.ruling);
+            try report.ok("ruling {s} ({t} {s}) for {s}, {s}: {s}", .{ b.ruling.id, kind, b.ruling.key, b.tree, b.how, b.src[0..@min(b.src.len, 240)] });
+        },
+        .refused => |f| {
+            markWaivers(ctx, kind, key, if (f.unheld) f.ruling else null);
+            try reportWaiverRefused(report, kind, f);
+        },
+    }
     return true;
 }
 
@@ -4162,6 +4528,9 @@ pub const CostPolicy = struct {
     /// tools/merge_gate_macos_paths.txt at the merge base (lane gate2); null:
     /// a merge base from before the list, where TSan verify runs on both OSes.
     macos: ?[]const u8 = null,
+    /// tools/merge_gate_red_paths.txt at the merge base (lane mgred1); null:
+    /// a merge base from before the red rule, whose red is checked by hand.
+    red: ?[]const u8 = null,
 };
 
 /// What the A/B map at the merge base asks of a lane's diff (lane abfast1,
@@ -4253,8 +4622,14 @@ fn reachText(arena: Allocator, r: ab_dirs.Reach) ![]const u8 {
     };
 }
 
-/// Why `run`'s list does not stand for `need`, or null.
-pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed) !?[]const u8 {
+/// The per-file `ab-waived` rulings that bind (lane mgred1, main's ADDITION
+/// of 2026-12-17: rulings bfh1-21 and geo6-11 waived a whole A/B for three
+/// files main added to the worklist after the lane's A/B): file -> the hit.
+pub const AbFileWaivers = std.StringArrayHashMapUnmanaged(WaiverHit);
+
+/// Why `run`'s list does not stand for `need`, or null. A file `waived`
+/// names may be missing from the list; every other check still holds.
+pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed, waived: *const AbFileWaivers) !?[]const u8 {
     const list = run.list orelse return "no list.txt beside it: copy the A/B out's list.txt with ab.log (the list the A/B ran)";
     if (run.list_sha_logged) |logged| {
         const read = run.list_sha_read orelse "";
@@ -4264,11 +4639,11 @@ pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed) !?[]const u8 {
     for (list) |x| try have.put(arena, x, {});
     var lacking: usize = 0;
     var first: []const u8 = "";
-    for (need.required) |r| if (!have.contains(r)) {
+    for (need.required) |r| if (!have.contains(r) and !waived.contains(r)) {
         if (lacking == 0) first = r;
         lacking += 1;
     };
-    if (lacking > 0) return try std.fmt.allocPrint(arena, "{s} lacks {d} of the {d} files the diff needs (the first: {s}): an A/B over the list `merge_gate --ab-plan` prints", .{ run.list_file, lacking, need.required.len, first });
+    if (lacking > 0) return try std.fmt.allocPrint(arena, "{s} lacks {d} of the {d} files the diff needs (the first: {s}): an A/B over the list `merge_gate --ab-plan` prints, or main's `ab-waived <file>` ruling for each file it may lack", .{ run.list_file, lacking, need.required.len, first });
     return null;
 }
 
@@ -5020,6 +5395,10 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         }
     }
 
+    // 1c. The red (lane mgred1, GitHub #594): a code change's test failed
+    // before the fix and passes at the tip.
+    try checkRed(&ctx, ev, lane_paths, policy, &report);
+
     // Known timing-bound results, at the merge base like the hot-path list.
     const tb = try parseTimingBound(arena, (try git.show(arena, tip_base, "tools/wpt_loss_dispositions.txt")) orelse "", (try git.show(arena, tip_base, "tools/wpt_build_differences.txt")) orelse "");
 
@@ -5035,6 +5414,22 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             try report.note("A/B: its list must hold {d} files ({s})", .{ n.required.len, try abScope(arena, n.plan) });
         },
     }
+    // Per-file `ab-waived` rulings (lane mgred1): each binds, as any
+    // waiver, to the tree main ruled it for; one that binds nowhere is
+    // refused here, once.
+    var ab_file_waivers: AbFileWaivers = .empty;
+    for (ev.rulings) |*r| {
+        if (r.kind != .@"ab-waived" or mem.eql(u8, r.key, "*") or ab_file_waivers.contains(r.key)) continue;
+        const hit = try waiverFind(&ctx, .@"ab-waived", r.key, .{ .tip = .runner });
+        switch (hit) {
+            .none => {},
+            .binds => try ab_file_waivers.put(arena, r.key, hit),
+            .refused => |f| {
+                markWaivers(&ctx, .@"ab-waived", r.key, null);
+                try reportWaiverRefused(&report, .@"ab-waived", f);
+            },
+        }
+    }
     var ab_ok: ?AbRun = null;
     var ab_nearest: ?[]const u8 = null;
     for (ev.abs) |run| {
@@ -5049,7 +5444,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (st.problem) |p| break :blk p;
             // An A/B made before the map is held to the rules it was made under.
             if (!try abPredatesMap(arena, git, run)) {
-                if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need)) |p| break :blk p;
+                if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need, &ab_file_waivers)) |p| break :blk p;
                 if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
             }
             break :blk null;
@@ -5075,7 +5470,22 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             r.used = true;
             try report.ok("A/B base: {s} stands by [ruling {s}]: {s} (without it: {s})", .{ run.compare.base, r.id, AbBaseKey.parse(r.key).?.reason, p });
         } else try report.ok("A/B base: {s}", .{base_st.how});
-        if (ab_need == .need and !legacy) try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
+        if (ab_need == .need and !legacy) {
+            var have: std.StringHashMapUnmanaged(void) = .empty;
+            for (run.list orelse &.{}) |x| try have.put(arena, x, {});
+            var waived_n: usize = 0;
+            for (ab_need.need.required) |f| {
+                if (have.contains(f)) continue;
+                const b = (ab_file_waivers.get(f) orelse continue).binds;
+                waived_n += 1;
+                markWaivers(&ctx, .@"ab-waived", f, b.ruling);
+                try report.ok("A/B list: {s} is not in {s}, waived by ruling {s} (ab-waived {s}) for {s}, {s}: {s}", .{ f, run.list_file, b.ruling.id, f, b.tree, b.how, b.src[0..@min(b.src.len, 240)] });
+                try report.quote(try std.fmt.allocPrint(arena, "A/B list: {s} waived by [ruling {s}]", .{ f, b.ruling.id }));
+            }
+            if (waived_n == 0) {
+                try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
+            } else try report.ok("A/B list: {s} holds {d} of the {d} files the diff needs ({s}); {d} waived file by file above", .{ run.list_file, ab_need.need.required.len - waived_n, ab_need.need.required.len, try abScope(arena, ab_need.need.plan), waived_n });
+        }
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
         var lost_subs: u32 = 0;
@@ -5618,6 +6028,191 @@ fn checkUnstableVerify(arena: Allocator, run: AbRun, v: Found, rulings: []Ruling
     if (all_ruled) try report.quote(try std.fmt.allocPrint(arena, "WPT verify: {s}; its {d} unstable entries each known timing-bound or covered by a `verify` ruling for its file", .{ v.line, u.entries.len }));
 }
 
+/// A log at a tree that stands for the tip showing a red's test passing.
+const Green = struct { shown: []const u8, how: []const u8, by: []const u8 };
+
+/// Where test `f` passes at the tip (`checkRed`), or why nowhere: a clean
+/// log, at a tree that stands for the tip as a test suite's run would
+/// (`Reach.suites`), that does not show it failing and shows it passing BY
+/// NAME - its `VERIFY PASS` line, or a launcher batch line of its suite that
+/// selected it (no filter, or a pattern matching its whole name) with every
+/// selected test passing and none skipped, while its `test "<decl>"` is
+/// still in the tip (a batch line counts; it names no test). The launcher
+/// prints no other passing test's name.
+fn findGreen(ctx: *Context, ev: Evidence, f: FailingTest) !union(enum) { green: Green, none: []const u8 } {
+    const arena = ctx.arena;
+    var decl_at_tip: ?bool = null;
+    var nearest: ?[]const u8 = null;
+    for (ev.runs) |g| {
+        if (!g.clean or !isFullSha(g.tree) or g.fails(f.name)) continue;
+        var shown: ?[]const u8 = null;
+        var by: []const u8 = "";
+        for (g.verify_pass) |v| if (mem.eql(u8, v.name, f.name)) {
+            shown = v.shown;
+            by = "verify mode passed it by name";
+            break;
+        };
+        if (shown == null and f.suite.len > 0) {
+            var any = false;
+            var all = true;
+            var line: []const u8 = "";
+            for (g.batches) |b| if (mem.eql(u8, b.suite, f.suite) and b.selects(f.name)) {
+                any = true;
+                if (!b.allPassed()) all = false;
+                line = b.shown;
+            };
+            if (any and all) {
+                if (decl_at_tip == null) {
+                    const decl = testDecl(f.name);
+                    decl_at_tip = if (decl) |d| (try ctx.git.run(arena, &.{ "grep", "-l", "--no-color", "-F", "-e", try testDeclSource(arena, d), ctx.tip, "--" })) != null else false;
+                }
+                if (decl_at_tip.?) {
+                    shown = line;
+                    by = try std.fmt.allocPrint(arena, "its suite {s} ran it {s}, every selected test passing and none skipped, and its declaration is in the tip", .{ f.suite, if (mem.indexOf(u8, line, ": filter ") != null) "under a filter that selects its name" else "whole" });
+                } else if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s} passes its suite {s}, but `{s}` is in no file of the tip: the test was renamed or removed, so the line does not show it", .{ g.file, f.suite, if (testDecl(f.name)) |d| try testDeclSource(arena, d) else "test \"...\" (its name has no `.test.`)" });
+            }
+        }
+        const line = shown orelse continue;
+        const st = try ctx.standing(g.tree, .suites);
+        if (st.problem) |p| {
+            if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s} shows it passing, {s}", .{ g.file, p });
+            continue;
+        }
+        return .{ .green = .{ .shown = line, .how = st.how, .by = by } };
+    }
+    return .{ .none = nearest orelse try std.fmt.allocPrint(arena, "no clean log at a tree that stands for the tip shows it passing by name: a `VERIFY PASS {s}` line (test-verify), or a launcher line of suite {s} whose filter selects it, every selected test passing and none skipped", .{ f.name, if (f.suite.len > 0) f.suite else "<its suite>" }) };
+}
+
+/// What a failing test's line says, for the report.
+fn failText(arena: Allocator, f: FailingTest) ![]const u8 {
+    return switch (f.kind) {
+        .fail => "fails",
+        .flaky => "fails, FLAKY",
+        .order_dependent => "fails, ORDER-DEPENDENT",
+        .verify => try std.fmt.allocPrint(arena, "fails {d} of {d} repeat runs (verify mode)", .{ f.failures, f.runs }),
+    };
+}
+
+/// The failing-first ("red") evidence of a code change (lane mgred1, GitHub
+/// #594; the user's approval of 2026-12-17 9:20 AM ET). merge_gate took a
+/// lane's word that its new tests failed before the fix, and on 2026-12-16
+/// and 17 two lanes' red logs came from dirty trees (a commit made while
+/// crane-remote copied the tree; an uncommitted edit), caught only by
+/// reading them.
+///
+/// A branch that changes code the red policy names (tools/merge_gate_red_
+/// paths.txt at the merge base: docs, test files and gate data never need
+/// one; a merge base without the file reads no rule, checked by hand as
+/// before) needs a red log in its evidence: a crane-remote log
+///   - on a CLEAN tree (a DIRTY one is refused: re-run it clean),
+///   - at a commit R that is a proper ancestor of the tip and lacks the fix:
+///     R differs from the tip in at least one of the branch's code paths
+///     (a red at a commit that already holds every code change of the
+///     branch failed with the fix in),
+///   - showing a test failing BY NAME: `error: '<name>' failed:` under its
+///     suite's launcher line, or `VERIFY FAIL <name>` (verify mode's repeat
+///     runs: a flake's red is its count, N failures in M runs),
+///   - and that same test passing at the tip (`findGreen`).
+/// Every red it accepts is printed and quoted for the merge message; with
+/// none, main's `red-waived` ruling (`<id>\tred-waived\t<why>\t<tree>`: a
+/// pure refactor, a performance-only change with no behaviour to fail,
+/// coverage that already exists) stands for the tree it was ruled for.
+fn checkRed(ctx: *Context, ev: Evidence, lane_paths: []const []const u8, policy: CostPolicy, report: *Report) !void {
+    const arena = ctx.arena;
+    const text = policy.red orelse {
+        try report.note("red: tools/merge_gate_red_paths.txt is not at the merge base: the failing-first run is checked by hand, as before the rule (lane mgred1)", .{});
+        return;
+    };
+    var problem: cost_rows.Problem = .{};
+    const list = parseRedList(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => return report.refused("red: tools/merge_gate_red_paths.txt:{d} at the merge base: {s}", .{ problem.line_no, problem.text }),
+    };
+    var code: PathSet = .empty;
+    var code_list: std.ArrayList([]const u8) = .empty;
+    for (lane_paths) |p| {
+        if (try ctx.isDocs(p, ctx.tip)) continue;
+        if (isTestFilePath(p) or gateData(p) != null) continue;
+        if (list.needs(p) == null) continue;
+        try code.put(arena, p, {});
+        try code_list.append(arena, p);
+    }
+    if (code_list.items.len == 0) {
+        try report.note("red: not required: the branch changes no code tools/merge_gate_red_paths.txt names (docs, test files, gate data or paths it leaves out): its tests are the change", .{});
+        return;
+    }
+    try report.note("red needed: the branch changes {d} code path(s) ({s}): a test must fail before the fix, on a clean tree, and pass at the tip", .{ code_list.items.len, try someOf(arena, code_list.items, 4) });
+
+    var accepted: usize = 0;
+    var refusals: std.ArrayList([]const u8) = .empty;
+    for (ev.runs) |run| {
+        if (run.failing.len == 0) continue;
+        const why: ?[]const u8 = blk: {
+            if (!isFullSha(run.tree)) break :blk try std.fmt.allocPrint(arena, "the header names no commit ({s})", .{run.tree_line});
+            if (!run.clean) break :blk try std.fmt.allocPrint(arena, "the red ran on a tree with uncommitted changes ({s}); re-run it clean at {s}", .{ run.tree_line, run.tree[0..10] });
+            const r = (try ctx.git.resolve(arena, run.tree)) orelse break :blk try std.fmt.allocPrint(arena, "names {s}, which is no commit here", .{run.tree[0..10]});
+            if (mem.eql(u8, r, ctx.tip)) break :blk "it ran at the tip itself: a red runs at a commit before the fix";
+            if (!try ctx.git.isAncestor(arena, r, ctx.tip)) break :blk try std.fmt.allocPrint(arena, "its commit {s} is not an ancestor of the tip: a red runs on the branch's own history", .{r[0..10]});
+            // On main's history: main's own commit (its first-parent line: a
+            // flake shown on main before the branch) counts; a commit that
+            // reached main through a merge is an earlier change's - a lane's
+            // earlier batch, whose test that batch's fix made pass. Its tip
+            // still differs from it in code, so the fix check alone would
+            // take it.
+            if (try ctx.git.isAncestor(arena, r, ctx.tip_base)) {
+                const line = (try ctx.git.run(arena, &.{ "rev-list", "--first-parent", ctx.tip_base })) orelse "";
+                if (mem.indexOf(u8, line, r) == null) break :blk try std.fmt.allocPrint(arena, "its commit {s} reached main through a merge before the branch's merge base {s}: an earlier change's red, whose test that change made pass - run the red at a commit of this change (or at the merge base, for a test main already had)", .{ r[0..10], ctx.tip_base[0..10] });
+            }
+            const fix_path: ?[]const u8 = for (try ctx.git.names(arena, r, ctx.tip, null)) |p| {
+                if (code.contains(p)) break p;
+            } else null;
+            const fp = fix_path orelse break :blk try std.fmt.allocPrint(arena, "its commit {s} already holds every code change of the branch (it differs from the tip only in docs, tests, gate data or main's files): the test failed with the fix in, so its pass at the tip is not the fix's - run the red at a commit with the test and without the fix", .{r[0..10]});
+            var first_none: ?[]const u8 = null;
+            var any = false;
+            for (run.failing) |f| switch (try findGreen(ctx, ev, f)) {
+                .green => |g| {
+                    if (!any) try report.ok("red: {s}: at {s} (clean), before the fix (the tip changes the branch's {s} after it)", .{ run.file, r[0..10], fp });
+                    any = true;
+                    try report.ok("  {s} {s}: {s}", .{ f.name[0..@min(f.name.len, 200)], try failText(arena, f), f.shown });
+                    try report.ok("  passes at the tip, {s}: {s} ({s})", .{ g.by, g.shown, g.how });
+                    try report.quote(try std.fmt.allocPrint(arena, "red at {s} ({s}): {s}", .{ r[0..10], try failText(arena, f), f.shown }));
+                    try report.quote(try std.fmt.allocPrint(arena, "red's test passes at the tip: {s}", .{g.shown}));
+                },
+                .none => |w| if (first_none == null) {
+                    first_none = try std.fmt.allocPrint(arena, "{s}: {s}", .{ f.name[0..@min(f.name.len, 200)], w });
+                },
+            };
+            if (any) {
+                accepted += 1;
+                break :blk null;
+            }
+            break :blk try std.fmt.allocPrint(arena, "none of the {d} test(s) it shows failing passes at the tip: {s}", .{ run.failing.len, first_none.? });
+        };
+        if (why) |w| try refusals.append(arena, try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.file, w }));
+    }
+    if (accepted > 0) {
+        for (refusals.items) |x| try report.note("red: not counted: {s}", .{x});
+        return;
+    }
+    const hit = try waiverFind(ctx, .@"red-waived", null, .{ .tip = .build });
+    switch (hit) {
+        .none => {},
+        .binds => |b| {
+            markWaivers(ctx, .@"red-waived", null, b.ruling);
+            try report.ok("red: waived by ruling {s} (red-waived: {s}) for {s}, {s}: {s}", .{ b.ruling.id, b.ruling.key, b.tree, b.how, b.src[0..@min(b.src.len, 240)] });
+            try report.quote(try std.fmt.allocPrint(arena, "red: waived by [ruling {s}]: {s}", .{ b.ruling.id, b.ruling.key }));
+            for (refusals.items) |x| try report.note("red: not counted: {s}", .{x});
+            return;
+        },
+        .refused => |f| {
+            markWaivers(ctx, .@"red-waived", null, if (f.unheld) f.ruling else null);
+            try reportWaiverRefused(report, .@"red-waived", f);
+        },
+    }
+    for (refusals.items) |x| try report.refused("red: {s}", .{x});
+    if (refusals.items.len == 0) try report.missing("red: the branch changes code and the evidence holds no red: a crane-remote log, on a clean tree at a commit with the new test and without the fix (a detached worktree pinned there), in which the test fails by name (`error: '<name>' failed:` or `VERIFY FAIL <name>`); copy the whole log into evidence/, or ask main for a `red-waived` ruling (<id>\\tred-waived\\t<why>\\t<the tip>) for a pure refactor, a performance-only change or coverage that already exists", .{});
+}
+
 fn checkRuledFiles(arena: Allocator, git: Git, base: []const u8, tip: []const u8, rulings: []Ruling, held: []const u8, report: *Report) !void {
     const empty = "";
     // Exemptions: a new or changed [path] block.
@@ -5668,12 +6263,27 @@ pub fn blobId(text: []const u8, out: *[40]u8) []const u8 {
     return out;
 }
 
+/// The trailers every merge commit carries (tools/release/changes.zig).
+const release_note_template = "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal\nRelease-note: **<short bold lead>** (#<issue>): <one plain public sentence>\n";
+
+/// `--check-message`: the verdict on a drafted merge message, written to `w`.
+/// A refusal names what is wrong and the line to add.
+pub fn writeMessageCheck(arena: Allocator, w: *Io.Writer, message: []const u8) !Exit {
+    if (try release_changes.checkMessage(arena, message)) |bad| {
+        try w.print("merge_gate: REFUSE the merge message: {s}\n  add: {s}\n", .{ bad.reason, bad.add });
+        return .refuse;
+    }
+    try w.writeAll("merge_gate: PASS the merge message carries its release note\n");
+    return .pass;
+}
+
 pub fn writeReport(w: *Io.Writer, report: *const Report, opts: Options, tip: []const u8) !void {
     for (report.lines.items) |l| try w.print("{s}\n", .{l});
     if (report.problems == 0) {
         try w.print("merge-gate: PASS {s} {s}\n", .{ opts.lane, tip });
         try w.writeAll("---- for the merge message (each line is the gate's own output) ----\n");
         for (report.quoted.items) |q| try w.print("{s}\n", .{q});
+        try w.writeAll("---- the merge message also carries its release note (public text; the nightly's notes are grouped by it) ----\n" ++ release_note_template ++ "(check the drafted message before committing: merge_gate --check-message=<file>)\n");
     } else try w.print("merge-gate: REFUSE {s} {s} ({d} missing or refused)\n", .{ opts.lane, tip, report.problems });
 }
 
@@ -5693,6 +6303,7 @@ fn policyAt(arena: Allocator, io: Io, git: Git, opts: Options, tip: []const u8) 
     var p: CostPolicy = .{};
     p.ab_dirs = if (opts.ab_dirs) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_ab_dirs.txt") else null;
     p.macos = if (opts.macos_paths) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_macos_paths.txt") else null;
+    p.red = if (opts.red_paths) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_red_paths.txt") else null;
     if (opts.hot_paths) |path| {
         // An explicit hot-path list: the policy before the row map.
         p.hot = file(arena, io, path);
@@ -5708,10 +6319,11 @@ fn policyAt(arena: Allocator, io: Io, git: Git, opts: Options, tip: []const u8) 
 const usage =
     \\usage: merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<held-files.md>]
     \\                  [--main=<ref>] [--cost-rows=<file> --memory-paths=<file> | --hot-paths=<file>]
-    \\                  [--floor-root=<dir>]
+    \\                  [--floor-root=<dir>] [--red-paths=<file>]
     \\       merge_gate --cost-plan --tip=<sha> [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
     \\       merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
     \\       merge_gate --verify-plan --tip=<sha> [--main=<ref>] [--macos-paths=<file>]
+    \\       merge_gate --check-message=<file>   (the drafted merge message's Release-note trailers)
     \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
     \\       cost window must run, from the row map and the memory list at its merge base; --verify-plan
     \\       the files test-verify names and whether macOS runs it under ThreadSanitizer, from the
@@ -5727,10 +6339,17 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else if (mem.eql(u8, arg, "--verify-plan")) o.verify_plan = true else if (v(arg, "--macos-paths")) |x| o.macos_paths = x else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else if (mem.eql(u8, arg, "--verify-plan")) o.verify_plan = true else if (v(arg, "--macos-paths")) |x| o.macos_paths = x else if (v(arg, "--red-paths")) |x| o.red_paths = x else if (v(arg, "--check-message")) |x| o.check_message = x else {
             why.* = arg;
             return null;
         }
+    }
+    if (o.check_message) |file| {
+        if (file.len == 0) {
+            why.* = "--check-message needs a file";
+            return null;
+        }
+        return o;
     }
     if (o.cost_plan) {
         if (o.tip.len == 0) {
@@ -5828,6 +6447,13 @@ pub fn main(init: std.process.Init) !u8 {
         try w.print("merge_gate: {s}\n{s}", .{ why, usage });
         return @backingInt(Exit.input);
     };
+    if (opts.check_message) |file| {
+        const message = Io.Dir.cwd().readFileAlloc(io, file, arena, .limited(1 << 20)) catch |err| {
+            try w.print("merge_gate: cannot read {s}: {t}\n", .{ file, err });
+            return @backingInt(Exit.input);
+        };
+        return @backingInt(try writeMessageCheck(arena, w, message));
+    }
     var pg: ProcessGit = .{ .io = io };
     const git = pg.git();
     var gh: GhIssues = .{ .io = io };
@@ -8296,6 +8922,11 @@ test "gh's issue state: open, closed, and nothing else (#210)" {
     try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
 }
 
+test "gh's issue state is read from crane-casa/crane, the organization's name since 2026-12-17" {
+    const gh: GhIssues = .{ .io = testing.io };
+    try testing.expectEqualStrings("crane-casa/crane", gh.repo);
+}
+
 const fixture_flaky = @embedFile("merge_gate_fixtures/tabclose1-gate-linux-flaky-0ac5c9936.log");
 
 const fixture_order = @embedFile("merge_gate_fixtures/load119-gate-macos-order-dependent-95e9fad59.log");
@@ -8532,6 +9163,54 @@ test "the command line: --ab-plan needs --tip" {
     try testing.expectEqualStrings("/m", o.ab_dirs.?);
     try testing.expect(parseArgs(&.{"--ab-plan"}, &why) == null);
     try testing.expectEqualStrings("--ab-plan needs --tip", why);
+}
+
+test "the command line: --check-message takes a file and needs nothing else" {
+    var why: []const u8 = "";
+    const o = parseArgs(&.{"--check-message=/tmp/msg"}, &why).?;
+    try testing.expectEqualStrings("/tmp/msg", o.check_message.?);
+    try testing.expect(parseArgs(&.{"--check-message="}, &why) == null);
+    try testing.expectEqualStrings("--check-message needs a file", why);
+}
+
+test "--check-message: a message with its release note passes; one without is refused with the line to add" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var ok: Io.Writer.Allocating = .init(ar);
+    const pass = try writeMessageCheck(ar, &ok.writer, "Merge lane/x abc (Fixes #1): a fix\n\nFixes #1\nRelease-note-category: Fixes\nRelease-note: **A fix** (#1): it works now.\n");
+    try testing.expectEqual(Exit.pass, pass);
+    try testing.expect(mem.indexOf(u8, ok.written(), "PASS the merge message carries its release note") != null);
+    var internal: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.pass, try writeMessageCheck(ar, &internal.writer, "Merge lane/x abc: tooling\n\nRelease-note-category: Internal\n"));
+
+    var none: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &none.writer, "Merge lane/x abc (Fixes #1): a fix\n\nFixes #1\n"));
+    try testing.expect(mem.indexOf(u8, none.written(), "REFUSE the merge message: the message has no Release-note-category trailer") != null);
+    try testing.expect(mem.indexOf(u8, none.written(), "add: Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal\nRelease-note: **<short bold lead>**") != null);
+
+    var missing: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &missing.writer, "Merge lane/x abc: a fix\n\nRelease-note-category: Fixes\n"));
+    try testing.expect(mem.indexOf(u8, missing.written(), "Release-note-category Fixes has no Release-note") != null);
+    try testing.expect(mem.indexOf(u8, missing.written(), "add: Release-note: **<short bold lead>**") != null);
+
+    // The public-text rule: the refusal names the word and never repeats the note.
+    var leak: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &leak.writer, "Merge lane/x abc: a fix\n\nRelease-note-category: Fixes\nRelease-note: **A fix** (#1): measured on server2 by the lane.\n"));
+    try testing.expect(mem.indexOf(u8, leak.written(), "names \"server2\"") != null);
+    try testing.expect(mem.indexOf(u8, leak.written(), "measured on") == null);
+}
+
+test "the PASS block reminds main of the release note" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var report: Report = .{ .arena = ar };
+    var out: Io.Writer.Allocating = .init(ar);
+    try writeReport(&out.writer, &report, .{ .lane = "x", .tip = "t", .evidence = "", .held = "" }, "abc");
+    try testing.expect(mem.indexOf(u8, out.written(), "merge-gate: PASS x abc") != null);
+    try testing.expect(mem.indexOf(u8, out.written(), "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal") != null);
+    try testing.expect(mem.indexOf(u8, out.written(), "merge_gate --check-message=<file>") != null);
 }
 
 test "an `ab-base` ruling: the A/B's tip, its base and why, each commit by any abbreviation" {
@@ -10482,4 +11161,370 @@ test "fixture, the store's own smoke on a pool Mac: the release crane lane norep
     try storeRepo(ar, &g2);
     const r2 = try check(ar, g2.git(), opts, try storeEvidence(ar, fixture_store_smoke, &.{}), held_text, policy);
     try testing.expect(reportHas(&r2, "MISSING release smoke on macos", "the store console's tree ddf82cc36325 is not the tree that merges"));
+}
+
+// ---------------------------------------------------------------------------
+// The red (lane mgred1, GitHub #594): real red and green logs from this
+// week's lanes (tools/merge_gate_fixtures/README.md says where each is from).
+
+const fixture_red = @embedFile("merge_gate_fixtures/flk502-red-395-linux-1c0b64f21.log");
+const fixture_green = @embedFile("merge_gate_fixtures/flk502-green-395-linux-bcd235e62.log");
+const fixture_red_dirty = @embedFile("merge_gate_fixtures/flk564-red-dirty-linux-4fd72ab34.log");
+const fixture_red_verify = @embedFile("merge_gate_fixtures/flakes4-red-verify-linux-58df25d66.log");
+
+const red_tip = "bcd235e62a22ad4e28d029c0d8243e91dd177e15";
+const red_at = "1c0b64f2104e17040330bc4360e6fa3d87787b08";
+const red_dirty_at = "4fd72ab34442e6b151f2cbbe51fab792d818698f";
+const red_verify_at = "25cb6b1fd591c1ef9b841f8cfa95e205e839f020";
+const red_test_1 = "internal.state_machine.test.State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395)";
+const red_test_2 = "algorithms.fetch_integration.test.createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395)";
+const red_verify_test = "discovery.test.named files and directories together discover the union, each file once";
+const red_policy = "src/**\tproduct code\ntools/**\ttools and gates\ntests/wpt_runner/*.zig\tthe WPT runner's modules\n!tools/**.txt\tgate and lint data\n";
+
+test "the red's logs: failing tests by name under their suite, a dirty tree, verify mode's repeat counts, a filtered green" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const red = (try testRun(ar, "red.log", parseRemoteLog(fixture_red).?)).?;
+    try testing.expect(red.clean);
+    try testing.expectEqualStrings(red_at, red.tree);
+    try testing.expectEqual(@as(usize, 2), red.failing.len);
+    try testing.expectEqualStrings("src-xhr", red.failing[0].suite);
+    try testing.expectEqualStrings(red_test_1, red.failing[0].name);
+    try testing.expectEqualStrings(red_test_2, red.failing[1].name);
+    try testing.expectEqual(FailKind.fail, red.failing[0].kind);
+    // Its batch line: filtered, 2 selected, both failed.
+    var xhr: ?Batch = null;
+    for (red.batches) |b| if (mem.eql(u8, b.suite, "src-xhr")) {
+        xhr = b;
+    };
+    try testing.expect(!xhr.?.allPassed());
+
+    const green = (try testRun(ar, "green.log", parseRemoteLog(fixture_green).?)).?;
+    try testing.expectEqual(@as(usize, 0), green.failing.len);
+    try testing.expectEqual(@as(usize, 1), green.batches.len);
+    const gb = green.batches[0];
+    try testing.expectEqualStrings("src-xhr", gb.suite);
+    try testing.expectEqualStrings("*GH #395*", gb.filter.?);
+    try testing.expectEqual(@as(?u64, 2), gb.selected);
+    try testing.expect(gb.allPassed());
+    try testing.expect(gb.selects(red_test_1) and gb.selects(red_test_2));
+    try testing.expect(!gb.selects("internal.state_machine.test.another test"));
+
+    const dirty = (try testRun(ar, "dirty.log", parseRemoteLog(fixture_red_dirty).?)).?;
+    try testing.expect(!dirty.clean);
+    try testing.expectEqual(@as(usize, 2), dirty.failing.len);
+    try testing.expectEqualStrings("tests-devtools", dirty.failing[0].suite);
+
+    const v = (try testRun(ar, "verify.log", parseRemoteLog(fixture_red_verify).?)).?;
+    try testing.expectEqual(@as(usize, 1), v.failing.len);
+    try testing.expectEqual(FailKind.verify, v.failing[0].kind);
+    try testing.expectEqualStrings(red_verify_test, v.failing[0].name);
+    try testing.expectEqualStrings("wpt_runner-discovery", v.failing[0].suite);
+    try testing.expectEqual(@as(u32, 15), v.failing[0].failures);
+    try testing.expectEqual(@as(u32, 15), v.failing[0].runs);
+    try testing.expectEqual(@as(usize, 1), v.verify_pass.len);
+
+    // A batch line that skipped a test shows none of its tests by name; an
+    // unfiltered one selects every test of its suite.
+    const skipped = parseBatchLine("test_launcher: src-xhr: seed 0x1, batch 10: PASS 139 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1 s", "").?;
+    try testing.expect(skipped.filter == null and skipped.selects(red_test_1));
+    try testing.expect(!skipped.allPassed());
+    // A filter that is a whole test name, ": " inside it.
+    const whole = parseBatchLine("test_launcher: src-xhr: filter " ++ red_test_1 ++ ": 1 of 140 tests; seed 0x1, batch 10: PASS 1 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1 s", "").?;
+    try testing.expectEqualStrings(red_test_1, whole.filter.?);
+    try testing.expect(whole.allPassed() and whole.selects(red_test_1) and !whole.selects(red_test_2));
+    try testing.expect(parseBatchLine("test_launcher: tools-mcp_diff: filter *GH #395*: no test of 17 matches, nothing run", "") == null);
+}
+
+test "the red's names: the declaration a test name came from, as Zig source writes it; the policy's lines" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    try testing.expectEqualStrings("createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395)", testDecl(red_test_2).?);
+    try testing.expect(testDecl("no_test_part") == null);
+    try testing.expectEqualStrings("test \"a \\\"quoted\\\" \\\\ name\"", try testDeclSource(ar, "a \"quoted\" \\ name"));
+    var problem: cost_rows.Problem = .{};
+    const list = try parseRedList(ar, red_policy, &problem);
+    try testing.expect(list.needs("src/xhr/internal/state_machine.zig") != null);
+    try testing.expect(list.needs("tools/merge_gate.zig") != null);
+    try testing.expect(list.needs("tools/wpt_build_differences.txt") == null);
+    try testing.expect(list.needs("tests/wpt_runner/ab.zig") != null);
+    try testing.expect(list.needs("docs/x.md") == null);
+    try testing.expectError(error.BadLine, parseRedList(ar, "src/**\n", &problem));
+    try testing.expectEqual(@as(usize, 1), problem.line_no);
+    try testing.expectError(error.BadLine, parseRedList(ar, "src/**\tok\n!\tnothing\n", &problem));
+    try testing.expectEqual(@as(usize, 2), problem.line_no);
+}
+
+/// A lane at `red_tip` (main sha_n merged at its base) that changed two
+/// src/xhr files (the fix and its tests) and a lesson; the red ran at
+/// `red_at` (the tests, not the fix); `sha_a` is a commit after the fix
+/// (only the lesson follows it).
+fn redRepo(ar: Allocator, g: *FakeGit) !void {
+    for ([_][]const u8{ red_tip, red_at, red_dirty_at, red_verify_at, sha_a, sha_n, sha_w }) |s| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s}), s);
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s[0..10]}), s);
+    }
+    try g.put(ar, "merge-base " ++ red_tip ++ " main", sha_n);
+    const lane = "src/xhr/internal/state_machine.zig\x00src/xhr/algorithms/fetch_integration.zig\x00docs/lessons/l.md\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ red_tip, lane);
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ red_tip, lane);
+    for ([_][]const u8{ red_at, red_verify_at, sha_a, sha_w }) |s| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "merge-base --is-ancestor {s} {s}", .{ s, red_tip }), "");
+        try g.put(ar, try std.fmt.allocPrint(ar, "merge-base {s} main", .{s}), sha_n);
+        try g.put(ar, try std.fmt.allocPrint(ar, "diff --name-only --no-renames -z {s} {s}", .{ sha_n, s }), "src/xhr/internal/state_machine.zig\x00");
+    }
+    try g.put(ar, "diff --name-only --no-renames -z " ++ red_at ++ " " ++ red_tip, "src/xhr/internal/state_machine.zig\x00src/xhr/algorithms/fetch_integration.zig\x00docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ red_verify_at ++ " " ++ red_tip, "src/xhr/internal/state_machine.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ red_tip, "docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_w ++ " " ++ red_tip, "src/xhr/internal/state_machine.zig\x00");
+    // The red tests' declarations are in the tip.
+    for ([_][]const u8{ red_test_1, red_test_2 }) |t| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "grep -l --no-color -F -e {s} {s} --", .{ try testDeclSource(ar, testDecl(t).?), red_tip }), red_tip ++ ":src/xhr/x.zig\n");
+    }
+}
+
+fn redOpts() Options {
+    return .{ .lane = "flk502", .tip = red_tip, .evidence = ".", .held = "" };
+}
+
+fn redEvidence(ar: Allocator, logs: []const EvidenceFile, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    try all.appendSlice(ar, logs);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    return readEvidence(ar, all.items);
+}
+
+fn reportQuoted(r: *const Report, needle: []const u8) bool {
+    for (r.quoted.items) |q| if (mem.indexOf(u8, q, needle) != null) return true;
+    return false;
+}
+
+test "the red: a clean red at an ancestor without the fix, its test passing at the tip by name, is accepted and quoted" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const ev = try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-395.log", .text = fixture_green } }, "");
+    const r = try check(ar, g.git(), redOpts(), ev, held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&r, "NOTE red needed", "2 code path(s) (src/xhr/internal/state_machine.zig, src/xhr/algorithms/fetch_integration.zig)"));
+    try testing.expect(reportHas(&r, "OK red: red-395.log", "at 1c0b64f210 (clean), before the fix"));
+    try testing.expect(reportHas(&r, "OK   passes at the tip", "filter that selects its name"));
+    try testing.expect(reportHas(&r, "OK   passes at the tip", "green-395.log:"));
+    try testing.expect(!reportHas(&r, "REFUSED red", ""));
+    try testing.expect(!reportHas(&r, "MISSING red", ""));
+    try testing.expect(reportQuoted(&r, "red at 1c0b64f210 (fails): red-395.log:"));
+    try testing.expect(reportQuoted(&r, "red's test passes at the tip: green-395.log:"));
+    // The red alone: nothing shows its tests passing at the tip.
+    const alone = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{.{ .path = "red-395.log", .text = fixture_red }}, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&alone, "REFUSED red: red-395.log", "none of the 2 test(s) it shows failing passes at the tip"));
+}
+
+test "the red: a dirty tree is refused with the remedy; a red with no red log; at the tip itself" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const dirty = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-dirty.log", .text = fixture_red_dirty }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&dirty, "REFUSED red: red-dirty.log", "the red ran on a tree with uncommitted changes (crane-remote: tree 4fd72ab34442e6b151f2cbbe51fab792d818698f DIRTY (1 paths; first: tests/devtools/flk564_computed_style_order_test.zig)); re-run it clean at 4fd72ab344"));
+    // A dirty red beside a clean one that holds: noted, not counted.
+    const both = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "red-dirty.log", .text = fixture_red_dirty }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&both, "OK red: red-395.log", ""));
+    try testing.expect(reportHas(&both, "NOTE red: not counted: red-dirty.log", "uncommitted changes"));
+    try testing.expect(!reportHas(&both, "REFUSED red", ""));
+
+    const none = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{.{ .path = "green-395.log", .text = fixture_green }}, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&none, "MISSING red: the branch changes code and the evidence holds no red", "copy the whole log into evidence/, or ask main for a `red-waived` ruling"));
+
+    // A failing run at the tip is no red.
+    const at_tip = try std.mem.replaceOwned(u8, ar, fixture_red, red_at, red_tip);
+    const t = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-tip.log", .text = at_tip }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&t, "REFUSED red: red-tip.log", "it ran at the tip itself"));
+}
+
+test "the red: a red at a commit that already holds the fix, or not on the branch, is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const after = try std.mem.replaceOwned(u8, ar, fixture_red, red_at, sha_a);
+    const r = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-after.log", .text = after }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&r, "REFUSED red: red-after.log", "its commit aaaaaaaaaa already holds every code change of the branch"));
+    const elsewhere = try std.mem.replaceOwned(u8, ar, fixture_red, red_at, sha_m);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_m ++ "^{commit}", sha_m);
+    const e = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-elsewhere.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&e, "REFUSED red: red-elsewhere.log", "is not an ancestor of the tip"));
+
+    // On main's history before the merge base: an earlier change's red when
+    // it reached main through a merge (a lane's earlier batch, whose test
+    // its own fix made pass), a red of main's own when it is on main's
+    // first-parent line (a flake shown on main before the branch).
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ red_tip, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_n, "");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ red_tip, "src/xhr/internal/state_machine.zig\x00");
+    const earlier = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-earlier.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&earlier, "REFUSED red: red-earlier.log", "reached main through a merge"));
+    try g.put(ar, "rev-list --first-parent " ++ sha_n, sha_n ++ "\n" ++ sha_m ++ "\n");
+    const mains = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-main.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&mains, "OK red: red-main.log", "at 1111111111 (clean)"));
+}
+
+test "the red: a test gone from the tip, a green whose tree does not stand, a skipped test - none shows the pass" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    // Renamed at the tip: the declarations are in no file of it.
+    for ([_][]const u8{ red_test_1, red_test_2 }) |t| _ = g.answers.remove(try std.fmt.allocPrint(ar, "grep -l --no-color -F -e {s} {s} --", .{ try testDeclSource(ar, testDecl(t).?), red_tip }));
+    const gone = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&gone, "REFUSED red: red-395.log", "is in no file of the tip: the test was renamed or removed"));
+
+    var g2: FakeGit = .{};
+    try redRepo(ar, &g2);
+    // A green at sha_w, before a later change to the lane's code.
+    const stale = try std.mem.replaceOwned(u8, ar, fixture_green, red_tip, sha_w);
+    const st = try check(ar, g2.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-old.log", .text = stale } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&st, "REFUSED red: red-395.log", "green-old.log shows it passing, at 4444444444"));
+    // A whole-suite green that skipped a test shows none of them by name.
+    const skip_body = "test_launcher: src-xhr: seed 0x1, batch 10: PASS 139 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1 s\nBuild Summary: 3/3 steps succeeded; 139/140 tests passed (1 skipped)\n";
+    const skip_log = try remoteLogRt(ar, "tree " ++ red_tip ++ " clean", "linux", "zig build test -Dspec=xhr -Dlaunch-seed=random --summary line", skip_body, "0");
+    const sk = try check(ar, g2.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-skip.log", .text = skip_log } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&sk, "REFUSED red: red-395.log", "no clean log at a tree that stands for the tip shows it passing by name"));
+    // The same line with nothing skipped shows it.
+    const whole_log = try remoteLogRt(ar, "tree " ++ red_tip ++ " clean", "linux", "zig build test -Dspec=xhr -Dlaunch-seed=random --summary line", "test_launcher: src-xhr: seed 0x1, batch 10: PASS 140 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1 s\nBuild Summary: 3/3 steps succeeded; 140/140 tests passed\n", "0");
+    const wh = try check(ar, g2.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-whole.log", .text = whole_log } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&wh, "OK   passes at the tip", "its suite src-xhr ran it whole"));
+}
+
+test "the red: a flake's red is verify mode's repeat count, passed at the tip by its VERIFY PASS line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const pass_body = "VERIFY PASS " ++ red_verify_test ++ ": batched 10/10 in one process, alone 5/5\ntest_launcher: wpt_runner-discovery: verify: 12 of 12 tests PASS, 0 FAIL; 61 processes\nBuild Summary: 5/5 steps succeeded\n";
+    const green = try remoteLogRt(ar, "tree " ++ red_tip ++ " clean", "linux", "zig build test-verify -Dverify-files=tests/wpt_runner/discovery.zig --summary line", pass_body, "0");
+    const r = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-verify.log", .text = fixture_red_verify }, .{ .path = "verify.log", .text = green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&r, "OK red: red-verify.log", "at 25cb6b1fd5 (clean)"));
+    try testing.expect(reportHas(&r, "OK   " ++ red_verify_test, "fails 15 of 15 repeat runs (verify mode)"));
+    try testing.expect(reportHas(&r, "OK   passes at the tip, verify mode passed it by name", "verify.log:"));
+    try testing.expect(reportQuoted(&r, "red at 25cb6b1fd5 (fails 15 of 15 repeat runs (verify mode))"));
+}
+
+test "the red: test-only and docs-only branches need none; a merge base without the policy reads no rule" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const no_red = try redEvidence(ar, &.{}, "");
+    const base = try check(ar, g.git(), redOpts(), no_red, held_text, .{});
+    try testing.expect(reportHas(&base, "NOTE red: tools/merge_gate_red_paths.txt is not at the merge base", "checked by hand"));
+    try testing.expect(!reportHas(&base, "MISSING red", ""));
+
+    const tests_only = "tests/xhr/x_test.zig\x00docs/lessons/l.md\x00tools/wpt_gate_exemptions.txt\x00tools/engine_boundary_baseline.txt\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ red_tip, tests_only);
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ red_tip, tests_only);
+    const t = try check(ar, g.git(), redOpts(), no_red, held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&t, "NOTE red: not required", "its tests are the change"));
+    try testing.expect(!reportHas(&t, "MISSING red", ""));
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ red_tip, "docs/lessons/l.md\x00AGENTS.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ red_tip, "docs/lessons/l.md\x00AGENTS.md\x00");
+    const d = try check(ar, g.git(), redOpts(), no_red, held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&d, "NOTE red: not required", ""));
+    // A policy line without its why is refused where it is read.
+    const bad = try check(ar, g.git(), redOpts(), no_red, held_text, .{ .red = "src/**\n" });
+    try testing.expect(reportHas(&bad, "REFUSED red: tools/merge_gate_red_paths.txt:1 at the merge base", "not <path pattern> TAB why"));
+}
+
+test "the red: main's red-waived ruling stands for the tree it was ruled for, and names why" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try redRepo(ar, &g);
+    const held = held_text ++ "- 9:40 PM ET main: [ruling flk502-9] red-waived: a pure refactor, no behaviour changes\n";
+    const why = "a pure refactor: the two functions moved, no behaviour changed";
+    const ok_ev = try redEvidence(ar, &.{}, "flk502-9\tred-waived\t" ++ why ++ "\t" ++ red_tip[0..10] ++ "\n");
+    const r = try check(ar, g.git(), redOpts(), ok_ev, held, .{ .red = red_policy });
+    try testing.expect(reportHas(&r, "OK red: waived by ruling flk502-9 (red-waived: " ++ why ++ ") for " ++ red_tip[0..10], "the tip itself"));
+    try testing.expect(reportQuoted(&r, "red: waived by [ruling flk502-9]: " ++ why));
+    try testing.expect(!reportHas(&r, "MISSING red", ""));
+    // Ruled for an older tree, before a later change to the lane's code.
+    const old = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{}, "flk502-9\tred-waived\t" ++ why ++ "\t" ++ sha_w[0..10] ++ "\n"), held, .{ .red = red_policy });
+    try testing.expect(reportHas(&old, "REFUSED ruling flk502-9 (red-waived " ++ why ++ ")", "binds to no tree"));
+    // A lane's own id: no held-files line from main.
+    const own = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{}, "flk502-10\tred-waived\t" ++ why ++ "\t" ++ red_tip[0..10] ++ "\n"), held, .{ .red = red_policy });
+    try testing.expect(reportHas(&own, "REFUSED ruling flk502-10", "no `[ruling flk502-10]` line"));
+    // No reason: refused as a line.
+    const star = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{}, "flk502-9\tred-waived\t*\t" ++ red_tip[0..10] ++ "\n"), held, .{ .red = red_policy });
+    try testing.expect(reportHas(&star, "REFUSED rulings.txt:1: red-waived wants", "why the change needs no red"));
+    try testing.expect(reportHas(&star, "MISSING red", ""));
+    // A red that holds leaves the waiver unused.
+    const both = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-395.log", .text = fixture_red }, .{ .path = "green-395.log", .text = fixture_green } }, "flk502-9\tred-waived\t" ++ why ++ "\t" ++ red_tip[0..10] ++ "\n"), held, .{ .red = red_policy });
+    try testing.expect(reportHas(&both, "OK red: red-395.log", ""));
+    try testing.expect(reportHas(&both, "NOTE rulings.txt:1: flk502-9 (red-waived", "matched no finding"));
+}
+
+/// abEvidence with `extra_rulings` after the shared ones.
+fn abEvidenceWith(ar: Allocator, list: []const u8, extra_rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    try all.appendSlice(ar, try evidenceFiles(ar, sha_a));
+    try all.append(ar, .{ .path = "ab/list.txt", .text = list });
+    try all.append(ar, .{ .path = "rulings.txt", .text = try std.mem.concat(ar, u8, &.{ rulings_text, extra_rulings }) });
+    return readEvidence(ar, all.items);
+}
+
+test "the check: an A/B list may lack the files main's per-file ab-waived rulings name, and only those" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abRepo(ar, &g);
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = ab_map_text };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const held = held_text ++ "- 4:14 PM ET main: [ruling lane1-8] dom/nodes/b.html joined the worklist after the lane's A/B\n";
+    const short = "dom/nodes/a.html\nurl/e.html\n";
+
+    const r1 = try check(ar, g.git(), opts, try abEvidenceWith(ar, short, "lane1-8\tab-waived\tdom/nodes/b.html\t" ++ sha_b[0..10] ++ "\n"), held, policy);
+    try testing.expect(reportHas(&r1, "OK A/B list: dom/nodes/b.html is not in ab/list.txt, waived by ruling lane1-8", "joined the worklist"));
+    try testing.expect(reportHas(&r1, "OK A/B list: ab/list.txt holds 2 of the 3 files the diff needs", "1 waived file by file above"));
+    try testing.expect(reportQuoted(&r1, "A/B list: dom/nodes/b.html waived by [ruling lane1-8]"));
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+
+    // A waiver for another file leaves the lack refused.
+    const r2 = try check(ar, g.git(), opts, try abEvidenceWith(ar, short, "lane1-8\tab-waived\turl/zzz.html\t" ++ sha_b[0..10] ++ "\n"), held, policy);
+    try testing.expect(reportHas(&r2, "MISSING A/B", "ab/list.txt lacks 1 of the 3 files the diff needs (the first: dom/nodes/b.html)"));
+    try testing.expect(reportHas(&r2, "NOTE rulings.txt:", "lane1-8 (ab-waived url/zzz.html) matched no finding"));
+
+    // Ruled for a tree that does not stand for the tip: refused, and the lack with it.
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_m ++ "^{commit}", sha_m);
+    try g.put(ar, "rev-parse --verify --quiet " ++ sha_m[0..10] ++ "^{commit}", sha_m);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_b, "src/dom/a.zig\x00");
+    const r3 = try check(ar, g.git(), opts, try abEvidenceWith(ar, short, "lane1-8\tab-waived\tdom/nodes/b.html\t" ++ sha_m[0..10] ++ "\n"), held, policy);
+    try testing.expect(reportHas(&r3, "REFUSED ruling lane1-8 (ab-waived dom/nodes/b.html)", "binds to no tree"));
+    try testing.expect(reportHas(&r3, "MISSING A/B", "lacks 1 of the 3 files"));
+
+    // A list that holds everything leaves the waiver unused; nothing else changes.
+    const r4 = try check(ar, g.git(), opts, try abEvidenceWith(ar, "dom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/e.html\n", "lane1-8\tab-waived\tdom/nodes/b.html\t" ++ sha_b[0..10] ++ "\n"), held, policy);
+    try testing.expect(reportHas(&r4, "OK A/B list", "ab/list.txt holds the 3 files the diff needs"));
+    try testing.expect(reportHas(&r4, "NOTE rulings.txt:", "lane1-8 (ab-waived dom/nodes/b.html) matched no finding"));
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+}
+
+test "the red policy main reads: the committed tools/merge_gate_red_paths.txt parses and names code, not data" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var problem: cost_rows.Problem = .{};
+    const list = try parseRedList(ar, @embedFile("merge_gate_red_paths.txt"), &problem);
+    for ([_][]const u8{ "src/dom/node.zig", "src/runtime/engines/v8/v8_wrapper.cpp", "tools/merge_gate.zig", "tools/perf_bench/window.zig", "tests/wpt_runner/ab.zig", "build.zig", "build.zig.zon", "include/crane.h" }) |p|
+        try testing.expect(list.needs(p) != null);
+    for ([_][]const u8{ "tools/global_state_baseline.txt", "tools/merge_gate_red_paths.txt", "tools/merge_gate_fixtures/flk502-red-395-linux-1c0b64f21.log", "tests/html/x_test.zig", "tests/support/give_up.zig", "docs/lessons/x.md", "specs/whatwg/dom.md" }) |p|
+        try testing.expect(list.needs(p) == null);
 }

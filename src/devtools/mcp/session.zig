@@ -7,6 +7,7 @@
 //! events that come (client.EventSink).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const client_mod = @import("client.zig");
 const Client = client_mod.Client;
@@ -202,6 +203,9 @@ pub const NetworkMocks = struct {
     }
 };
 
+/// `Page.new_document`: how far the main frame's newest document has come.
+pub const NewDocument = enum { none, committed, loaded };
+
 pub const Page = struct {
     /// The MCP page id (McpPage.id).
     id: u32,
@@ -222,6 +226,23 @@ pub const Page = struct {
     /// cleared: what ends Puppeteer's waitForNavigation for a same-document
     /// navigation (LifecycleWatcher's sameDocumentNavigation).
     same_document_navigated: bool = false,
+    /// How far the main frame's newest document has come since this was
+    /// last cleared: what ends Puppeteer's waitForNavigation for a
+    /// cross-document navigation - goBack/goForward's, which may show a
+    /// page the back/forward cache kept instead of loading one. Its
+    /// LifecycleWatcher (waitUntil "load") ends once the frame has a new
+    /// loaderId - the lifecycle "init" Crane sends before each
+    /// Page.frameNavigated of a new document, `committed` here - and its
+    /// lifecycle has reached "load" since: at the load event
+    /// (Page.loadEventFired), or when the frame stops loading
+    /// (Page.frameStoppedLoading, to which Frame._onLoadingStopped adds
+    /// "load"), `loaded` here. A page the cache shows again fires no load
+    /// event - its load ran when it first loaded - and the frame stops
+    /// loading after its pageshow (puppeteer aee14430ade2,
+    /// packages/puppeteer-core/src/cdp/LifecycleWatcher.ts
+    /// #checkLifecycleComplete, Frame.ts _onLifecycleEvent and
+    /// _onLoadingStopped; lane bfh1, GitHub #534).
+    new_document: NewDocument = .none,
     /// McpPage.init's focus emulation was asked for.
     focus_emulated: bool = false,
     /// The emulate tool's state Puppeteer keeps per page: a user agent
@@ -415,6 +436,12 @@ pub const Session = struct {
     next_isolated_context: u32 = 1,
     /// The wait a tool's action runs under (wait.zig), if any.
     watch: ?*Watch = null,
+    /// Test builds only: how many `waitUntil` calls reached their deadline
+    /// with their event still to come - what a test reads to assert that a
+    /// wait ended at its event, not at its timeout (an order, counted:
+    /// tests/AGENTS.md "Tests check instruction counts and events, never
+    /// elapsed time").
+    given_up_waits: if (builtin.is_test) u32 else void = if (builtin.is_test) 0 else {},
     /// Active heap snapshot capture (tools/memory.zig), if any.
     heap_capture: ?*HeapCapture = null,
     /// Active file-chooser interception wait (tools/input.zig), if any.
@@ -833,6 +860,19 @@ pub const Session = struct {
         }
         if (std.mem.eql(u8, method, "Page.loadEventFired")) {
             page.load_fired = true;
+            if (page.new_document == .committed) page.new_document = .loaded;
+            if (self.watch) |w| if (w.page == page and w.loaded_new_document) {
+                w.navigation_finished = true;
+            };
+            return;
+        }
+        if (std.mem.eql(u8, method, "Page.frameStoppedLoading")) {
+            // Puppeteer's Frame._onLoadingStopped: the main frame's
+            // lifecycle has "load" - which ends a wait for a new document's
+            // load, a page the back/forward cache showed again included
+            // (`new_document`).
+            if (!std.mem.eql(u8, str(p.get("frameId")), page.mainFrameId())) return;
+            if (page.new_document == .committed) page.new_document = .loaded;
             if (self.watch) |w| if (w.page == page and w.loaded_new_document) {
                 w.navigation_finished = true;
             };
@@ -872,6 +912,8 @@ pub const Session = struct {
             try page.console.split(self.allocator, null);
             try page.network.split(self.allocator, page.mainFrameId());
             page.clearCssSheets(self.allocator);
+            // A new document: its "load" is still to come (`new_document`).
+            page.new_document = .committed;
             if (self.watch) |w| if (w.page == page) {
                 w.loaded_new_document = true;
                 w.navigation_started = true;
@@ -995,7 +1037,10 @@ pub const Session = struct {
     pub fn waitUntil(self: *Session, timeout_ms: u32, context: anytype, comptime done: fn (@TypeOf(context)) bool) !bool {
         const deadline = client_mod.Deadline.after(timeout_ms);
         while (!done(context)) {
-            const left_ns = deadline.leftNs() orelse return false;
+            const left_ns = deadline.leftNs() orelse {
+                if (builtin.is_test) self.given_up_waits += 1;
+                return false;
+            };
             _ = try self.client.pump(@min(left_ns, 10 * std.time.ns_per_ms));
         }
         return true;

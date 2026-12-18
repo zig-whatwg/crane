@@ -72,7 +72,10 @@ test "replaceState of a File whose file then changes: the state's File fails its
 
 test "the entry keeps the File after its document is gone: back to it, history.state's File reads the file as it is then" {
     var page: FilePage = undefined;
-    try page.open();
+    // The document is gone when the traversal comes back: a Browser whose
+    // back/forward cache keeps no page (since lane bfh1, GitHub #534, a tab
+    // the host made keeps its pages, as a popup does).
+    try page.openWith(.{ .back_forward_cache_size = 0 });
     defer page.close();
     try page.write("kept.txt", "kept-bytes");
     try page.select("kept.txt");
@@ -93,6 +96,38 @@ test "the entry keeps the File after its document is gone: back to it, history.s
     ));
     try testing.expectEqualStrings("File kept.txt 10 read kept-bytes", try page.evaluate(describe_state));
     // The File is the file's, not a copy of its bytes.
+    try page.delete("kept.txt");
+    try testing.expectEqualStrings("File kept.txt 10 NotFoundError", try page.evaluate(describe_state));
+}
+
+test "back to the entry a kept document was left from: the document itself, whose state's File reads the file as it is then" {
+    var page: FilePage = undefined;
+    try page.open();
+    defer page.close();
+    try page.write("kept.txt", "kept-bytes");
+    try page.select("kept.txt");
+    try testing.expectEqualStrings("pushed", try page.evaluate(
+        \\(() => {
+        \\  window.marker = 'first';
+        \\  history.pushState({ f: document.getElementById('f').files[0] }, '', '?pushed');
+        \\  return 'pushed';
+        \\})()
+    ));
+    const next = try page.url("/echo?next");
+    const before_next = page.h.seen.items.len;
+    try page.navigateBy(try std.fmt.allocPrint(page.h.arena(), "(() => {{ location.href = '{s}'; return 'ok'; }})()", .{next}));
+    _ = try page.h.waitEvent("Page.frameStoppedLoading", before_next);
+    // Back to the pushed entry: the back/forward cache shows the document
+    // that was left from it again (lane bfh1, GitHub #534: a tab the host
+    // made keeps its pages, as a popup does) - no load event; the frame
+    // stops loading after its pageshow.
+    const before_back = page.h.seen.items.len;
+    _ = try page.evaluate("(() => { history.back(); return 'ok'; })()");
+    _ = try page.h.waitEvent("Page.frameStoppedLoading", before_back);
+    try testing.expectEqualStrings("kept document ?pushed", try page.evaluate(
+        \\(() => (window.marker === undefined ? 'new document ' : 'kept document ') + location.search)()
+    ));
+    try testing.expectEqualStrings("File kept.txt 10 read kept-bytes", try page.evaluate(describe_state));
     try page.delete("kept.txt");
     try testing.expectEqualStrings("File kept.txt 10 NotFoundError", try page.evaluate(describe_state));
 }

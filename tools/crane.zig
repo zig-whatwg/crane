@@ -182,6 +182,8 @@ pub const usage =
     \\  --proxy-server=<rules>           Chrome proxy rules
     \\  --proxy-bypass-list=<rules>      Chrome proxy bypass rules
     \\  --no-startup-window              Do not navigate the initial tab on startup
+    \\  --disable-back-forward-cache     Keep no page in the back/forward cache (a
+    \\                                   traversal back loads the page again)
     \\  --headless[=new|old]             Accepted (Crane is always headless)
     \\  --check-leaks                    Use leak-checking allocator and report at exit
     \\  --version, -v                    Print version and commit SHA

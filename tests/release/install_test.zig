@@ -1,5 +1,5 @@
 //! `install` (the repository's root), the one-line nightly installer:
-//! `curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash`.
+//! `curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash`.
 //! Each test runs the script itself under sh (or bash, read from stdin as
 //! `curl | bash` hands it over) against fixture releases: a GitHub API
 //! answer, the releases Atom feed and assets written with the release
@@ -296,7 +296,7 @@ const Fixture = struct {
         for (all.items, 0..) |tag, i| {
             try json.print(f.a,
                 \\  {{
-                \\    "url": "https://api.github.com/repos/zig-whatwg/crane/releases/{d}",
+                \\    "url": "https://api.github.com/repos/crane-casa/crane/releases/{d}",
                 \\    "tag_name": "{s}",
                 \\    "name": "Crane ({s})",
                 \\    "body": "tag_name: nightly-1999-01-01 is text, not a tag, nor is tag_name: v9.9.9",
@@ -307,7 +307,7 @@ const Fixture = struct {
             try atom.print(f.a,
                 \\  <entry>
                 \\    <id>tag:github.com,2008:Repository/1/{s}</id>
-                \\    <link rel="alternate" type="text/html" href="https://github.com/zig-whatwg/crane/releases/tag/{s}"/>
+                \\    <link rel="alternate" type="text/html" href="https://github.com/crane-casa/crane/releases/tag/{s}"/>
                 \\    <title>{s}</title>
                 \\  </entry>
                 \\
@@ -699,7 +699,7 @@ test "install: no asset for this OS or architecture says what it detected and wh
         const r = try f.run(case.machine, .file, &.{"--cli"}, &.{});
         try testing.expect(r.code != 0);
         try expectContains(r.stderr, case.detected);
-        try expectContains(r.stderr, "https://github.com/zig-whatwg/crane#building-from-source");
+        try expectContains(r.stderr, "https://github.com/crane-casa/crane#building-from-source");
         try testing.expect(!f.exists("home/.crane"));
         try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
         try f.expectNoTemp();
@@ -855,6 +855,8 @@ test "install: CRANE_INSTALL_DIR and --bin-dir place it; a bin directory off PAT
     for (0..2) |_| try expectOk(try f.run(linux, .file, &.{ "--bin-dir", f.path("tools/bin"), "--modify-path" }, &env));
     const rc = try f.tmp.dir.readFileAlloc(testing.io, "home/.zshrc", f.a, .limited(4096));
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, rc, line));
+    // The line says what wrote it: the program and Crane's repository.
+    try expectContains(rc, "# crane-nightly (https://github.com/crane-casa/crane)\n");
 }
 
 test "install: --help says what it does and touches nothing" {
@@ -865,6 +867,9 @@ test "install: --help says what it does and touches nothing" {
     const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--help"}, &.{});
     try expectOk(r);
     for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR", "--components=<list>", crash_flag_note }) |word| try expectContains(r.stdout, word);
+    // The one-line installer it names is the organization's (crane-casa since
+    // 2026-12-17: github.com/zig-whatwg only redirects there).
+    try expectContains(r.stdout, "curl -fsSL https://raw.githubusercontent.com/crane-casa/crane/main/install | bash\n");
     try testing.expect(!f.exists("home/.crane"));
     const unknown = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--frobnicate"}, &.{});
     try testing.expect(unknown.code != 0);
@@ -1160,6 +1165,7 @@ test "install: --lib installs the C library alone - libcrane.a, crane.h, the lin
     try expectContains(pc, "libdir=${prefix}/lib\n");
     try expectContains(pc, "includedir=${prefix}/include\n");
     try expectContains(pc, "Name: crane\n");
+    try expectContains(pc, "URL: https://github.com/crane-casa/crane\n");
     try expectContains(pc, "Version: 2026.12.03\n");
     try expectContains(pc, "Cflags: -I${includedir}\n");
     try expectContains(pc, "Libs: -L${libdir} -lcrane -lm\n");
