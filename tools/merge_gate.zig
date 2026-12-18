@@ -136,6 +136,19 @@
 //! <id>]: <why>" beside each item it lets through. It never covers a test
 //! file or a gate data file: a ruling naming one is refused.
 //!
+//! The kinds an evidence-stands ruling covers (lane mgtool3, GitHub #602):
+//! an optional last column, `<path>\t<tree>\t<why>\t<kinds>`, names them,
+//! comma-separated, from `ab` (the A/B, its bug-finding gate and WPT
+//! verify), `native` (zig build test, test-browser, the wpt-runner build,
+//! test-verify, check-cross-links), `smoke`, `cost-instructions` (a Linux
+//! instruction window, or a Mac pair's default pass) and `cost-memory` (the
+//! memory pass, a Mac pair's own included). Such a ruling lets the file stand
+//! only for evidence of those kinds (`EvidenceKinds`, `Context.standing`):
+//! a refactor on a per-call path leaves the A/B and the memory window
+//! standing and not the instruction pair ([ruling clk574-10]). A ruling
+//! without the column covers every kind, as before; an unknown kind refuses
+//! the line.
+//!
 //! Known timing-bound results need no ruling (`TimingBound`): an A/B loss or
 //! an unstable WPT verify entry of a file whose latest disposition in
 //! tools/wpt_loss_dispositions.txt is timing-bound (and not resolved by a
