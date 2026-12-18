@@ -735,6 +735,18 @@ pub const NetworkContext = struct {
     }
 };
 
+/// Fetch 2.6: "Each connection is identified by an associated key (a network
+/// partition key), origin (an origin), and credentials (a boolean)." The
+/// origin is the request URL's; this is the rest.
+pub const ConnectionKey = struct {
+    /// The request's network partition key (Fetch 2.7), serialized: its
+    /// client's top-level site - Crane's second key is null ([ruling
+    /// net11-1]). Null: the request has no client. BORROWED.
+    partition: ?[]const u8 = null,
+    /// HTTP-network-or-cache fetch's includeCredentials.
+    credentials: bool = false,
+};
+
 /// How many HTTP/1.x connections a Browser opens to one destination at once.
 /// Every browser has six: Chromium, g_max_sockets_per_group's kNormal entry
 /// ("Default to allow up to 6 connections per host",
