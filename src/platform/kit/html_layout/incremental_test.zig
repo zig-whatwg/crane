@@ -469,6 +469,34 @@ test "a removed node freed by the read: its boxes still go - by the id kept, or 
     try testing.expectEqual(full, f.layout.full_passes);
 }
 
+test "a display: contents element removed with no box regenerates the level it was generated into, found by that level's node - never by a box index another box has taken since" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const contents = try f.tree.element(body, "div", test_tree.contents());
+    _ = try f.tree.text(contents, "A");
+    _ = try f.tree.text(body, "XX");
+    _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 4));
+    try f.start();
+    const full = f.layout.full_passes;
+    // display: none now, and the body's box made again (a structural style
+    // change) in the same batch: the new level never meets the element as
+    // display: contents, and the slot the body's old box had is the new
+    // level's anonymous block around "XX" (box_tree's free list hands out
+    // the last slot freed first).
+    f.tree.at(contents).style = test_tree.none();
+    f.restyled(contents);
+    f.tree.at(body).style.white_space_collapse = .preserve;
+    f.restyled(body);
+    try f.expectWhole();
+    // Removed with no box of its own: the level its children were in is the
+    // body's, whatever box holds it now.
+    f.tree.remove(contents);
+    f.removed(body, contents);
+    try f.expectWhole();
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
 test "insertions and removals read together: a box whose node a later report moves is never an insertion's anchor" {
     var f = try Fixture.init();
     defer f.deinit();
