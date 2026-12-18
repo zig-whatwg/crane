@@ -2179,23 +2179,122 @@ pub fn computedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?Hel
 /// slotted nodes) reads correctly in any order. One reader per sequence of
 /// reads with no DOM change between them: its stack names the ancestors of
 /// the last element read.
+///
+/// The reads' own setup, too (GitHub #557: 40% of a dump whose every style
+/// was cached): a read checks the active sheets (`ensureActive`: the media
+/// values, the environment, the top layer, focus-visible), the page color
+/// scheme, the singleton states and the registered properties, and walks
+/// its element's flat-tree lineage from the root, validating each cached
+/// style on the way. None of that can change between two reads that run no
+/// script. The reader takes those inputs ONCE (`Prepared`, again only when
+/// the tree version, the generation or the slot version moved, or the
+/// document changed), and keeps the lineage it last walked with the
+/// resolution's state after each entry (`LineageState`), so a read starts
+/// below the nearest ancestor it already read - in tree order, its parent.
+/// The style each read resolves, and when it resolves one, are what
+/// `computedStyle` gives: the lineage above that ancestor was validated by
+/// an earlier read of the same inputs, and a reused entry must still hold
+/// the style it held then, be no volatile style (resolved again on every
+/// read) and no drop-down select (whose children inherit from its picker).
+/// Debug builds assert at each read that the tree version, the generation
+/// and the slot version are the prepared ones.
 pub const TreeStyleReader = struct {
+    allocator: Allocator,
     filter: ancestor_filter.Walk,
+    prepared: ?Prepared = null,
+    /// The last read's flat-tree lineage below the reuse point, root first,
+    /// each entry with the resolution's state after it.
+    lineage: std.ArrayList(LineageState) = .empty,
+    /// The document element's metrics (Values 4 6.1.1), from the read that
+    /// walked the root.
+    root: RootMetrics = .{},
 
     pub fn init(allocator: Allocator) TreeStyleReader {
-        return .{ .filter = .{ .allocator = allocator } };
+        return .{ .allocator = allocator, .filter = .{ .allocator = allocator } };
     }
 
     pub fn deinit(self: *TreeStyleReader) void {
         self.filter.deinit();
+        self.lineage.deinit(self.allocator);
     }
 
-    /// `computedStyle(element, null)`, resolved with the reader's filter:
-    /// HELD - `defer held.release()` at once.
+    /// `computedStyle(element, null)`, resolved with the reader's filter and
+    /// inputs: HELD - `defer held.release()` at once.
     pub fn computedStyle(self: *TreeStyleReader, element: *runtime.Instance) Error!?HeldStyle {
-        const style = (try resolvedStyleIn(element, null, &self.filter)) orelse return null;
+        const style = (try resolvedStyleWith(element, null, &self.filter, self)) orelse return null;
         return try held_style.hold(element.ctx, style);
     }
+
+    /// `isBeingRenderedOrDelegating(element)`, its style read through the
+    /// reader.
+    pub fn isBeingRenderedOrDelegating(self: *TreeStyleReader, element: *runtime.Instance) Error!bool {
+        return renderedInFlatTreeWith(null, self, element, true, false);
+    }
+
+    /// `isBeingRendered(element)`, its style read through the reader.
+    pub fn isBeingRendered(self: *TreeStyleReader, element: *runtime.Instance) Error!bool {
+        return renderedInFlatTreeWith(null, self, element, false, false);
+    }
+
+    /// The index in `lineage` of `node`, searched from the deepest entry.
+    fn indexOf(self: *const TreeStyleReader, node: *NodeBase) ?usize {
+        var k = self.lineage.items.len;
+        while (k > 0) {
+            k -= 1;
+            if (self.lineage.items[k].node == node) return k;
+        }
+        return null;
+    }
+
+    /// Whether the resolution may start below lineage entry `k`: it still
+    /// holds the style it held when the reader walked it, and neither it nor
+    /// anything above it is volatile or a select's picker parent.
+    fn reusable(self: *const TreeStyleReader, k: usize) bool {
+        const entry = self.lineage.items[k];
+        if (!entry.reusable) return false;
+        const e = instanceOf(entry.node) orelse return false;
+        const state = element_style.existingOf(e) orelse return false;
+        const cached = state.cached orelse return false;
+        return cached.style == entry.style and cached.serial == entry.serial;
+    }
+};
+
+/// The inputs a read resolves with that no read changes (TreeStyleReader;
+/// `prepare`, the prologue of every read).
+const Prepared = struct {
+    document: *runtime.Instance,
+    active: *Active,
+    key: Key,
+    focused_element: ?*runtime.Instance,
+    preferred_color_scheme: css.color_scheme.Scheme,
+    page_color_scheme: css.color_scheme.Scheme,
+    registered: ?*css.registered_properties.Snapshot,
+};
+
+/// A lineage entry a reader walked, and the resolution's state after it -
+/// what the next entry down inherits from.
+const LineageState = struct {
+    node: *NodeBase,
+    /// The entry's cached style and serial when it was walked.
+    style: *const ComputedStyle,
+    serial: u32,
+    /// No volatile style at or above it, and no drop-down select.
+    reusable: bool,
+    parent_style: ?*const ComputedStyle,
+    parent_after_change: ?*const ComputedStyle,
+    parent_volatile: bool,
+    parent_serial: u32,
+    parent_base_serial: u32,
+    parent_rendered: bool,
+    parent_state: ?*ElementStyle,
+};
+
+/// The root element's metrics root-relative lengths read (Values 4 6.1.1).
+const RootMetrics = struct {
+    font_size: f64 = 16,
+    line_height: f64 = 19.2,
+    vertical: bool = false,
+    upright: bool = false,
 };
 
 /// The style `computedStyle` holds, resolved now (and the style change
@@ -2232,21 +2331,14 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
 /// itself (UpdateWalk.update): the lineage above it, resolved here when its
 /// caches are stale, is matched unfiltered.
 fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk) Error!?*const ComputedStyle {
-    const node = instance_bridge.getNodeBase(element) orelse return null;
-    if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
-    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
-    const engine = hooks.engineOf(document) orelse return null;
-    // Long Animation Frames §3.2.3: a read that recalculates a style is a
-    // style recalculation of its document - "begin style recalculation" and
-    // "end style recalculation" - counted, while a script is pending, as
-    // that script's forced style duration. Begun at the first element the
-    // read resolves (below), not for a read every cache answers: Blink
-    // probes only a style update that runs (Document::UpdateStyleAndLayoutTree
-    // with style dirty). Ended when the read returns.
-    var forced: ?script_timing.StyleWork = null;
-    defer script_timing.endStyleOrLayoutWork(forced);
-    engine.enterResolution();
-    defer engine.resolving = false;
+    return resolvedStyleWith(element, pseudo, walk, null);
+}
+
+/// The inputs of a read of `document`'s styles, found before its lineage is
+/// walked: the active sheets (rebuilt if anything they depend on moved),
+/// the page color scheme, the singleton states, the cache key and the
+/// registered properties (resolvedStyleWith; TreeStyleReader keeps them).
+fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
     const active = try engine.ensureActive(document);
     // HTML 4.2.5.1's re-run, when a meta element's own steps asked for it.
     // A changed answer moves the generation every cached style is keyed
@@ -2263,29 +2355,87 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
         }
     }
     const singletons = singletonState(document);
-    var res: Resolution = .{
-        .allocator = engine.allocator,
-        .document = document,
-        .engine = engine,
-        .active = active,
-        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
-        .focused_element = singletons.focused,
-    };
-    defer res.deinit();
+    const key: Key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key };
     // CSS Color Adjustment 1 2.1: "the page color scheme is determined by
     // finding the used color scheme, given the preferred color scheme and
     // the page's supported color schemes". The preference is the host's, as
     // prefers-color-scheme reads it; a change to it moves the media values,
     // and with them the generation every cached style is keyed on.
-    res.preferred_color_scheme = if (active.media.prefers_color_scheme == .dark) .dark else .light;
-    res.page_color_scheme = css.color_scheme.used(engine.page_color_schemes, res.preferred_color_scheme);
-    res.registered = try engine.registeredSnapshot(document, &active.media);
+    const preferred: css.color_scheme.Scheme = if (active.media.prefers_color_scheme == .dark) .dark else .light;
+    return .{
+        .document = document,
+        .active = active,
+        .key = key,
+        .focused_element = singletons.focused,
+        .preferred_color_scheme = preferred,
+        .page_color_scheme = css.color_scheme.used(engine.page_color_schemes, preferred),
+        .registered = try engine.registeredSnapshot(document, &active.media),
+    };
+}
 
-    // The flat-tree lineage, the element first.
+/// A reader's prepared inputs for a read of `document`, when they still
+/// hold: the same document, and the tree version, generation and slot
+/// version they were taken at (Debug asserts that those never moved under a
+/// reader). Null: prepare again.
+fn readerInputs(engine: *StyleEngine, document: *runtime.Instance, reader: *const TreeStyleReader) ?Prepared {
+    const p = reader.prepared orelse return null;
+    if (p.document != document) return null;
+    const same = engine.styleTreeVersion(document) == p.key.tree_version and readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
+    if (builtin.mode == .debug) invariant.assert(same, @src());
+    return if (same) p else null;
+}
+
+/// resolvedStyleIn, through a TreeStyleReader's prepared inputs and the
+/// lineage it last walked when `reader` is given.
+fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk, reader: ?*TreeStyleReader) Error!?*const ComputedStyle {
+    const node = instance_bridge.getNodeBase(element) orelse return null;
+    if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
+    const engine = hooks.engineOf(document) orelse return null;
+    // Long Animation Frames §3.2.3: a read that recalculates a style is a
+    // style recalculation of its document - "begin style recalculation" and
+    // "end style recalculation" - counted, while a script is pending, as
+    // that script's forced style duration. Begun at the first element the
+    // read resolves (below), not for a read every cache answers: Blink
+    // probes only a style update that runs (Document::UpdateStyleAndLayoutTree
+    // with style dirty). Ended when the read returns.
+    var forced: ?script_timing.StyleWork = null;
+    defer script_timing.endStyleOrLayoutWork(forced);
+    engine.enterResolution();
+    defer engine.resolving = false;
+    const prepared = (if (reader) |r| readerInputs(engine, document, r) else null) orelse fresh: {
+        const p = try prepare(engine, document);
+        if (reader) |r| {
+            r.prepared = p;
+            r.lineage.clearRetainingCapacity();
+        }
+        break :fresh p;
+    };
+    var res: Resolution = .{
+        .allocator = engine.allocator,
+        .document = document,
+        .engine = engine,
+        .active = prepared.active,
+        .key = prepared.key,
+        .focused_element = prepared.focused_element,
+        .preferred_color_scheme = prepared.preferred_color_scheme,
+        .page_color_scheme = prepared.page_color_scheme,
+        .registered = prepared.registered,
+    };
+    defer res.deinit();
+
+    // The flat-tree lineage, the element first - with a reader, up to the
+    // nearest ancestor it walked and may start below (`reuse`, its index in
+    // the reader's lineage).
     var lineage: std.ArrayList(LineageEntry) = .empty;
     defer lineage.deinit(engine.allocator);
+    var reuse: ?usize = null;
     var current: *NodeBase = node;
     while (true) {
+        if (reader) |r| if (current != node) if (r.indexOf(current)) |k| if (r.reusable(k)) {
+            reuse = k;
+            break;
+        };
         var slotted = false;
         const parent = flatParent(current, &slotted);
         try lineage.append(engine.allocator, .{ .node = current, .slotted = slotted });
@@ -2295,6 +2445,9 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             .element => |p| current = p,
         }
     }
+    // The lineage's last entry is the root's unless it stops below a reused
+    // ancestor.
+    const has_root = reuse == null;
 
     // From the root down: reuse each valid cache, resolve the rest.
     var parent_style: ?*const ComputedStyle = null;
@@ -2314,6 +2467,23 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
     // H-R3-ENGINE-KEY: the effect stack's view for this read, found once
     // (again after a transition started or was canceled).
     var animation_reader = animations.effect_stack.reader(element);
+    if (reader) |r| {
+        r.lineage.shrinkRetainingCapacity(if (reuse) |k| k + 1 else 0);
+        if (reuse) |k| {
+            const above = r.lineage.items[k];
+            parent_style = above.parent_style;
+            parent_after_change = above.parent_after_change;
+            parent_volatile = above.parent_volatile;
+            parent_serial = above.parent_serial;
+            parent_base_serial = above.parent_base_serial;
+            parent_rendered = above.parent_rendered;
+            parent_state = above.parent_state;
+            res.root_font_size = r.root.font_size;
+            res.root_line_height = r.root.line_height;
+            res.root_vertical = r.root.vertical;
+            res.root_upright = r.root.upright;
+        }
+    }
     var i = lineage.items.len;
     while (i > 0) {
         i -= 1;
@@ -2358,7 +2528,7 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             if (forced == null) forced = script_timing.beginForcedStyleRecalculation(document);
             var reads: selector_matching.StateReads = .{};
             const event = styleChangeEvent(state.cached, res.key, is_focused_now, parent_base_serial, parent_volatile);
-            const resolved = try resolveOne(&res, e, entry.node, state, null, parent_style, i == lineage.items.len - 1, &reads, .{
+            const resolved = try resolveOne(&res, e, entry.node, state, null, parent_style, has_root and i == lineage.items.len - 1, &reads, .{
                 .event = event,
                 .parent_rendered = parent_rendered,
                 .parent_after_change = parent_after_change,
@@ -2432,7 +2602,7 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             if (reaches_layout) @import("../layout_source.zig").changed(e, .inherited);
         }
         const cached = state.cached.?;
-        if (i == lineage.items.len - 1) {
+        if (has_root and i == lineage.items.len - 1) {
             // Values 4 §6.1.1: copy available root metrics at the existing
             // root pass. Descendants retain no style pointer and recascade
             // nothing just to evaluate their root-relative lengths.
@@ -2468,6 +2638,26 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
             parent_serial = picker.serial;
             parent_base_serial = picker.base_serial;
             parent_rendered = picker.rendered;
+        }
+        // The reader keeps the state after the entry, for the reads below it.
+        if (reader) |r| {
+            if (has_root and i == lineage.items.len - 1) r.root = .{ .font_size = res.root_font_size, .line_height = res.root_line_height, .vertical = res.root_vertical, .upright = res.root_upright };
+            try r.lineage.append(r.allocator, .{
+                .node = entry.node,
+                .style = cached.style,
+                .serial = cached.serial,
+                // A drop-down select's children inherit from its picker or,
+                // for its button, from it: the state after it depends on the
+                // child the read came down to.
+                .reusable = !parent_volatile and selectKind(e) != .drop_down,
+                .parent_style = parent_style,
+                .parent_after_change = parent_after_change,
+                .parent_volatile = parent_volatile,
+                .parent_serial = parent_serial,
+                .parent_base_serial = parent_base_serial,
+                .parent_rendered = parent_rendered,
+                .parent_state = parent_state,
+            });
         }
     }
     const state = element_style.existingOf(element) orelse return null;
@@ -5692,6 +5882,12 @@ pub fn flatTreeParentElement(element: *runtime.Instance) ?*runtime.Instance {
 
 /// `selection`: the resource selection asking, if one is (its count).
 fn renderedInFlatTree(selection: ?*ResourceSelection, element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {
+    return renderedInFlatTreeWith(selection, null, element, accepts_contents, check_interactivity);
+}
+
+/// renderedInFlatTree, the element's style read through `reader` when one
+/// is given (TreeStyleReader.isBeingRendered*).
+fn renderedInFlatTreeWith(selection: ?*ResourceSelection, reader: ?*TreeStyleReader, element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {
     const node = instance_bridge.getNodeBase(element) orelse return false;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
@@ -5701,7 +5897,7 @@ fn renderedInFlatTree(selection: ?*ResourceSelection, element: *runtime.Instance
     // guaranteed current immediately after this call, avoiding an O(depth^2)
     // loop of redundant resolvedStyle calls.
     ResourceSelection.noteRead(selection);
-    const style = (try resolvedStyle(element, null)) orelse return false;
+    const style = (try resolvedStyleWith(element, null, if (reader) |r| &r.filter else null, reader)) orelse return false;
     if (style.display().box == .none) return false;
     if (!accepts_contents and style.display().box == .contents) return false;
     // Inherited computed interactivity is checked on the target only. An

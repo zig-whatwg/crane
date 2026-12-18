@@ -378,11 +378,9 @@ fn inSectioning(node: *NodeBase) bool {
 fn isHidden(styles: *dom.style.engine.TreeStyleReader, node: *NodeBase, name: []const u8) bool {
     const target = if (eql(name, "area")) (flat_tree.parentElement(node) orelse node) else node;
     const element = instanceOf(target) orelse return true;
-    // Its style first, resolved with the dump's ancestor filter (GitHub
-    // #557): the rendered check then reads the lineage's cached styles. No
-    // style (an element out of the flat tree) is not being rendered.
-    const held = (styles.computedStyle(element) catch return true) orelse return true;
+    // Both reads through the dump's reader (GitHub #557).
+    if (!(styles.isBeingRenderedOrDelegating(element) catch false)) return true;
+    const held = (styles.computedStyle(element) catch return false) orelse return true;
     defer held.release();
-    if (!(dom.style.engine.isBeingRenderedOrDelegating(element) catch false)) return true;
     return held.style.keyword(.visibility) != .visible;
 }

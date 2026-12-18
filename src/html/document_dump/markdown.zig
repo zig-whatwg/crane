@@ -535,7 +535,7 @@ const Walker = struct {
     fn run(self: *Walker, root: *runtime.Instance, is_document: bool) !void {
         try self.pushSink(.block);
         const root_node = dom.instance_bridge.getNodeBase(root) orelse return;
-        if (self.options.mode == .fit and is_document) self.main_heading = firstRenderedH1(root_node);
+        if (self.options.mode == .fit and is_document) self.main_heading = firstRenderedH1(&self.styles, root_node);
         if (self.options.mode == .fit) self.scorer = try fit_scoring.Scorer.init(self.allocator, root_node, &self.styles);
         if (is_document) {
             try self.frames.append(self.allocator, .{
@@ -1958,14 +1958,14 @@ fn visibleTextLength(styles: *StyleReader, root: *NodeBase) usize {
 
 /// The first `h1` that is being rendered, in tree order: fit mode's main
 /// heading.
-fn firstRenderedH1(root: *NodeBase) ?*NodeBase {
+fn firstRenderedH1(styles: *StyleReader, root: *NodeBase) ?*NodeBase {
     var it = TreeIterator.init(root);
     while (it.next()) |n| {
         if (n.node_type != NodeBase.ELEMENT_NODE) continue;
         const e = instanceOf(n) orelse continue;
         const names = namesOf(e) orelse continue;
         if (names.namespace != .html or names.tag != .h1) continue;
-        if (dom.style.isBeingRendered(e) catch false) return n;
+        if (styles.isBeingRendered(e) catch false) return n;
     }
     return null;
 }
