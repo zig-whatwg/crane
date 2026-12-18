@@ -541,13 +541,17 @@ pub const Transaction = struct {
         // AddTransactionToWriters; 159.0.8154.60); WebKit's cache never
         // waits, and both requests go unconditionally (NetworkCache.cpp
         // Cache::retrieve, WebKit 39f132066f2b). Crane never joins a writer
-        // (the module's comment), so Chromium's head start would buy only
-        // the conditional request's round trip, at the price of a wait
-        // after the network's answer and a third request when the writer
-        // fails after the 304: Gecko's order. The validator is the one
-        // `begin` would send: an ETag, or a Last-Modified for a request
-        // the response's Vary fields match (only an ETag vouches for
-        // another variant). Measured (lane net10, 2026-12-18; an ETag and
+        // (the module's comment; [ruling hc1-1]), so Chromium's head start
+        // would buy only the conditional request's round trip, at the price
+        // of a new wait after the network's answer and a third request when
+        // the writer fails after the 304. Gecko's order reuses the wait
+        // there is, its bounds and its doom handling ([ruling net10-1]); it
+        // costs the waiter that one round trip when the body is slow. The
+        // next pair of the key revalidates side by side: the key is
+        // remembered (`reports` .not_reusable; [ruling net10-2]). The
+        // validator is the one `begin` would send: an ETag, or a
+        // Last-Modified for a request the response's Vary fields match
+        // (only an ETag vouches for another variant). Measured (lane net10, 2026-12-18; an ETag and
         // nothing else, a 1 MB body over 2 s, a 304 after 500 ms): Chrome
         // 159 2116 ms, Firefox 161 3068 ms for the pair, one 200 and one
         // 304 each; Safari 27.3 two 200s.

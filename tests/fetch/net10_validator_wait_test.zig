@@ -209,6 +209,32 @@ test "net10 validator wait: an ETag and no freshness - the waiter waits for the 
     try expectBody(job, 200, "the stored body");
 }
 
+test "net10 validator wait: the fast case - a body whole at its headers is stored at once, and the waiter revalidates it" {
+    var fx = try Fixture.init();
+    defer fx.deinit();
+    const url = "http://a.test/fast";
+    const wr = try fx.request(url);
+    defer wr.deinit();
+    const writer = try FetchJob.create(allocator, wr, false, .{});
+    defer writer.destroy();
+    try testing.expectEqualStrings("network", tagOf(try writer.start()));
+    writer.observeRequestSent();
+    const r = try fx.request(url);
+    defer r.deinit();
+    const job = try waitingJob(r);
+    defer job.destroy();
+    try testing.expectEqualStrings("http_cache", tagOf(try job.start()));
+    try testing.expect(!job.httpCacheReady(1_000));
+    // The whole response at once: published, then settled.
+    try testing.expectEqualStrings("done", tagOf(try writer.resumeNetwork(try whole(200, &etag_only, "whole"))));
+    try expectBody(writer, 200, "whole");
+    try testing.expect(job.httpCacheReady(1_001));
+    const step = try job.resumeHttpCache();
+    try testing.expectEqualStrings("\"v1\"", sent(step, "If-None-Match") orelse return error.TestExpectedAConditionalRequest);
+    try testing.expectEqualStrings("done", tagOf(try job.resumeNetwork(try head(304, &.{.{ "ETag", "\"v1\"" }}))));
+    try expectBody(job, 200, "whole");
+}
+
 test "net10 validator wait: a weak ETag revalidates the same way" {
     var fx = try Fixture.init();
     defer fx.deinit();
@@ -288,7 +314,8 @@ test "net10 validator wait: the writer's body fails - the waiter asks the networ
     try testing.expect(!job.httpCacheReady(1_001));
     w.source.?.push("half");
     w.source.?.fail(.{ .kind = .aborted });
-    // Nothing was stored: the request goes as it is.
+    // Nothing was stored: the request goes once, as it is, and its answer
+    // is the response - no conditional request, no third request.
     try testing.expect(job.httpCacheReady(1_002));
     const step = try job.resumeHttpCache();
     try testing.expectEqualStrings("network", tagOf(step));
@@ -365,7 +392,7 @@ test "net10 validator wait: the next pair of the key revalidates at once, side b
     // cache remembers it (#583's memo): the next two requests both
     // revalidate now, rather than the second queueing behind the first's
     // 304 to revalidate after it (Chrome 159 and Firefox 161 serialize
-    // them; Safari 27.3 sends both at once).
+    // them; Safari 27.3 sends both at once; [ruling net10-2]).
     try testing.expect(fx.cache().remembersNotReusable("http://a.test", url, true));
     const a = try fx.request(url);
     defer a.deinit();
