@@ -194,7 +194,7 @@ pub const PresentationRequest = struct {
         /// constructor(url)
         USVString: runtime.USVString,
         /// constructor(urls)
-        sequence: runtime.JSValue,
+        sequence: []const runtime.USVString,
     };
 
     /// WebIDL overload set of the constructor: one entry per variant of

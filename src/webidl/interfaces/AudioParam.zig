@@ -263,7 +263,7 @@ pub const AudioParam = struct {
         return try AudioParamImpl.call_linearRampToValueAtTime(instance, value, endTime);
     }
 
-    pub fn call_setValueCurveAtTime(instance: *runtime.Instance, values: runtime.JSValue, startTime: f64, duration: f64) anyerror!*runtime.Instance {
+    pub fn call_setValueCurveAtTime(instance: *runtime.Instance, values: []const f32, startTime: f64, duration: f64) anyerror!*runtime.Instance {
         if (comptime !implemented.call_setValueCurveAtTime) @compileError("AudioParamImpl declares no call_setValueCurveAtTime: AudioParam.setValueCurveAtTime is not implemented");
 
         return try AudioParamImpl.call_setValueCurveAtTime(instance, values, startTime, duration);
@@ -281,6 +281,12 @@ pub const AudioParam = struct {
         .{ "call_cancelAndHoldAtTime", 0b1 },
         .{ "call_linearRampToValueAtTime", 0b11 },
         .{ "call_setValueCurveAtTime", 0b111 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_setValueCurveAtTime", 0b1 },
     };
 
     /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether

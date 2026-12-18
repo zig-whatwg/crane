@@ -133,6 +133,33 @@
 //!   finalizers allocate new memory.", sweeper.cc:1197-1211);
 //! - never while the returning binding's exception is pending: the bit stays
 //!   owed, and the next exit that returns normally runs them.
+//!
+//! A REQUESTED COLLECTION INSIDE A DOM ALGORITHM (GitHub #505, [rulings
+//! seq1-3, seq1-4]). engine.requestGarbageCollection - TestUtils.gc(), itself
+//! a binding entry - and a critical memory-pressure notice promise that what
+//! they found dead is finalized when they return, and at depth zero they
+//! still run every finalizer before returning (v8_wrapper.cpp
+//! `runQueuedFinalizers`). Asked from script a binding's conversion ran - an
+//! init dictionary's getter, a sequence element's toString - that drain tore
+//! down objects the binding below had already converted and was about to
+//! hand its impl. Inside a DOM algorithm they now collect and owe instead
+//! (DeferredTeardown.oweRequestedCollection): the outermost binding exit,
+//! before script resumes, runs EVERY finalizer that waits (`allStep`, the
+//! queue's `run_all`: no slice, no pacing) under the two rules above, then
+//! frees the queued trees. The browsers never finalize under a binding
+//! either: Gecko's TestUtils.gc() dispatches its collection to a runnable,
+//! off every binding's stack (dom/base/TestUtils.cpp:28-31, firefox
+//! 887ab0a342); V8's gc extension, Chrome's test gc(), collects at once but
+//! scans the stack conservatively (src/extensions/gc-extension.cc InvokeGC,
+//! kMayContainHeapPointers, v8 be8263d2b3 :191-200), and WebKit's
+//! GarbageCollectionController::garbageCollectNow collects synchronously
+//! under JSC's conservative stack scan (collectNow(Sync, Full),
+//! GarbageCollectionController.cpp:91, WebKit 4e7a0cf76a) - what a frame
+//! below holds survives. A requested collection here is precise for the
+//! C++ heap, so the binding keeps its converted objects itself (the call
+//! roots, dom_algorithm.keepForCall) and their finalizers wait for the
+//! outermost exit: the same task, and still before script can see anything
+//! the collection found dead.
 
 const runtime = @import("runtime");
 const ffi = @import("ffi.zig");
@@ -147,7 +174,7 @@ const DeferredTeardown = runtime.gc.DeferredTeardown;
 /// queue): its finalizers run at the pump and at forced collections only.
 pub fn install(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
     const q = queue orelse return;
-    q.finalizer_steps = .{ .run = step, .run_fresh = freshStep, .data = isolate };
+    q.finalizer_steps = .{ .run = step, .run_fresh = freshStep, .run_all = allStep, .data = isolate };
     ffi.v8_Isolate_SetFinalizersOwed(isolate, q.owedWord(), DeferredTeardown.Owed.finalizers_mask, DeferredTeardown.Owed.fresh_mask, DeferredTeardown.Owed.batch_mask);
 }
 
@@ -162,6 +189,7 @@ pub fn uninstall(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
     q.owed.finalizers = false;
     q.owed.fresh = false;
     q.owed.batch = false;
+    q.owed.whole = false;
     q.finalizer_skip = 0;
 }
 
@@ -173,6 +201,15 @@ fn step(data: ?*anyopaque) DeferredTeardown.FinalizerSteps.Ran {
     var skip: u32 = 0;
     const done = ffi.v8_Isolate_RunQueuedFinalizerSlice(isolate, &skip);
     return .{ .done = done, .skip = skip };
+}
+
+/// The queue's whole drain (`Owed.whole`): a binding returned into script at
+/// depth zero and a collection asked for inside the DOM algorithm it ends
+/// owes every finalizer it found dead (DeferredTeardown.
+/// oweRequestedCollection). All of them, under the rules of `step`.
+fn allStep(data: ?*anyopaque) bool {
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return true));
+    return ffi.v8_Isolate_RunEveryQueuedFinalizer(isolate);
 }
 
 /// The queue's fresh steps: a binding returned into the script of the

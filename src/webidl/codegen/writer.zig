@@ -2992,6 +2992,103 @@ pub fn writeRootInstallHooks(writer: anytype, kind: []const u8) !void {
     try writer.writeAll("const members = @This();\n");
 }
 
+/// The element type of a SEQUENCE ARGUMENT (GitHub #505, lane seq1): a
+/// non-variadic argument whose type is `sequence<T>` or a typedef of one.
+/// The binding converts it as ONE argument, in its place in the argument list
+/// (WebIDL 3.7.x overload resolution step 16, 3.2.21 "create a sequence from
+/// an iterable"), to the slice of its converted elements, `[]const T`; the
+/// binding tells it from a variadic `T...` - a slice in Zig too - by the
+/// `sequence_arguments` table, as Blink, Gecko and WebKit read the difference
+/// from the IDL. Null for every other argument: a variadic is the binding's
+/// own; a FrozenArray or ObservableArray stays a value the impl converts; and
+/// a `sequence<octet>` stays one too, because `[]const u8` is a string to the
+/// binding.
+pub fn sequenceArgumentElement(arg: types.Argument, type_registry: ?*const ir.TypeRegistry) ?types.IDLType {
+    if (arg.variadic) return null;
+    const element = sequenceElementOf(arg.idlType, type_registry, 0) orelse return null;
+    if (std.mem.eql(u8, element.type, "octet") and !element.nullable) return null;
+    return element;
+}
+
+/// `t`'s element type when `t` is a sequence - itself, or through a typedef.
+fn sequenceElementOf(t: types.IDLType, type_registry: ?*const ir.TypeRegistry, depth: u8) ?types.IDLType {
+    if (depth >= 8) return null;
+    if (t.unionTypes != null or t.record != null) return null;
+    if (t.sequence) |element| return element.*;
+    if (std.mem.eql(u8, t.type, "sequence")) return sequenceElementOfText(t.generic orelse return null);
+    if (t.generic != null) return null;
+    const reg = type_registry orelse return null;
+    const info = reg.resolve(t.type) orelse return null;
+    if (info.kind != .typedef) return null;
+    return sequenceElementOf(info.underlying_type orelse return null, type_registry, depth + 1);
+}
+
+/// A sequence's element type from the text the parser keeps for it ("Node",
+/// "Node?", "sequence<Node>", "[EnforceRange] unsigned long"). The element's
+/// own extended attributes are not carried: [EnforceRange] and [Clamp] on a
+/// sequence's elements convert by wrapping, as they did when the impl
+/// converted the sequence.
+fn sequenceElementOfText(text: []const u8) types.IDLType {
+    var name = std.mem.trim(u8, text, " \t\n");
+    if (name.len > 0 and name[0] == '[') {
+        if (std.mem.indexOfScalar(u8, name, ']')) |end| name = std.mem.trim(u8, name[end + 1 ..], " \t\n");
+    }
+    var nullable = false;
+    if (std.mem.endsWith(u8, name, "?")) {
+        nullable = true;
+        name = std.mem.trimEnd(u8, name[0 .. name.len - 1], " \t\n");
+    }
+    if (std.mem.startsWith(u8, name, "sequence<") and std.mem.endsWith(u8, name, ">")) {
+        return .{ .type = "sequence", .generic = name["sequence<".len .. name.len - 1], .nullable = nullable };
+    }
+    return .{ .type = name, .nullable = nullable };
+}
+
+/// The Zig type of a sequence argument's element, as the binding's element
+/// conversion makes it (conversions.zig, a slice's elements): a nested
+/// sequence is a slice in turn, an interface type `*runtime.Instance`, a
+/// callback interface `runtime.BorrowedCallbackInterface`, and anything else
+/// what an argument of its type is. An inline union or another generic
+/// element is kept as its value (runtime.JSValue): no such element is in
+/// Crane's IDL.
+fn writeSequenceElementType(writer: anytype, element: types.IDLType, type_registry: ?*const ir.TypeRegistry, depth: u8) !void {
+    if (element.nullable) try writer.writeAll("?");
+    if (std.mem.eql(u8, element.type, "sequence") and depth < 8) {
+        if (sequenceElementOf(.{ .type = element.type, .generic = element.generic, .sequence = element.sequence }, type_registry, 0)) |inner| {
+            try writer.writeAll("[]const ");
+            return writeSequenceElementType(writer, inner, type_registry, depth + 1);
+        }
+    }
+    if (element.unionTypes != null or element.type.len == 0 or element.type[0] == '(' or element.generic != null or std.mem.indexOfScalar(u8, element.type, '<') != null) {
+        return writer.writeAll("runtime.JSValue");
+    }
+    const kind = if (type_registry) |reg| reg.lookup(element.type) else null;
+    if (kind != null and kind.? == .interface) return writer.writeAll("*runtime.Instance");
+    if (kind != null and kind.? == .callback_interface) return writer.writeAll("runtime.BorrowedCallbackInterface");
+    const plain: types.IDLType = .{ .type = element.type };
+    var mapped = if (type_registry) |reg| mapWebIDLTypeWithRegistry(plain, reg).type_name else mapWebIDLType(plain);
+    if (std.mem.eql(u8, mapped, "anyopaque")) mapped = "runtime.JSValue";
+    try writer.writeAll(mapped);
+}
+
+/// A sequence argument's whole type after any `webidl.Opt(` (the caller's):
+/// `?` for a nullable one, then the slice of its elements.
+fn writeSequenceArgType(writer: anytype, arg: types.Argument, element: types.IDLType, type_registry: ?*const ir.TypeRegistry) !void {
+    if (arg.idlType.nullable) try writer.writeAll("?");
+    try writer.writeAll("[]const ");
+    try writeSequenceElementType(writer, element, type_registry, 0);
+}
+
+/// Bit i set when argument i is a sequence argument (`sequenceArgumentElement`).
+fn sequenceArgumentBits(arguments: []const types.Argument, type_registry: ?*const ir.TypeRegistry) u32 {
+    var mask: u32 = 0;
+    for (arguments, 0..) |arg, i| {
+        if (i >= 32) break;
+        if (sequenceArgumentElement(arg, type_registry) != null) mask |= @as(u32, 1) << @intCast(i);
+    }
+    return mask;
+}
+
 /// The Zig type of one constructor argument, as the binding converts it:
 /// `optional T` is `webidl.Opt(T)`, `T...` a slice, an interface type
 /// `*runtime.Instance`, a callback interface `runtime.BorrowedCallbackInterface`.
@@ -3007,6 +3104,14 @@ fn writeConstructorArgType(
     // Handle optional parameters: optional T becomes Opt(T)
     if (arg.optional) {
         try writer.writeAll("webidl.Opt(");
+    }
+
+    // A sequence argument: the slice of its converted elements, which the
+    // binding converts in argument order (`sequenceArgumentElement`).
+    if (sequenceArgumentElement(arg, type_registry)) |element| {
+        try writeSequenceArgType(writer, arg, element, type_registry);
+        if (arg.optional) try writer.writeAll(")");
+        return;
     }
 
     // Handle variadic parameters: T... becomes []const T
@@ -3100,6 +3205,14 @@ pub fn writeConstructor(
     // WebIDL 3.7.1 steps 1.6–1.7 and 9: arity is IDL optionality,
     // independent of the Zig representation of nullable and sequence types.
     try writer.print("    pub const constructor_required_arguments: usize = {d};\n\n", .{constructorRequiredArgumentCount(constructor)});
+    // Which slice parameters are one sequence argument, not a variadic
+    // (`writeSequenceArguments`, for the constructor path).
+    const sequence_bits = sequenceArgumentBits(constructor.arguments, type_registry);
+    if (sequence_bits != 0) {
+        try writer.writeAll("    /// WebIDL sequence constructor arguments, converted in their place, never a\n");
+        try writer.writeAll("    /// variadic (bit i = argument i).\n");
+        try writer.print("    pub const constructor_sequence_arguments: u32 = 0b{b};\n\n", .{sequence_bits});
+    }
     try writer.writeAll("    /// WebIDL constructor\n");
     try writer.writeAll("    /// Note: Uses ctx.allocator internally for all allocations to ensure\n");
     try writer.writeAll("    /// consistency with deinit which uses instance.ctx.allocator\n");
@@ -3548,6 +3661,15 @@ fn writeOperationDelegate(
         // Handle optional parameters: optional T becomes Opt(T)
         if (arg.optional) {
             try writer.writeAll("webidl.Opt(");
+        }
+
+        // A sequence argument: the slice of its converted elements, which the
+        // binding converts in argument order and the `sequence_arguments`
+        // table tells from a variadic (`sequenceArgumentElement`).
+        if (sequenceArgumentElement(arg, type_registry)) |element| {
+            try writeSequenceArgType(writer, arg, element, type_registry);
+            if (arg.optional) try writer.writeAll(")");
+            continue;
         }
 
         // Handle variadic parameters: T... becomes []const T
@@ -4338,6 +4460,48 @@ fn writeObjectArguments(
         if (set.isOverloaded() and !isResolvableOverloadSet(set)) continue;
         for (set.operations, 0..) |op, k| {
             const mask = objectMask(op, model);
+            if (mask == 0) continue;
+            const name = op.name orelse continue;
+            const prefix = if (op.static) "call_static_" else "call_";
+            if (k == 0) {
+                try writer.print("        .{{ \"{s}{s}\", 0b{b} }},\n", .{ prefix, name, mask });
+            } else {
+                try writer.print("        .{{ \"{s}{s}__{d}\", 0b{b} }},\n", .{ prefix, name, k, mask });
+            }
+        }
+    }
+    try writer.writeAll("    };\n\n");
+}
+
+/// WebIDL sequence types (3.2.21): which slice parameters are ONE sequence
+/// argument (`sequenceArgumentElement`) rather than a variadic `T...`, keyed
+/// like `byte_string_arguments` (bit i for argument i). The binding converts
+/// a sequence argument in its place in the argument list (lane seq1, GitHub
+/// #505); a slice parameter with no bit is a variadic:
+///
+///     pub const sequence_arguments = .{ .{ "call_any", 0b1 }, .{ "call_postMessage", 0b100 } };
+fn writeSequenceArguments(
+    writer: anytype,
+    overload_ops: []const types.Operation,
+    type_registry: ?*const ir.TypeRegistry,
+) !void {
+    const allocator = std.heap.page_allocator;
+    var any = false;
+    for (overload_ops) |op| {
+        if (sequenceArgumentBits(op.arguments, type_registry) != 0) any = true;
+    }
+    if (!any) return;
+    try writer.writeAll("    /// WebIDL sequence arguments: the slice parameters that are one sequence\n");
+    try writer.writeAll("    /// argument, converted in their place, never a variadic (bit i = argument i).\n");
+    try writer.writeAll("    pub const sequence_arguments = .{\n");
+    const overload_sets = try overload.groupOperationsByName(allocator, overload_ops);
+    defer overload.freeOverloadSets(allocator, overload_sets);
+    for (overload_sets) |set| {
+        // An unresolvable overload set binds one function taking a union of
+        // argument lists; nothing there converts argument by argument.
+        if (set.isOverloaded() and !isResolvableOverloadSet(set)) continue;
+        for (set.operations, 0..) |op, k| {
+            const mask = sequenceArgumentBits(op.arguments, type_registry);
             if (mask == 0) continue;
             const name = op.name orelse continue;
             const prefix = if (op.static) "call_static_" else "call_";
@@ -6267,6 +6431,8 @@ pub fn writeDelegateFunctions(
     try writeByteStringReturns(writer, own_attributes, overload_ops, options.model);
     // Which arguments are `object`: a value that is not an Object throws.
     try writeObjectArguments(writer, overload_ops, options.model);
+    // Which slice parameters are one sequence argument, not a variadic.
+    try writeSequenceArguments(writer, overload_ops, type_registry orelse if (options.model) |m| &m.type_registry else null);
     // Which arguments and attribute values convert to an interface type, and
     // the interface each must implement.
     try writeInterfaceArguments(writer, own_attributes, own_operations, overload_ops, type_registry orelse if (options.model) |m| &m.type_registry else null);

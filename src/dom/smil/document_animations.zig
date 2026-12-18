@@ -1655,7 +1655,11 @@ const ValueComputer = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.Invalid => return null,
         };
-        const style = try self.cascader.cascadeAbove(self.cascader.context, null, &block);
+        // SMIL values take the document's tree scope (0) for tree-scoped
+        // names (a <dashed-function>'s, GH #609). A SMIL animation inside a
+        // shadow tree is the open question, should CSS Mixins or SVG ever
+        // say its values resolve in the shadow tree.
+        const style = try self.cascader.cascadeAbove(self.cascader.context, null, &block, 0);
         defer style.destroy();
         return self.fromStyle(style);
     }

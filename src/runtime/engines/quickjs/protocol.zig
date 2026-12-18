@@ -383,8 +383,8 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 // binding entry and every native-to-script callback invocation on the agent's
 // DeferredTeardown.algorithm_depth (enterAlgorithm; leaveAlgorithmToScript at
 // a binding's return, leaveAlgorithmToNative at a callback's), and
-// requestGarbageCollection drains only at depth zero
-// (oweDrainIfInAlgorithm) - as the V8 adapter's dom_algorithm.zig does.
+// requestGarbageCollection finalizes and drains only at depth zero
+// (oweRequestedCollection) - as the V8 adapter's dom_algorithm.zig does.
 pub fn invokeCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }

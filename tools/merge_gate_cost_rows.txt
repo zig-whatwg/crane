@@ -155,6 +155,8 @@ src/referrer_policy/**	fetch.*,xhr.*	every request
 src/service_worker/**	fetch.*,xhr.*	fetch dispatch checks a controller
 src/storage/**	storage.*	localStorage, the stores
 src/cookiestore/**	storage.*	document.cookie, the jar
+src/dom/accessibility*.zig	a11y.*,dom.*	the accessibility tree and AccName: CDP's Accessibility domain, take_snapshot, WebDriver's computed role and label (GitHub #597)
+src/devtools/domains/accessibility.zig	a11y.*	the Accessibility domain, as take_snapshot calls it (GitHub #597)
 src/dom/style/**	style.*,dom.*	the cascade, computed style, invalidation
 src/css/**	style.*,dom.*,query.*	parsing and the cascade
 src/selector/**	style.*,dom.*,query.*	selector matching: querySelector, matches, the cascade

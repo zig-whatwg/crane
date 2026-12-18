@@ -339,7 +339,7 @@ test "an attribute getter returning a union keeps the handle its interface or an
 // ---- a dictionary's sequence<object> member (binding3 item 9f) ----
 //
 // StructuredSerializeOptions.transfer is a sequence<object>, typed
-// `?[]const runtime.JSValue`. fromV8Sequence keeps each object element's Get
+// `?[]const runtime.JSValue`. The sequence conversion keeps each object element's
 // handle as its `.handle` (the IDL value refers to the object), and nothing
 // released it once the call was over: freeConvertedArg freed the slice and
 // any string element, never an element's handle. One 16 B Global per

@@ -118,7 +118,7 @@ test "a union of inert arms is inert" {
 }
 
 test "a sequence is as inert as its element" {
-    // fromV8Sequence converts each element with the element's own rules.
+    // A sequence converts each element with the element's own rules.
     try std.testing.expect(!retains([]const runtime.DOMString));
     try std.testing.expect(!retains([]const []const u8));
     try std.testing.expect(!retains([]runtime.JSValue));

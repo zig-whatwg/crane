@@ -243,11 +243,17 @@ pub const RTCRtpTransceiver = struct {
         return try RTCRtpTransceiverImpl.call_stop(instance);
     }
 
-    pub fn call_setCodecPreferences(instance: *runtime.Instance, codecs: runtime.JSValue) anyerror!void {
+    pub fn call_setCodecPreferences(instance: *runtime.Instance, codecs: []const RTCRtpCodec) anyerror!void {
         if (comptime !implemented.call_setCodecPreferences) @compileError("RTCRtpTransceiverImpl declares no call_setCodecPreferences: RTCRtpTransceiver.setCodecPreferences is not implemented");
 
         return try RTCRtpTransceiverImpl.call_setCodecPreferences(instance, codecs);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_setCodecPreferences", 0b1 },
+    };
 
     /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
     /// each member function has steps - the impl's function, or steps this file

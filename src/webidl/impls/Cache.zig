@@ -84,7 +84,7 @@ pub fn call_add(instance: *runtime.Instance, request: typedefs.RequestInfo) anye
 }
 
 /// Operation: addAll (5.4.4).
-pub fn call_addAll(instance: *runtime.Instance, requests: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_addAll(instance: *runtime.Instance, requests: []const typedefs.RequestInfo) anyerror!runtime.JSValue {
     return api.addAll(instance, try handleOf(instance), requests);
 }
 

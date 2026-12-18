@@ -276,7 +276,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 /// 2. Process blobParts using "process blob parts" algorithm
 /// 3. Normalize type from options
 /// 4. Return new Blob
-pub fn call_constructor(instance: *runtime.Instance, blobParts: webidl.Opt(runtime.JSValue), options: webidl.Opt(dictionaries.BlobPropertyBag)) !void {
+pub fn call_constructor(instance: *runtime.Instance, blobParts: webidl.Opt([]const typedefs.BlobPart), options: webidl.Opt(dictionaries.BlobPropertyBag)) !void {
     const ctx = instance.ctx;
     // Determine if we have blob parts and what endings mode to use
     const endings_mode: file.algorithms.Endings = blk: {
@@ -298,9 +298,12 @@ pub fn call_constructor(instance: *runtime.Instance, blobParts: webidl.Opt(runti
     // https://wpt.fyi/results/mimesniff/mime-types/parsing.any.html?sha=cc74d2669f
     const mime_type: []const u8 = if (options.wasPassed() and options.value.type != null) options.value.type.?.asSlice() else "";
 
-    // Process blob parts if provided. An optional argument that is
-    // undefined is missing (WebIDL 3.7.x "overload resolution", step 12.1).
-    const parts: ?runtime.JSValue = if (blobParts.wasPassed() and engine.typeOf(ctx, blobParts.value) != .undefined) blobParts.value else null;
+    // Process blob parts if provided (an undefined optional argument is
+    // missing: the binding passes none). The binding converted blobParts
+    // before options, each part before the next (WebIDL 3.7.x overload
+    // resolution step 16, in order; GitHub #505); a buffer part's bytes are
+    // copied now, after both (dom.blob_parts).
+    const parts: ?[]const typedefs.BlobPart = if (blobParts.wasPassed()) blobParts.value else null;
     const blob_data = try @import("dom").blob_parts.processToData(ctx, parts, endings_mode, mime_type);
     errdefer blob_data.deinit();
     try setBlobData(instance, ctx.allocator, blob_data);

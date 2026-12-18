@@ -1,0 +1,12 @@
+# Testing: A codegen test feeds the writer what the pipeline feeds it
+
+**Date**: 2026-12-18
+**Lesson**: `writeDelegateFunctions` takes two operation lists, `own_operations` (the first operation of each name) and `overload_ops` (every overload). A test that passes every parsed operation as both runs, for an overloaded name, a dispatcher path the pipeline never takes, and its assertion fails on output that production never writes.
+
+**Why**: The writer groups `own_operations` by name and writes an overloaded group through `writeOverloadedOperation`, a tagged-union dispatcher. The pipeline never gives it such a group. It passes only the first overload of each name as an own operation, so the first overload is written by `writeSingleOperation` and the rest by `writeOverloadDelegates` from `overload_ops` (`call_<name>__<k>`). The two lists carry different contracts, and only the parameter's doc comment says so.
+
+**What Happened**: For GitHub #505, tests/codegen/seq1_sequence_arguments_test.zig declared `over(sequence<Thing>)` and `over(DOMString)`. It copied tests/codegen/clip1_typedef_sequence_argument_test.zig, which has no overloads and passes `ops.items` for both lists. Every non-overloaded expectation passed. `call_over(instance, items: []const *runtime.Instance)` was missing because the writer had emitted the dispatcher for both overloads. The regenerated tree, written by the pipeline, had the right delegate all along (codegen-check matched). In the same round, a binding test made its realm with `std.heap.page_allocator` while the agent's Browser scope used the C allocator, and every `new EventTarget()` panicked at init. That is the same mistake: a setup that production never has (docs/lessons/architecture-a-nodes-creation-allocator-is-its-browsers-only-inside-a-browser.md).
+
+**Fix**: The test builds both lists as the pipeline does. `own` holds the first operation of each name and `all` holds every operation, and it calls `writeDelegateFunctions(..., &.{}, own.items, all.items, ...)`. The binding test opens its agent with `.realm_allocator = std.heap.page_allocator` to match its realm, as tests/v8/buffer_source_argument_test.zig does.
+
+**Takeaway**: **Call a writer, or open an agent, with the inputs production gives it, not the simplest ones that compile. When a test copies another's setup, check whether its new case (an overload, an EventTarget) reaches a path the old one never did.**

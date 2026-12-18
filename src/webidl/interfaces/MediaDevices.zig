@@ -252,7 +252,7 @@ pub const MediaDevices = struct {
         return try MediaDevicesImpl.call_enumerateDevices(instance);
     }
 
-    pub fn call_setSupportedCaptureActions(instance: *runtime.Instance, actions: runtime.JSValue) anyerror!void {
+    pub fn call_setSupportedCaptureActions(instance: *runtime.Instance, actions: []const runtime.DOMString) anyerror!void {
         if (comptime !implemented.call_setSupportedCaptureActions) @compileError("MediaDevicesImpl declares no call_setSupportedCaptureActions: MediaDevices.setSupportedCaptureActions is not implemented");
 
         return try MediaDevicesImpl.call_setSupportedCaptureActions(instance, actions);
@@ -289,6 +289,12 @@ pub const MediaDevices = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_ondevicechange", "set_oncaptureaction" };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_setSupportedCaptureActions", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

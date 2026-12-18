@@ -167,6 +167,13 @@ pub const Tree = struct {
     label_targets: std.StringHashMapUnmanaged(void) = .empty,
     /// Each block's line items, made once (renderedText's line edges).
     line_items: address_map.AddressHashMapUnmanaged(*Instance, []const LineItem) = .empty,
+    /// The tree's reader of computed style (GitHub #597), open on the
+    /// document from `build` to `deinit`: every style the build reads - and
+    /// the names, properties and values read from the tree after it - goes
+    /// through it, the host's focus and inert answers and AccName's included
+    /// (dom.style.engine.TreeStyleReader.open).
+    styles: *style.TreeStyleReader,
+    styles_scope: style.ReadScope,
     /// Whether each white space Text has a LayoutText, as decided: the
     /// decision reads the previous in-flow sibling's, so a run of white space
     /// siblings (an SVG between comments) must decide each once, not again
@@ -175,19 +182,37 @@ pub const Tree = struct {
     whitespace_layout: address_map.AddressHashMapUnmanaged(*Instance, bool) = .empty,
 
     /// Build `document`'s tree (Blink: UpdateAXForAllDocuments, then the
-    /// root's descendants walked).
+    /// root's descendants walked). Its reader of style stays open until
+    /// `deinit`: the caller's `defer tree.deinit()`.
     pub fn build(arena: Allocator, document: *Instance, options: Options) !Tree {
+        const styles = try arena.create(style.TreeStyleReader);
+        styles.* = .init(document.ctx.allocator);
+        const scope = styles.open(document);
+        errdefer {
+            scope.close();
+            styles.deinit();
+        }
         var tree: Tree = .{
             .arena = arena,
             .options = options,
             .document = document,
             .names = try a11y.Names.init(arena, document, options.names()),
+            .styles = styles,
+            .styles_scope = scope,
         };
         try tree.nodes.append(arena, .{ .source = .{ .node = document }, .role = .RootWebArea, .native_role = .RootWebArea, .has_layout = true });
         try tree.by_node.put(arena, document, 0);
         try tree.collectLabelTargets(bridge.getNodeBase(document).?);
         try tree.addChildren(0, document, .{});
         return tree;
+    }
+
+    /// Close the tree's reader of style (`build` opened it). The arena keeps
+    /// the rest, and the tree's objects stay readable; reading their names
+    /// or properties again reads style plainly.
+    pub fn deinit(self: *Tree) void {
+        self.styles_scope.close();
+        self.styles.deinit();
     }
 
     pub fn root(self: *const Tree) Index {
@@ -1488,6 +1513,7 @@ pub fn webdriverRole(arena: Allocator, element: *Instance, options: Options) ![]
     const document = if (element.implements(interfaces.Document.State)) element else (interfaces.Node.get_ownerDocument(element) catch null) orelse return "none";
     const tree = try arena.create(Tree);
     tree.* = try Tree.build(arena, document, options);
+    defer tree.deinit();
     const index = tree.indexOf(element) orelse return "none";
     const object = tree.node(index);
     if (object.ignored) return "none";

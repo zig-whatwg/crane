@@ -175,6 +175,8 @@ pub const random_values = @import("random_values.zig");
 /// CSS Values 5 Appendix A: arbitrary substitution functions (var(), env(),
 /// random-item()) - argument grammars and the substitution engine.
 pub const substitution = @import("substitution.zig");
+/// CSS Mixins 1: custom functions (@function).
+pub const custom_functions = @import("custom_functions.zig");
 pub const pending_values = @import("pending_values.zig");
 /// CSS Variables 1: custom property values, specified and computed.
 pub const custom_properties = @import("custom_properties.zig");

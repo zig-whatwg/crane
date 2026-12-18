@@ -43,6 +43,9 @@ const builtin = @import("builtin");
 const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
+/// The JavaScript engine protocol: `holdTeardowns`, a TreeStyleReader
+/// scope's rule that no script runs (`engine` names the style engine here).
+const script_engine = @import("engine");
 const interfaces = @import("interfaces");
 const css = @import("css");
 const NodeBase = @import("../node_base.zig").NodeBase;
@@ -379,11 +382,25 @@ pub const StyleEngine = struct {
         /// exists. A test reads it
         /// (tests/html/load119_ancestor_filter_walk_test.zig).
         ancestor_filter_pushes: usize = 0,
+        /// GitHub #597: the reader every style read of this document goes
+        /// through while a whole-tree walk holds it open
+        /// (TreeStyleReader.open), and how many scopes are open: a walk that
+        /// starts inside another's extent shares the outer reader, and only
+        /// the last close clears it. In Rare, not in the engine: the engine
+        /// is embedded in Document's state at its size class's edge
+        /// (tests/dom/style_engine_size_test.zig).
+        tree_reader: ?*TreeStyleReader = null,
+        tree_reads: u32 = 0,
         /// Debug builds (GitHub #557): the checks of the active sheets
         /// (`ensureActive`) while this Rare exists. A test reads it
         /// (tests/html/mdperf1_dump_style_filter_test.zig): a dump's reader
         /// checks once, not once per read.
         active_checks: usize = 0,
+        /// Debug builds (GitHub #597): the style reads (`resolvedStyleWith`)
+        /// while this Rare exists. A test reads it
+        /// (tests/devtools/treeread1_reader_style_test.zig): a walk's reads
+        /// walk one lineage entry or two each, whatever their number.
+        style_reads: usize = 0,
         /// Debug builds (GitHub #557): the flat-tree lineage entries the
         /// reads walked (`resolvedStyleWith`) while this Rare exists. A test
         /// reads it: a dump's reader walks each read from the nearest
@@ -2208,6 +2225,17 @@ pub const TreeStyleReader = struct {
     /// The document element's metrics (Values 4 6.1.1), from the read that
     /// walked the root.
     root: RootMetrics = .{},
+    /// The reads that found the prepared inputs moved and prepared again
+    /// (`readerInputs`; GitHub #597): never expected, since no script runs
+    /// while a reader is open. A test reads it.
+    reprepares: u32 = 0,
+    /// The opens that found no room for the engine's Rare state and left
+    /// the reads plain (`open`). A test reads it.
+    unscoped_opens: u32 = 0,
+    /// Debug builds assert at each read that the prepared inputs never
+    /// moved. False: the release build's fallback runs instead - only for a
+    /// test of that fallback (tests/html/treeread1_read_scope_test.zig).
+    assert_stable: bool = true,
 
     pub fn init(allocator: Allocator) TreeStyleReader {
         return .{ .allocator = allocator, .filter = .{ .allocator = allocator } };
@@ -2216,6 +2244,45 @@ pub const TreeStyleReader = struct {
     pub fn deinit(self: *TreeStyleReader) void {
         self.filter.deinit();
         self.lineage.deinit(self.allocator);
+    }
+
+    /// Every style read of `document`'s elements through this reader until
+    /// the scope closes (GitHub #597): a walk's own reads, a
+    /// pseudo-element's, `generatedPseudos`, the rendering checks, and the
+    /// reads of whatever the walk calls - the host's focus and inert
+    /// answers, AccName's hidden checks - with no reader of their own. A
+    /// walk reads a whole tree with no change between its reads, as a
+    /// browser reads its layout tree after one style update: Blink
+    /// serializes the accessibility tree with the document lifecycle frozen
+    /// (AXObjectCacheImpl, ScopedFreezeAXCache) and reads innerText from the
+    /// layout tree after UpdateStyleAndLayout; Gecko and WebKit flush style
+    /// and layout once and read frames or renderers. Crane resolves style
+    /// lazily, so its walk keeps the read's inputs prepared once instead.
+    ///
+    /// The rules of a scope:
+    /// - no script runs while it is open: it holds `document`'s realm's
+    ///   teardowns (engine.holdTeardowns), whose Debug check panics at every
+    ///   script entry point (Blink's ScriptForbiddenScope). In a release
+    ///   build, a read that finds the tree version, the generation or the
+    ///   slot version moved prepares again, with its filter and lineage
+    ///   emptied (`readerInputs`);
+    /// - a scope opened while another is open on the same document shares
+    ///   the outer reader, and its close leaves the outer one open: the
+    ///   OUTERMOST walk's reader serves the whole extent, so an inner walk
+    ///   never assumes its own reader's state (its filter, its prepared
+    ///   inputs, its counters) is the one in use;
+    /// - `defer scope.close()` at the open, so no return path leaves one
+    ///   open. No room for the engine's Rare state: an inert scope, the
+    ///   reads plain (correct, unscoped), counted in `unscoped_opens`.
+    pub fn open(self: *TreeStyleReader, document: *runtime.Instance) ReadScope {
+        const engine = hooks.engineOf(document) orelse return .{ .rare = null, .hold = .{ .realm = null } };
+        const rare = engine.ensureRare() catch {
+            self.unscoped_opens += 1;
+            return .{ .rare = null, .hold = .{ .realm = null } };
+        };
+        if (rare.tree_reads == 0) rare.tree_reader = self;
+        rare.tree_reads += 1;
+        return .{ .rare = rare, .hold = script_engine.holdTeardowns(document.ctx) };
     }
 
     /// `computedStyle(element, null)`, resolved with the reader's filter and
@@ -2259,12 +2326,33 @@ pub const TreeStyleReader = struct {
     }
 };
 
+/// An open TreeStyleReader scope (`TreeStyleReader.open`): `close` it once.
+pub const ReadScope = struct {
+    /// The document's engine's Rare state, or null for an inert scope.
+    rare: ?*StyleEngine.Rare,
+    hold: script_engine.TeardownHold,
+
+    pub fn close(self: ReadScope) void {
+        if (self.rare) |rare| {
+            rare.tree_reads -= 1;
+            if (rare.tree_reads == 0) rare.tree_reader = null;
+        }
+        self.hold.release();
+    }
+};
+
 /// The inputs a read resolves with that no read changes (TreeStyleReader;
 /// `prepare`, the prologue of every read).
 const Prepared = struct {
     document: *runtime.Instance,
     active: *Active,
     key: Key,
+    /// The document's DOM tree version when prepared (refcount.treeVersion):
+    /// it moves on every change to the tree, an attribute or a text - the
+    /// key's style tree version does not move for a change the style
+    /// invalidation handled (an ancestor's class), under which a reader's
+    /// lineage and filter would be stale (GitHub #597).
+    dom_version: u64,
     focused_element: ?*runtime.Instance,
     preferred_color_scheme: css.color_scheme.Scheme,
     page_color_scheme: css.color_scheme.Scheme,
@@ -2366,6 +2454,7 @@ fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
         .document = document,
         .active = active,
         .key = key,
+        .dom_version = refcount.treeVersion(document) orelse 0,
         .focused_element = singletons.focused,
         .preferred_color_scheme = preferred,
         .page_color_scheme = css.color_scheme.used(engine.page_color_schemes, preferred),
@@ -2374,28 +2463,42 @@ fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
 }
 
 /// A reader's prepared inputs for a read of `document`, when they still
-/// hold: the same document, and the tree version, generation and slot
-/// version they were taken at (Debug asserts that those never moved under a
-/// reader). Null: prepare again.
-fn readerInputs(engine: *StyleEngine, document: *runtime.Instance, reader: *const TreeStyleReader) ?Prepared {
+/// hold: the same document, and the DOM tree version, style tree version,
+/// generation and slot version they were taken at (Debug asserts that those
+/// never moved under a reader). Null: prepare again.
+fn readerInputs(engine: *StyleEngine, document: *runtime.Instance, reader: *TreeStyleReader) ?Prepared {
     const p = reader.prepared orelse return null;
     if (p.document != document) return null;
-    const same = engine.styleTreeVersion(document) == p.key.tree_version and readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
-    if (builtin.mode == .debug) invariant.assert(same, @src());
-    // Never expected: said, so a dump that prepared again shows on stderr.
-    if (!same) reader_log.warn("a style reader's inputs moved between two reads: prepared again", .{});
-    return if (same) p else null;
+    const same = (refcount.treeVersion(document) orelse 0) == p.dom_version and engine.styleTreeVersion(document) == p.key.tree_version and
+        readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
+    if (builtin.mode == .debug and reader.assert_stable) invariant.assert(same, @src());
+    if (same) return p;
+    // Never expected: said, so a dump that prepared again shows on stderr,
+    // and counted.
+    reader_log.warn("a style reader's inputs moved between two reads: prepared again", .{});
+    reader.reprepares += 1;
+    return null;
 }
 
 const reader_log = std.log.scoped(.style_reader);
 
 /// resolvedStyleIn, through a TreeStyleReader's prepared inputs and the
 /// lineage it last walked when `reader` is given.
-fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk, reader: ?*TreeStyleReader) Error!?*const ComputedStyle {
+fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk: ?*ancestor_filter.Walk, given_reader: ?*TreeStyleReader) Error!?*const ComputedStyle {
     const node = instance_bridge.getNodeBase(element) orelse return null;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
     const engine = hooks.engineOf(document) orelse return null;
+    // GitHub #597: a read with no walk and no reader of its own, inside a
+    // whole-tree walk's scope (TreeStyleReader.open), reads through the
+    // walk's reader and its filter. The style update's own walk keeps its
+    // filter and no reader.
+    const scoped: ?*TreeStyleReader = if (given_walk == null and given_reader == null) (if (engine.rare) |rare| rare.tree_reader else null) else null;
+    if (builtin.mode == .debug) if (engine.rare) |rare| {
+        rare.style_reads += 1;
+    };
+    const reader = given_reader orelse scoped;
+    const walk = if (scoped) |r| &r.filter else given_walk;
     // Long Animation Frames §3.2.3: a read that recalculates a style is a
     // style recalculation of its document - "begin style recalculation" and
     // "end style recalculation" - counted, while a script is pending, as
@@ -2410,6 +2513,12 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*an
     const prepared = (if (reader) |r| readerInputs(engine, document, r) else null) orelse fresh: {
         const p = try prepare(engine, document);
         if (reader) |r| {
+            // Prepared again (`readerInputs`: never expected): the filter's
+            // stack holds the ids and classes its ancestors had then.
+            if (r.prepared != null) {
+                r.filter.deinit();
+                r.filter = .{ .allocator = r.allocator };
+            }
             r.prepared = p;
             r.lineage.clearRetainingCapacity();
         }
@@ -2969,6 +3078,7 @@ fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, sta
     };
     var container_context: ContainerContext = .{ .node = node, .inclusive = pseudo != null };
     var container_note: css.math_values.UnavailableNote = .{};
+    var function_lookup: FunctionLookup = .{ .res = res, .node = node };
     const ctx: css.cascade.Context = .{
         .allocator = element.ctx.allocator,
         .parent = parent,
@@ -2996,6 +3106,8 @@ fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, sta
         .selector_check = &style_rules.selectorSupported,
         // Properties and Values API 1: the registrations; null when none.
         .registered = res.registered,
+        // CSS Mixins 1 §3: the custom functions, tree-scoped.
+        .custom_functions = .{ .context = &function_lookup, .find = FunctionLookup.find },
         // HTML 15.5.16: a select and its picker support base appearance.
         .appearance_support = appearanceSupport(element, pseudo),
         // A legend's computed display is blockified (css.cascade adjust).
@@ -3222,7 +3334,7 @@ const KeyframesLookup = struct {
     res: *Resolution,
     node: *NodeBase,
 
-    fn find(context: *anyopaque, declaring_scope: u64, name: []const u8) ?*style_rules.Rule {
+    fn find(context: *anyopaque, declaring_scope: u64, name: []const u8) ?animations.css_animations.Keyframes.Found {
         const self: *KeyframesLookup = @ptrCast(@alignCast(context));
         return findKeyframes(self.res, self.node, declaring_scope, name);
     }
@@ -3237,10 +3349,12 @@ const KeyframesLookup = struct {
 /// WebKit's nameStyleScopeOrdinal. A :host or ::slotted() rule declares in a
 /// tree inside the element's, so the scope is found by its serial among the
 /// trees that have sheets; a declaration of a tree with none (a style
-/// attribute's) starts at the element's own tree.
-fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: []const u8) ?*style_rules.Rule {
+/// attribute's) starts at the element's own tree. With the rule, the tree
+/// scope it was found in: tree-scoped names in its keyframes resolve there
+/// (GH #609; CSS Mixins 1 §3's <dashed-function>s).
+fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: []const u8) ?animations.css_animations.Keyframes.Found {
     // The document's own sheets declare in scope 0: nothing is outside them.
-    if (declaring_scope == 0) return keyframesIn(res, res.active.sheets.items, name);
+    if (declaring_scope == 0) return .{ .rule = keyframesIn(res, res.active.sheets.items, name) orelse return null };
     var root: *NodeBase = start: {
         for (res.active.scopes.items) |*scope| {
             if (scopeSerial(scope.root) == declaring_scope) break :start scope.root;
@@ -3251,8 +3365,8 @@ fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: 
     };
     var hops: usize = 0;
     while (hops < 64) : (hops += 1) {
-        if (root.node_type == NodeBase.DOCUMENT_NODE) return keyframesIn(res, res.active.sheets.items, name);
-        if (res.active.scopeOf(root)) |scope| if (keyframesIn(res, scope.sheets.items, name)) |rule| return rule;
+        if (root.node_type == NodeBase.DOCUMENT_NODE) return .{ .rule = keyframesIn(res, res.active.sheets.items, name) orelse return null };
+        if (res.active.scopeOf(root)) |scope| if (keyframesIn(res, scope.sheets.items, name)) |rule| return .{ .rule = rule, .tree_scope = scopeSerial(root) };
         if (!isShadowRoot(root)) return null;
         const host = interfaces.ShadowRoot.get_host(instanceOf(root) orelse return null) catch return null;
         var next = instance_bridge.getNodeBase(host) orelse return null;
@@ -3280,6 +3394,88 @@ fn keyframesIn(res: *Resolution, sheets: []const ActiveSheet, name: []const u8) 
         }
     };
     return best;
+}
+
+/// The custom function lookup a resolution gives the cascade
+/// (css.cascade.Context.custom_functions; CSS Mixins 1 §3).
+const FunctionLookup = struct {
+    res: *Resolution,
+    node: *NodeBase,
+
+    fn find(context: *anyopaque, allocator: std.mem.Allocator, declaring_scope: u64, name: []const u8) std.mem.Allocator.Error!?css.custom_functions.Function {
+        const self: *FunctionLookup = @ptrCast(@alignCast(context));
+        return findFunction(self.res, self.node, allocator, declaring_scope, name);
+    }
+};
+
+/// CSS Mixins 1 §3 "replace a dashed function" step 1: "dereferencing the
+/// dashed function's name as a tree-scoped reference" (§2.1.1: "The name of
+/// a @function rule is a tree-scoped name"; CSS Scoping 3 tree-scoped
+/// references) - the declaring tree first, then outward through each host's
+/// tree to the document, as findKeyframes walks (Blink
+/// StyleEngine::FindFunctionAcrossScopes; WebKit d0f53b880e1 and
+/// 50e6a9b7f52 for :host rules).
+fn findFunction(res: *Resolution, node: *NodeBase, allocator: std.mem.Allocator, declaring_scope: u64, name: []const u8) std.mem.Allocator.Error!?css.custom_functions.Function {
+    if (declaring_scope == 0) return functionIn(res, res.active.sheets.items, allocator, name, 0);
+    var root: *NodeBase = start: {
+        for (res.active.scopes.items) |*scope| {
+            if (scopeSerial(scope.root) == declaring_scope) break :start scope.root;
+        }
+        var r = node;
+        while (r.parent_node) |p| r = p;
+        break :start r;
+    };
+    var hops: usize = 0;
+    while (hops < 64) : (hops += 1) {
+        if (root.node_type == NodeBase.DOCUMENT_NODE) return functionIn(res, res.active.sheets.items, allocator, name, 0);
+        if (res.active.scopeOf(root)) |scope| if (try functionIn(res, scope.sheets.items, allocator, name, scopeSerial(root))) |found| return found;
+        if (!isShadowRoot(root)) return null;
+        const host = interfaces.ShadowRoot.get_host(instanceOf(root) orelse return null) catch return null;
+        var next = instance_bridge.getNodeBase(host) orelse return null;
+        while (next.parent_node) |p| next = p;
+        root = next;
+    }
+    return null;
+}
+
+/// The @function rule named `name` among one tree's active `sheets`: "If
+/// more than one @function exists for a given name, then the rule in the
+/// stronger cascade layer wins, and rules defined later win within the same
+/// layer" (§2.1.1; Blink AddNameDefiningRules). Its body's declaration runs
+/// whose conditional rules hold now - @media against the document's media
+/// values, @container for this element's query container (§3.1 "resolve
+/// function styles" step 3: values that refer to the element refer to the
+/// calling context's root element) - in order, in `allocator`.
+fn functionIn(res: *Resolution, sheets: []const ActiveSheet, allocator: std.mem.Allocator, name: []const u8, scope: u64) std.mem.Allocator.Error!?css.custom_functions.Function {
+    var best_sheet: ?*const ActiveSheet = null;
+    var best: sheet_mod.FunctionRuleData = undefined;
+    var best_layer: u16 = 0;
+    for (sheets) |*s| for (s.contents.function_rules.items) |entry| {
+        if (!std.mem.eql(u8, entry.rule.data.function.definition.name, name)) continue;
+        if (!s.contents.conditionHolds(entry.condition, &res.active.media)) continue;
+        const layer: u16 = if (entry.layer) |l| s.layer_order[l] else s.import_layer orelse css.cascade.unlayered;
+        if (best_sheet == null or layer >= best_layer) {
+            best_sheet = s;
+            best = entry;
+            best_layer = layer;
+        }
+    };
+    const sheet = best_sheet orelse return null;
+    const contents = sheet.contents;
+    const queries = res.containerQueries();
+    var body: std.ArrayList(*const css.declarations.DeclarationBlock) = .empty;
+    var container = false;
+    for (contents.function_bodies.items[best.body_start..best.body_end]) |item| {
+        if (contents.conditionReadsContainer(item.condition)) container = true;
+        if (!contents.conditionHoldsFor(item.condition, &res.active.media, queries)) continue;
+        try body.append(allocator, item.block);
+    }
+    return .{
+        .definition = best.rule.data.function.definition,
+        .tree_scope = scope,
+        .body = try body.toOwnedSlice(allocator),
+        .container = container,
+    };
 }
 
 /// Conditional 5 §7: borrowed for one resolution. Ordinary units never
@@ -3410,7 +3606,7 @@ const AboveCascade = struct {
     /// Resolution.parent_non_inherited.
     inherits: *bool,
 
-    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock) Error!*ComputedStyle {
+    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock, block_scope: u64) Error!*ComputedStyle {
         const self: *AboveCascade = @ptrCast(@alignCast(context));
         const allocator = self.ctx.allocator;
         const extended = try allocator.alloc(Matched, self.matched.len + 2);
@@ -3421,7 +3617,9 @@ const AboveCascade = struct {
             extended[len] = .{ .block = u, .source = .{ .origin = .animation } };
             len += 1;
         }
-        extended[len] = .{ .block = block, .source = .{ .origin = .transition } };
+        // GH #609: the keyframe block's declarations resolve tree-scoped
+        // names in its @keyframes rule's tree (CSS Scoping 3).
+        extended[len] = .{ .block = block, .source = .{ .origin = .transition, .tree_scope = .{ .serial = block_scope } } };
         var deps: css.cascade.Dependencies = .{};
         var recording = self.ctx;
         recording.dependencies = &deps;
@@ -5859,6 +6057,33 @@ pub fn isBeingRenderedOrDelegating(element: *runtime.Instance) Error!bool {
 /// CSS inertness, without changing the general rendering predicates.
 pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
     return renderedInFlatTree(null, element, true, true);
+}
+
+/// Whether `element` or one of its flat-tree ancestors has a computed
+/// `display: none` (AccName's hidden check: dom/accessibility.zig
+/// displayHidden; GitHub #597). One read resolves the element's lineage, and
+/// every ancestor's cached style is current after it, so the ancestors are
+/// read from their caches: a read per ancestor per check was most of the
+/// accessibility tree's reads (61 per element on a 7,251-element page).
+/// Null for an element with no computed style: not connected, not in the
+/// flat tree, no engine.
+pub fn displayNoneInFlatTree(element: *runtime.Instance) Error!?bool {
+    const style = (try resolvedStyle(element, null)) orelse return null;
+    if (style.display().box == .none) return true;
+    var current: *NodeBase = instance_bridge.getNodeBase(element) orelse return null;
+    while (true) {
+        var slotted = false;
+        switch (flatParent(current, &slotted)) {
+            .root, .none => return false,
+            .element => |p| {
+                current = p;
+                const e = instanceOf(current) orelse return false;
+                const state = element_style.existingOf(e) orelse return false;
+                const cached = state.cached orelse return false;
+                if (cached.style.display().box == .none) return true;
+            },
+        }
+    }
 }
 
 /// Whether `element` generates a principal box, as far as computed style

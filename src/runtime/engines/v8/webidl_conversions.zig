@@ -26,6 +26,7 @@ const ffi = @import("ffi.zig");
 const engine = @import("engine.zig");
 const conversions = @import("conversions.zig");
 const value_operations = @import("value_operations.zig");
+const dom_algorithm = @import("dom_algorithm.zig");
 
 const ownHandle = value_operations.ownHandle;
 
@@ -153,7 +154,12 @@ pub fn convertToSequenceOfPlatformObjects(
     const context = entered.scope.context;
 
     const items = try iterate(isolate, context, value, allocator);
-    defer disposeAll(items, allocator);
+    var kept: usize = 0;
+    // Every item's Global: the ones the call's roots did not take go here.
+    defer {
+        for (items[kept..]) |item| ffi.v8_Global_Dispose(item);
+        allocator.free(items);
+    }
     const instances = allocator.alloc(*runtime.Instance, items.len) catch return EngineError.OutOfMemory;
     errdefer allocator.free(instances);
     for (items, 0..) |item, i| {
@@ -163,6 +169,16 @@ pub fn convertToSequenceOfPlatformObjects(
         // T: AbortSignal.any asks each item for AbortSignal's state.
         instances[i] = conversions.platformObjectOf(item) orelse
             return EngineError.TypeError;
+    }
+    // Each item's wrapper stays alive until the binding call that asked
+    // returns (dom_algorithm.keepForCall, the call's roots): the caller holds
+    // only the instances, and any collection before it is done with them -
+    // an allocation of its own can start one - must find their wrappers
+    // alive. keepForCall takes each handle, kept or not.
+    while (kept < items.len) {
+        const item = items[kept];
+        kept += 1;
+        dom_algorithm.keepForCall(isolate, item) catch return EngineError.OutOfMemory;
     }
     return instances;
 }

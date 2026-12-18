@@ -205,7 +205,7 @@ pub const NavigatorManagedData = struct {
         try event_handlers.setValue(EventHandler, instance, "onmanagedconfigurationchange", value);
     }
 
-    pub fn call_getManagedConfiguration(instance: *runtime.Instance, keys: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_getManagedConfiguration(instance: *runtime.Instance, keys: []const runtime.DOMString) anyerror!runtime.JSValue {
         if (comptime !implemented.call_getManagedConfiguration) @compileError("NavigatorManagedDataImpl declares no call_getManagedConfiguration: NavigatorManagedData.getManagedConfiguration is not implemented");
 
         return try NavigatorManagedDataImpl.call_getManagedConfiguration(instance, keys);
@@ -238,6 +238,12 @@ pub const NavigatorManagedData = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onmanagedconfigurationchange"};
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_getManagedConfiguration", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

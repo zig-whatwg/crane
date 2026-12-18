@@ -131,10 +131,13 @@ bound past `high_water` queued nodes, a full collection's drain - runs only
 when the outermost binding exit brings the depth back to zero (it returns
 into script, with nothing of the DOM below), or at an event loop slice; a
 callback's return into its native caller never runs it.
-`requestGarbageCollection` and a `.critical` `notifyMemoryPressure` drain the
-queue after collecting, at once when the depth is zero; asked from script
-(TestUtils.gc(), itself a binding entry) the drain waits for the outermost
-binding exit. V8 counts in its binding trampolines (interface.zig) and
+`requestGarbageCollection` and a `.critical` `notifyMemoryPressure` finalize
+what they found dead and drain the queue after collecting, at once when the
+depth is zero; asked from script (TestUtils.gc(), itself a binding entry, or
+a getter a binding's conversion ran) both wait for the outermost binding
+exit, which runs every finalizer then (`Owed.whole`, not a slice) and drains
+the queue: a frame below may hold an object the collection found dead
+(GitHub #505). V8 counts in its binding trampolines (interface.zig) and
 callback operations (protocol.zig) through `dom_algorithm.zig`;
 JavaScriptCore, QuickJS and the test adapter take the field and count nothing
 yet - each must count both kinds of entry when it binds platform objects. An

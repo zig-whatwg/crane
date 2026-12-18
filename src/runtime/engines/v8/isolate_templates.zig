@@ -45,6 +45,95 @@ pub const Registered = struct {
     index: u16,
 };
 
+/// THE CALL ROOTS (lane seq1, GitHub #505, [ruling seq1-4]): the Globals of
+/// the platform objects the binding calls on the agent's stack reached
+/// through a property read or an iteration - a dictionary member, a sequence
+/// element, a record value, a union arm of one - each kept until the call
+/// that converted it returns.
+///
+/// Such a value converts to the `*Instance` its wrapper holds, and the Global
+/// its Get made was released at once (`interface.argHandleIsCopied`). Its
+/// wrapper then lived only while script still reached it, and a later
+/// conversion of the same call - a getter, a toString, an iterator's next() -
+/// can drop that last reference and collect. The collection found the
+/// wrapper dead: a requested one finalized the instance in the middle of the
+/// call, and every one took the values the instance keeps on traced edges
+/// from its wrapper (engine.traceValue, engine.traceChild). A direct argument
+/// never had the problem: V8's argument slots root it until the callback
+/// returns.
+///
+/// The three engines keep what a call converted alive for the call: Blink by
+/// scanning the stack, where a converted interface argument is a raw `T*` and
+/// a sequence a `HeapVector<Member<T>>` (Chromium 8e4f21eb5e, bindings/core/
+/// v8/native_value_traits_impl.h:824-827; V8's `gc()` runs with
+/// StackState::kMayContainHeapPointers, src/extensions/gc-extension.cc
+/// InvokeGC); Gecko by holding a strong reference, since "Sequence and
+/// dictionary members ... have to hold a strong ref to the thing being passed
+/// down" (firefox 887ab0a342, dom/bindings/Codegen.py:6801-6810,
+/// OwningNonNull<T>); WebKit by a Ref<T> in the converted value (4e7a0cf76a,
+/// bindings/IDLTypes.h:196 IDLWrapper<T> : IDLType<Ref<T>>,
+/// bindings/js/JSDOMConvertInterface.h:77). Crane keeps the Global the
+/// conversion already made - Boehm's remedy for an object a native frame
+/// still uses ("Destructors, Finalizers, and Synchronization", POPL 2003,
+/// section 3.4: keep it reachable for the call).
+///
+/// A stack, like V8's HandleScopes: each binding frame marks where it began
+/// (`enter`) and releases what was kept above its mark when it returns
+/// (`leave`), so nested calls nest. One per agent, on its thread, no lock.
+pub const CallRoots = struct {
+    /// The kept Globals, each frame's above the mark it began at. OWNED:
+    /// released by the frame that kept them, or at the storage's end.
+    handles: std.ArrayListUnmanaged(*v8.Value) = .empty,
+    /// Binding frames on the agent's stack now. With none, nothing is kept:
+    /// a conversion a native algorithm makes outside any binding call
+    /// releases its Global at once, as before.
+    frames: u32 = 0,
+
+    /// Capacity kept between calls once the stack has emptied: a call that
+    /// converted a long sequence of platform objects gives the rest back.
+    pub const kept_capacity: usize = 64;
+
+    /// A binding frame begins: where its roots will start.
+    pub inline fn enter(self: *CallRoots) usize {
+        self.frames += 1;
+        return self.handles.items.len;
+    }
+
+    /// The frame that began at `mark` returns: what it kept goes. With
+    /// nothing kept, one compare.
+    pub inline fn leave(self: *CallRoots, allocator: std.mem.Allocator, mark: usize) void {
+        self.frames -|= 1;
+        if (self.handles.items.len > mark or (self.frames == 0 and self.handles.capacity > kept_capacity)) self.release(allocator, mark);
+    }
+
+    /// Release every root above `mark`, newest first; with the stack empty,
+    /// give back the capacity past `kept_capacity`.
+    noinline fn release(self: *CallRoots, allocator: std.mem.Allocator, mark: usize) void {
+        while (self.handles.items.len > mark) v8.v8_Value_Dispose(self.handles.pop().?);
+        if (self.frames == 0 and self.handles.capacity > kept_capacity) self.handles.shrinkAndFree(allocator, 0);
+    }
+
+    /// Keep `handle` for the innermost frame. TAKES the handle: on failure it
+    /// is released here and the caller's conversion fails, so that no value
+    /// it converted outlives a root it lost.
+    pub fn keep(self: *CallRoots, allocator: std.mem.Allocator, handle: *v8.Value) error{OutOfMemory}!void {
+        self.handles.append(allocator, handle) catch {
+            v8.v8_Value_Dispose(handle);
+            return error.OutOfMemory;
+        };
+    }
+
+    /// The storage's end. `dispose`: release what is still kept - nothing,
+    /// unless a frame never returned - before the isolate goes.
+    fn deinit(self: *CallRoots, allocator: std.mem.Allocator, dispose: bool) void {
+        if (dispose) {
+            while (self.handles.pop()) |handle| v8.v8_Value_Dispose(handle);
+        }
+        self.handles.deinit(allocator);
+        self.frames = 0;
+    }
+};
+
 /// Per-isolate template storage
 pub const IsolateTemplates = struct {
     allocator: std.mem.Allocator,
@@ -88,6 +177,11 @@ pub const IsolateTemplates = struct {
     /// set with `external_memory`): OWNED, deleted by
     /// external_memory.uninstall at the agent's end.
     external_accounter: ?*anyopaque = null,
+    /// The agent's call roots (`CallRoots`; dom_algorithm.zig `Frame` and
+    /// `keepForCall`): what the binding calls on its stack keep alive until
+    /// they return. Read at every binding entry and exit, beside
+    /// `deferred_teardown`.
+    call_roots: CallRoots = .{},
 
     /// Initialize isolate-local template storage
     pub fn init(allocator: std.mem.Allocator) IsolateTemplates {
@@ -109,6 +203,7 @@ pub const IsolateTemplates = struct {
     /// `V8Interface(Headers).returnNewIterator` on worker threads).
     pub fn deinit(self: *IsolateTemplates, dispose: bool) void {
         if (dispose) self.disposeAll();
+        self.call_roots.deinit(self.allocator, dispose);
         self.registered.deinit(self.allocator);
         self.templates.deinit();
     }

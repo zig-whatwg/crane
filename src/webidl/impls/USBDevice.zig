@@ -199,7 +199,7 @@ pub fn call_transferOut(instance: *runtime.Instance, endpointNumber: u8, data: t
 }
 
 /// Operation: isochronousTransferIn
-pub fn call_isochronousTransferIn(instance: *runtime.Instance, endpointNumber: u8, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_isochronousTransferIn(instance: *runtime.Instance, endpointNumber: u8, packetLengths: []const u32) anyerror!runtime.JSValue {
     _ = instance;
     _ = endpointNumber;
     _ = packetLengths;
@@ -230,7 +230,7 @@ pub fn call_selectAlternateInterface(instance: *runtime.Instance, interfaceNumbe
 }
 
 /// Operation: isochronousTransferOut
-pub fn call_isochronousTransferOut(instance: *runtime.Instance, endpointNumber: u8, data: typedefs.BufferSource, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_isochronousTransferOut(instance: *runtime.Instance, endpointNumber: u8, data: typedefs.BufferSource, packetLengths: []const u32) anyerror!runtime.JSValue {
     _ = instance;
     _ = endpointNumber;
     _ = data;

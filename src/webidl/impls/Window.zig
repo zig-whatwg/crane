@@ -2478,21 +2478,12 @@ pub fn call_confirm(instance: *runtime.Instance, message: webidl.Opt(runtime.DOM
 /// `addEventListener("message", ...)`, while Crane loads the iframe inside
 /// `appendChild`, so the child posts before its parent has listened. And a
 /// message that is not a copy lets the poster change what the receiver reads.
-pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, targetOrigin: runtime.USVString, transfer: webidl.Opt(runtime.JSValue)) anyerror!void {
+pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, targetOrigin: runtime.USVString, transfer: webidl.Opt([]const runtime.JSValue)) anyerror!void {
     if (getInternal(instance) == null) return error.InvalidStateError;
     // "2. Let options be «[ "targetOrigin" → targetOrigin, "transfer" →
-    // transfer ]»": the sequence<object> the binding hands over as a value.
-    if (!transfer.wasPassed()) return windowPostMessageSteps(instance, message, targetOrigin, &.{});
-    const allocator = instance.ctx.allocator;
-    const objects = try engine.convertToSequenceOfObjects(instance.ctx, transfer.getValue(), allocator);
-    defer {
-        for (objects) |object| object.release();
-        allocator.free(objects);
-    }
-    const list = try allocator.alloc(runtime.JSValue, objects.len);
-    defer allocator.free(list);
-    for (objects, list) |object, *item| item.* = object.value;
-    return windowPostMessageSteps(instance, message, targetOrigin, list);
+    // transfer ]»": the sequence<object> the binding converted after
+    // targetOrigin, in argument order (GitHub #505).
+    return windowPostMessageSteps(instance, message, targetOrigin, if (transfer.wasPassed()) transfer.getValue() else &.{});
 }
 
 /// The current realm of the window post message steps, as a conforming

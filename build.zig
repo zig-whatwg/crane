@@ -4128,6 +4128,10 @@ pub fn build(b: *std.Build) void {
                 // The Browser's WebAuthn ceremonies, which lane webauthn1's
                 // tests count (webauthn1_ceremony_test.zig).
                 .{ .name = "credentials", .module = testing_graph.credentials },
+                // The style engine's debug counters and a tab's document,
+                // which lane treeread1's tests read (GitHub #597).
+                .{ .name = "dom", .module = testing_graph.dom },
+                .{ .name = "interfaces", .module = testing_graph.interfaces },
                 // Crane's version (build.zig.zon), which Browser.getVersion's
                 // product names.
                 .{ .name = "build_options", .module = build_options_module },

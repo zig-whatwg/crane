@@ -19,6 +19,12 @@
 //! since that callback began, which no algorithm on the stack can hold
 //! (finalizer_safe_point.zig, "Inside a callback").
 //!
+//! A binding call is also a frame of the agent's CALL ROOTS
+//! (isolate_templates.CallRoots, lane seq1): the platform objects its
+//! conversions reached through a property read or an iteration keep their
+//! wrappers until it returns (`keepForCall`), as Blink's stack scan, Gecko's
+//! OwningNonNull and WebKit's Ref keep what a call converted.
+//!
 //! The queue is found from the isolate through the isolate's own adapter
 //! storage (isolate_templates.IsolateTemplates, V8 data slot 1: every one of
 //! V8's four data slots is taken), set by protocol_agents.createAgent and
@@ -31,16 +37,51 @@ const isolate_templates = @import("isolate_templates.zig");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
-/// A DOM algorithm begins: the agent's queue, its depth raised, or null (an
-/// isolate createAgent did not make, or after its agent's end).
-pub inline fn enter(isolate: *v8.Isolate) ?*DeferredTeardown {
+/// A binding call on the agent's stack, from `enter` to `leaveToScript`: the
+/// agent's queue, whose depth it raised (null for an isolate createAgent did
+/// not make, or after its agent's end), and where its call roots begin
+/// (isolate_templates.CallRoots; null storage: an isolate with none, which
+/// keeps nothing).
+pub const Frame = struct {
+    queue: ?*DeferredTeardown,
+    storage: ?*isolate_templates.IsolateTemplates,
+    roots_mark: usize,
+};
+
+/// A DOM algorithm begins - a binding call: the agent's queue, its depth
+/// raised, and the call's roots begun (`keepForCall`).
+pub inline fn enter(isolate: *v8.Isolate) Frame {
     // A binding call begins: an exception text an earlier call recorded is
     // not this call's (runtime.exception_text).
     runtime.exception_text.beginBindingCall();
-    const storage = isolate_templates.getTemplateStorage(isolate) orelse return null;
-    const queue = storage.deferred_teardown orelse return null;
+    const storage = isolate_templates.getTemplateStorage(isolate) orelse return .{ .queue = null, .storage = null, .roots_mark = 0 };
+    const roots_mark = storage.call_roots.enter();
+    const queue = storage.deferred_teardown orelse return .{ .queue = null, .storage = storage, .roots_mark = roots_mark };
     queue.enterAlgorithm();
-    return queue;
+    return .{ .queue = queue, .storage = storage, .roots_mark = roots_mark };
+}
+
+/// THE CALL ROOTS (isolate_templates.CallRoots): `handle`, the Global a
+/// conversion made for a value it converted to a platform object - read
+/// through a property or an iteration, not a direct argument, which V8's
+/// argument slots root - stays alive until the innermost binding call on
+/// the agent's stack returns, so that no later conversion of that call can
+/// leave its wrapper to the collector: a collection could finalize the
+/// instance, or take what it keeps on traced edges from the wrapper, while
+/// the call still holds it. With no binding call on the stack (a conversion
+/// a native algorithm makes outside one), `handle` is released now, as
+/// before. TAKES the handle; out of memory it is released and the caller's
+/// conversion fails.
+pub fn keepForCall(isolate: *v8.Isolate, handle: *v8.Value) error{OutOfMemory}!void {
+    const storage = isolate_templates.getTemplateStorage(isolate) orelse {
+        v8.v8_Value_Dispose(handle);
+        return;
+    };
+    if (storage.call_roots.frames == 0) {
+        v8.v8_Value_Dispose(handle);
+        return;
+    }
+    try storage.call_roots.keep(storage.allocator, handle);
 }
 
 /// A callback invocation on the agent's stack, from `enterCallback` to
@@ -73,16 +114,18 @@ fn entryOf(realm: runtime.Context) DeferredTeardown.Entry {
     return .{ .slab = &scope.slab, .generation = scope.slab.generationNow() };
 }
 
-/// A binding returns into script: at depth zero the queue runs what it owes -
-/// the finalizers of the wrappers V8's collector found dead
+/// A binding returns into script: first its call roots go - it has returned,
+/// its arguments are freed - then, at depth zero, the queue runs what it
+/// owes - the finalizers of the wrappers V8's collector found dead
 /// (finalizer_safe_point.zig, through the queue's finalizer steps), a relief,
 /// a drain, and the report of the agent's DOM memory to V8
 /// (external_memory.zig, through the queue's report steps); returning into a
 /// callback's own script it runs the FRESH finalizers alone - those of
 /// objects a script-called constructor made since that callback began. All
 /// behind the one check of what is owed.
-pub inline fn leaveToScript(queue: ?*DeferredTeardown) void {
-    if (queue) |q| q.leaveAlgorithmToScript();
+pub inline fn leaveToScript(frame: Frame) void {
+    if (frame.storage) |s| s.call_roots.leave(s.allocator, frame.roots_mark);
+    if (frame.queue) |q| q.leaveAlgorithmToScript();
 }
 
 /// A callback returns into its native caller: nothing runs, and the

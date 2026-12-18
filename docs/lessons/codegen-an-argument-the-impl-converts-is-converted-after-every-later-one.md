@@ -1,6 +1,7 @@
 # Codegen: An argument the impl converts is converted after every later argument
 
 **Date**: 2026-10-02
+**Status** (2026-12-18, GitHub #505): still true of every parameter left a `runtime.JSValue`, but a sequence argument is no longer one: the binding converts it to `[]const T` in its place, so `new Blob([part], { get type() {...} })` converts the parts before the options.
 **Lesson**: Codegen typed every inline union argument as `runtime.JSValue`, so the binding converted every LATER argument before the impl converted the union - an order WebIDL forbids and script can see.
 
 **Why**: WebIDL converts all of an operation's arguments, in order, before its steps run. A JSValue parameter is passed through unconverted; the impl's own conversion of it is part of the operation's steps. Whenever that conversion is observable (a dictionary arm's getters, an object's toString) and a later argument's conversion can throw or is observable too, the order shows. It is invisible for the LAST argument, which the impl converts first thing.

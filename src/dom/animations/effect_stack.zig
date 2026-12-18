@@ -47,8 +47,10 @@ pub const Cascader = struct {
     /// The element's style with `block` cascaded above every origin (the
     /// transition origin's level): the computed keyframe values. OWNED.
     /// `under`, when given, is cascaded at the animation origin (the first
-    /// round's composited values).
-    cascadeAbove: *const fn (context: *anyopaque, under: ?*const DeclarationBlock, block: *const DeclarationBlock) Allocator.Error!*ComputedStyle,
+    /// round's composited values). `tree_scope` is `block`'s declarations'
+    /// tree scope (model.Effect.tree_scope): tree-scoped names in them
+    /// resolve there (GH #609).
+    cascadeAbove: *const fn (context: *anyopaque, under: ?*const DeclarationBlock, block: *const DeclarationBlock, tree_scope: u64) Allocator.Error!*ComputedStyle,
 };
 
 // ============================================================================
@@ -670,7 +672,7 @@ fn applyEffect(allocator: Allocator, effect: *model.Effect, base: *const Compute
         defer block.deinit();
         if (block.entries.items.len == 0) continue;
         if (!roundDeclares(&block, round)) continue;
-        const style = try cascader.cascadeAbove(cascader.context, under, &block);
+        const style = try cascader.cascadeAbove(cascader.context, under, &block, effect.tree_scope);
         defer style.destroy();
         for (block.entries.items) |*entry| {
             if (entry.* == .custom) {
