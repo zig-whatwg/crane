@@ -505,14 +505,34 @@ fn oracleLong() bool {
     return std.mem.eql(u8, value, "1");
 }
 
-/// Forty more seeds, run on request (CRANE_ORACLE_LONG=1): a stale style this
-/// deep in the relations may have neighbours.
-fn oracleLongRun() !void {
-    var n: u64 = 0;
-    while (n < 40) : (n += 1) try oracle(std.testing.random_seed +% (n + 2) *% 0x9e3779b97f4a7c15);
+/// Forty more seeds, run on request (CRANE_ORACLE_LONG=1), ten a test so
+/// each stays well inside the launcher's per-test time: a stale style this
+/// deep in the relations may have neighbours (40 seeds passed at 74ea18a61).
+fn oracleLongRun(comptime part: u64) fn () anyerror!void {
+    return struct {
+        fn run() anyerror!void {
+            var n: u64 = part * 10;
+            while (n < part * 10 + 10) : (n += 1) try oracle(std.testing.random_seed +% (n + 2) *% 0x9e3779b97f4a7c15);
+        }
+    }.run;
 }
 
-test "ancestor oracle, long (CRANE_ORACLE_LONG=1): forty more seeds" {
+test "ancestor oracle, long 1 of 4 (CRANE_ORACLE_LONG=1): ten more seeds" {
     if (!oracleLong()) return error.SkipZigTest;
-    try helpers.onFreshThread(oracleLongRun);
+    try helpers.onFreshThread(oracleLongRun(0));
+}
+
+test "ancestor oracle, long 2 of 4 (CRANE_ORACLE_LONG=1): ten more seeds" {
+    if (!oracleLong()) return error.SkipZigTest;
+    try helpers.onFreshThread(oracleLongRun(1));
+}
+
+test "ancestor oracle, long 3 of 4 (CRANE_ORACLE_LONG=1): ten more seeds" {
+    if (!oracleLong()) return error.SkipZigTest;
+    try helpers.onFreshThread(oracleLongRun(2));
+}
+
+test "ancestor oracle, long 4 of 4 (CRANE_ORACLE_LONG=1): ten more seeds" {
+    if (!oracleLong()) return error.SkipZigTest;
+    try helpers.onFreshThread(oracleLongRun(3));
 }
