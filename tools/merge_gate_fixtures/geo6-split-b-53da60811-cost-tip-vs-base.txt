@@ -1,0 +1,20 @@
+perf_bench: 418 records from 1 journals
+perf_bench cost: tip 53da60811 against base 1982a20226; the bar is 1.03 (tip / base)
+  default pass /home/bcardarella/crane-work/w2-l/tmp/linux-53da60811-b/default: 30 rows, 7 launches of the tip and 7 of the base
+  memory pass: none - MEMORY IS NOT JUDGED (the bar is read on a memory-only pass with the allocator's ring off; the default pass's memory figures are for information)
+  judged: instructions; time is reported, never judged (an instruction verdict)
+GEOMETRIC MEANS (tip / base, over the headline's workloads)
+  default pass: time 0.0099 (n=26) cpu 0.0113 (n=24) instructions 0.0096 (n=26) steady 1.3489 (n=26) peak 1.3009 (n=26)
+TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart; a row on two levels both sides reached is read level against level, rule (a) - [ruling tools2-6])
+  none
+TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL
+  none
+TIME ABOVE THE BAR, REPORTED - NOT JUDGED (an instruction verdict: a job's time on a shared host)
+  none
+MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+  not judged: no memory pass
+[mgpair1 fixture: 287 lines of the report cut here]
+SPREAD (mean / median |tip / base - 1| over the headline's rows): default pass time 0.8711 / 0.9944 (n=26), instructions 0.8710 / 0.9938 (n=26)
+SUMMARY: time 0 and instructions 0 rows over the bar (0 and 0 above it, cleared level against level); memory (the memory pass) 0 steady or peak figures above it - 0 cleared by (a) common levels within the bar, 0 cleared by (b) the collected figure, 0 NOT CLEARED; 20 memory figures whose sides share no level; 43 default-pass memory figures above the bar, for information
+TIME REPORTED: 0 time rows above the bar, reported and not judged (an instruction verdict)
+VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)

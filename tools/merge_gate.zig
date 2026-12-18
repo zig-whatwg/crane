@@ -7744,6 +7744,233 @@ test "Linux instruction verdicts accepted: the Linux window is the pair; a memor
     try testing.expect(reportHas(&r4, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
 }
 
+// ---------------------------------------------------------------------------
+// A pair over several windows (lane mgpair1, GitHub #582; [ruling mgpair1-1]).
+
+const need6 = "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news";
+
+/// A Linux instruction window over `workloads`: one part of a split pair.
+fn linuxPart(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8, comptime workloads: []const u8, comptime verdict: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=D C\nonly=workloads/tree.html\nworkloads=" ++ workloads ++ "\nhost=server1\nos=linux\nverdict=instructions\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = verdict ++ "\n" },
+    };
+}
+
+/// A Mac memory window (--steps=M,C) over `workloads`.
+fn macMemoryPart(comptime dir: []const u8, comptime tree: []const u8, comptime base: []const u8, comptime workloads: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = dir ++ "/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base " ++ base ++ "\nsteps=M C\nonly=workloads/tree.html\nworkloads=" ++ workloads ++ "\nhost=chat3\nos=macos\n" },
+        .{ .path = dir ++ "/window.log", .text = "WINDOW END 9:30 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = dir ++ "/cost-tip-vs-base.txt", .text = "MEMORY ABOVE THE BAR ON STEADY OR PEAK (x)\n  none\nVERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)\n" },
+    };
+}
+
+const instr_over_news = "TIME AND INSTRUCTIONS OVER THE BAR (y)\n  load.news  instructions: 1.100 (tip 1 M | base 1 M)\nVERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)";
+
+/// evidenceWithCost, with `rulings` in place of the fixture's.
+fn evidenceWithCostRulings(ar: Allocator, comptime tree: []const u8, cost: []const EvidenceFile, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, tree)) |f| if (!mem.startsWith(u8, f.path, "cost/")) try all.append(ar, f);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    try all.appendSlice(ar, cost);
+    return readEvidence(ar, all.items);
+}
+
+fn printProblems(r: *const Report) void {
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+}
+
+test "a pair split over two windows of one tip and base with disjoint workloads: accepted, each window judged by its own verdict (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const split = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "1111111111", "memory.idle-page,memory.page-growth,load.news", instr_within)));
+    const r1 = try check(ar, g.git(), opts, split, held_text, policy);
+    printProblems(&r1);
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost-la, tip"));
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost-lb, tip"));
+    try testing.expect(reportHas(&r1, "OK cost: the 2 windows' rows cover the 6 workloads the diff needs", "cost-la, cost-lb"));
+    // The second window over the bar: its own row needs its ruling, though the first is within.
+    const over = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "1111111111", "memory.idle-page,memory.page-growth,load.news", instr_over_news)));
+    const r2 = try check(ar, g.git(), opts, over, held_text, policy);
+    try testing.expect(reportHas(&r2, "REFUSED cost row over the bar without a ruling", "load.news instructions"));
+    try testing.expectEqual(@as(u32, 1), r2.problems);
+}
+
+test "a split pair whose windows overlap is refused, naming both windows and a shared workload (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const both = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "1111111111", "overhead.empty,memory.idle-page,memory.page-growth,load.news", instr_within)));
+    const r = try check(ar, g.git(), opts, both, held_text, policy);
+    try testing.expect(reportHas(&r, "REFUSED cost: cost-la and cost-lb", "both measure overhead.empty"));
+    try testing.expect(reportHas(&r, "REFUSED cost: cost-la and cost-lb", "superseded/"));
+    // A diagnostic window that printed no VERDICT joins no group ([ruling mgpair1-1]).
+    const diag = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "1111111111", "memory.idle-page,memory.page-growth,load.news", instr_within) ++
+        linuxPart("diag", sha_a, "1111111111", "dom.build-tree", "a diagnostic run: no verdict")));
+    const r2 = try check(ar, g.git(), opts, diag, held_text, policy);
+    printProblems(&r2);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+}
+
+test "a split pair that misses a workload the diff needs is refused (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const short = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "1111111111", "memory.idle-page,memory.page-growth", instr_within)));
+    const r = try check(ar, g.git(), opts, short, held_text, policy);
+    try testing.expect(reportHas(&r, "REFUSED cost: the 2 windows' rows do not cover 1 workload(s) the diff needs", "load.news"));
+    // A window of another base is another pair's part, not this one's.
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    const other_base = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-la", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty", instr_within) ++
+        linuxPart("cost-lb", sha_a, "2222222222", "memory.idle-page,memory.page-growth,load.news", instr_within)));
+    const r2 = try check(ar, g.git(), opts, other_base, held_text, policy);
+    try testing.expect(reportHas(&r2, "REFUSED cost: the window's rows do not cover", "load.news"));
+}
+
+test "the newest tree decides among cost windows that stand for the tip, not folder order (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_a ++ " " ++ sha_b, "");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    // "a-old" sorts first and is within; the newer window at the tip is over.
+    const ev = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("a-old", sha_a, "1111111111", need6, instr_within) ++
+        linuxPart("b-new", sha_b, "2222222222", need6, instr_over_news)));
+    const r = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r, "OK cost pair", "b-new, tip"));
+    try testing.expect(!reportHas(&r, "OK cost pair", "a-old, tip"));
+    try testing.expect(reportHas(&r, "REFUSED cost row over the bar without a ruling", "load.news instructions"));
+}
+
+test "a memory window at an earlier tip pairs with a later instruction window when every lane file changed since stands by main's evidence-stands ruling for it (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_a ++ " " ++ sha_b, "");
+    // The lane changed src/dom/a.zig again after the memory window (clk574's
+    // event_loop.zig split, [rulings clk574-10, -12]).
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const windows = comptime (linuxPart("cost-l", sha_b, "2222222222", need6, instr_within) ++ macMemoryPart("cost-m", sha_a, "1111111111", need6));
+    // Without a ruling: the memory window does not stand, and the memory pass is missing.
+    const none = try evidenceWithCostRulings(ar, sha_a, &windows, rulings_text);
+    const r1 = try check(ar, g.git(), opts, none, held_text, by_path);
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost-l, tip"));
+    try testing.expect(reportHas(&r1, "REFUSED cost: the memory pass is required", "src/dom/a.zig"));
+    try testing.expect(reportHas(&r1, "REFUSED cost: the memory pass is required", "cost-m: at aaaaaaaaaa, which differs from the tip in src/dom/a.zig"));
+    // main's ruling for that file at the memory window's tree: the split pair, across the two tips.
+    const held2 = held_text ++ "- 11:00 AM ET main: [ruling lane1-2] evidence-stands: src/dom/a.zig at aaaaaaaaaa (a pure refactor)\n";
+    const stands = try evidenceWithCostRulings(ar, sha_a, &windows, rulings_text ++ "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta pure refactor\n");
+    const r2 = try check(ar, g.git(), opts, stands, held2, by_path);
+    printProblems(&r2);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "memory on chat3 (cost-m) at aaaaaaaaaa, instructions at bbbbbbbbbb"));
+    try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "src/dom/a.zig stands by [ruling lane1-2]"));
+}
+
+test "the memory half's rows must cover the diff's rows too (GitHub #582)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const short = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-l", sha_a, "1111111111", need6, instr_within) ++
+        macMemoryPart("cost-m", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth")));
+    const r = try check(ar, g.git(), opts, short, held_text, by_path);
+    try testing.expect(reportHas(&r, "REFUSED cost: the memory window's rows do not cover 1 workload(s) the diff needs", "load.news"));
+    // Split in two memory windows that together cover it: accepted.
+    const split = try evidenceWithCost(ar, sha_a, &comptime (linuxPart("cost-l", sha_a, "1111111111", need6, instr_within) ++
+        macMemoryPart("cost-m1", sha_a, "1111111111", "dom.build-tree,dom.clone-node,overhead.empty") ++
+        macMemoryPart("cost-m2", sha_a, "1111111111", "memory.idle-page,memory.page-growth,load.news")));
+    const r2 = try check(ar, g.git(), opts, split, held_text, by_path);
+    printProblems(&r2);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost: the 2 memory windows' rows cover the 6 workloads the diff needs", "cost-m1, cost-m2"));
+}
+
+// geo6's real split pair (2026-12-17, [rulings geo6-6, geo6-9]): job A over 41
+// pages, job B over the 4 geometry pages, at 53da60811 against 1982a20226,
+// cut as tools/merge_gate_fixtures/README.md says.
+const geo6_a_window = @embedFile("merge_gate_fixtures/geo6-split-a-53da60811-WINDOW");
+const geo6_a_log = @embedFile("merge_gate_fixtures/geo6-split-a-53da60811-window.log");
+const geo6_a_report = @embedFile("merge_gate_fixtures/geo6-split-a-53da60811-cost-tip-vs-base.txt");
+const geo6_b_window = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-WINDOW");
+const geo6_b_log = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-window.log");
+const geo6_b_report = @embedFile("merge_gate_fixtures/geo6-split-b-53da60811-cost-tip-vs-base.txt");
+
+test "geo6's split pair: two real windows of one tip and base cover the whole suite, with no cost-waived ruling (GitHub #582, [ruling geo6-9])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The windows' commits as the fake repository's: the tip is the lane's
+    // sha_a, the base its merge base sha_m.
+    try g.put(ar, "rev-parse --verify --quiet 53da60811^{commit}", sha_a);
+    try g.put(ar, "rev-parse --verify --quiet 1982a20226^{commit}", sha_m);
+    // The suite: the two windows' workloads, on two pages.
+    var a_run: CostRun = .{ .dir = "a" };
+    try parseWindowFile(ar, &a_run, geo6_a_window);
+    var b_run: CostRun = .{ .dir = "b" };
+    try parseWindowFile(ar, &b_run, geo6_b_window);
+    try testing.expectEqual(@as(usize, 181), a_run.workloads.?.len);
+    try testing.expectEqual(@as(usize, 26), b_run.workloads.?.len);
+    var suite: std.ArrayList(u8) = .empty;
+    try suite.appendSlice(ar, "{\"format\": \"crane-perf-suite/1\", \"pages\": [");
+    for ([_][]const []const u8{ a_run.workloads.?, b_run.workloads.? }, 0..) |ws, i| {
+        try suite.print(ar, "{s}{{\"page\": \"p{d}.html\", \"kind\": \"timed\", \"workloads\": [", .{ if (i == 0) "" else ",", i });
+        for (ws, 0..) |w, j| try suite.print(ar, "{s}\"{s}\"", .{ if (j == 0) "" else ",", w });
+        try suite.appendSlice(ar, "]}");
+    }
+    try suite.appendSlice(ar, "]}");
+    const policy: CostPolicy = .{ .rows = "src/dom/**\t*\tthe whole suite\n", .memory = costfast_memory, .suite = suite.items };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const ev = try evidenceWithCost(ar, sha_a, &.{
+        .{ .path = "cost-linux-53da60811-a/WINDOW", .text = geo6_a_window },
+        .{ .path = "cost-linux-53da60811-a/window.log", .text = geo6_a_log },
+        .{ .path = "cost-linux-53da60811-a/cost-tip-vs-base.txt", .text = geo6_a_report },
+        .{ .path = "cost-linux-53da60811-b/WINDOW", .text = geo6_b_window },
+        .{ .path = "cost-linux-53da60811-b/window.log", .text = geo6_b_log },
+        .{ .path = "cost-linux-53da60811-b/cost-tip-vs-base.txt", .text = geo6_b_report },
+    });
+    const r = try check(ar, g.git(), opts, ev, held_text, policy);
+    printProblems(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK cost: the 2 windows' rows cover the 207 workloads the diff needs", "cost-linux-53da60811-a, cost-linux-53da60811-b"));
+    try testing.expect(reportHas(&r, "OK   cost-linux-53da60811-b/cost-tip-vs-base.txt:", "VERDICT: within the bar on instructions"));
+}
+
 test "no pair found: the MISSING line names the Linux instruction window's own reason, never 'no perf_bench window output' when there is one (lane build443)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -11515,6 +11742,78 @@ test "the check: an A/B list may lack the files main's per-file ab-waived ruling
     try testing.expect(reportHas(&r4, "OK A/B list", "ab/list.txt holds the 3 files the diff needs"));
     try testing.expect(reportHas(&r4, "NOTE rulings.txt:", "lane1-8 (ab-waived dom/nodes/b.html) matched no finding"));
     try testing.expectEqual(@as(u32, 0), r4.problems);
+}
+
+// ---------------------------------------------------------------------------
+// The sample at the A/B's own tip (lane mgpair1, GitHub #600; [ruling
+// mgpair1-1]): main's worklist insertions after an A/B shift the 1-in-4
+// sample by line number, and a file main added after the A/B is main's,
+// gated by its own lane's A/B.
+
+/// abRepo, with main's worklist `later` at sha_n and the tip sha_b (main
+/// added lines after the lane's A/B at sha_a), and the worklist among the
+/// paths that differ between sha_a and the tip: main's own change.
+fn abShiftRepo(ar: Allocator, g: *FakeGit, later: []const u8) !void {
+    try abRepo(ar, g);
+    try g.put(ar, "show " ++ sha_n ++ ":tests/wpt_0_1_worklist.txt", later);
+    try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_0_1_worklist.txt", later);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/css/m.zig\x00docs/lessons/l.md\x00tests/wpt_0_1_worklist.txt\x00");
+}
+
+test "the A/B list: a sample main's worklist insertions shifted is read at the A/B's own tip, and accepted (GitHub #600)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    // Main inserted a11y/new.html at the top: the tip's sample is a11y/new.html and url/d.html, the A/B's
+    // (at sha_a) dom/nodes/a.html and url/e.html.
+    try abShiftRepo(ar, &g, "# the worklist\na11y/new.html\ndom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/d.html\nurl/e.html\n");
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = ab_map_text };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const ev = try abEvidence(ar, sha_a, &.{}, &.{.{ .path = "ab/list.txt", .text = "dom/nodes/a.html\ndom/nodes/b.html\nurl/e.html\n" }}, null);
+    const r = try check(ar, g.git(), opts, ev, held_text, policy);
+    printProblems(&r);
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK A/B list", "ab/list.txt holds the 3 files the diff needs (targeted: dom/nodes and the 1-in-4 sample of the worklist at the A/B's tip aaaaaaaaaa)"));
+    try testing.expect(reportHas(&r, "NOTE A/B list: 1 worklist file main added after the A/B's tip aaaaaaaaaa", "a11y/new.html"));
+}
+
+test "the A/B list: a file main added after the A/B in the lane's own mapped directories is still required (GitHub #600)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try abShiftRepo(ar, &g, "# the worklist\ndom/nodes/a.html\ndom/nodes/b.html\ndom/nodes/c.html\nurl/c.html\nurl/d.html\nurl/e.html\n");
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = ab_map_text };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const ev = try abEvidence(ar, sha_a, &.{}, &.{.{ .path = "ab/list.txt", .text = "dom/nodes/a.html\ndom/nodes/b.html\nurl/e.html\n" }}, null);
+    const r = try check(ar, g.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r, "MISSING A/B", "ab/list.txt lacks 1 of the 4 files the diff needs (the first: dom/nodes/c.html)"));
+}
+
+test "the A/B list: a full A/B needs no file main added later outside the lane's areas, and still needs one inside them ([ruling mgpair1-1])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // src/dom/a.zig is WIDE; the lane's test file maps to dom/nodes, its own area.
+    const wide_map = "src/dom/**\t*\tunknown reach\ntests/dom/**\tdom/nodes\tthe lane's area\n";
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n", .ab_dirs = wide_map };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const full_list = "dom/nodes/a.html\ndom/nodes/b.html\nurl/c.html\nurl/d.html\nurl/e.html\n";
+    // Main added a Crane test of another lane's, outside the lane's areas (clk574-13, bfh1-21, geo6-11).
+    var g1: FakeGit = .{};
+    try abShiftRepo(ar, &g1, "# the worklist\ndom/nodes/a.html\ndom/nodes/b.html\ncrane/hc2-other-lane.html\nurl/c.html\nurl/d.html\nurl/e.html\n");
+    const ev = try abEvidence(ar, sha_a, &.{}, &.{.{ .path = "ab/list.txt", .text = full_list }}, null);
+    const r1 = try check(ar, g1.git(), opts, ev, held_text, policy);
+    printProblems(&r1);
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "OK A/B list", "ab/list.txt holds the 5 files the diff needs (the whole worklist at the A/B's tip aaaaaaaaaa)"));
+    try testing.expect(reportHas(&r1, "NOTE A/B list: 1 worklist file main added after the A/B's tip aaaaaaaaaa", "crane/hc2-other-lane.html"));
+    // A file main added inside the lane's mapped directory dom/nodes: required.
+    var g2: FakeGit = .{};
+    try abShiftRepo(ar, &g2, "# the worklist\ndom/nodes/a.html\ndom/nodes/b.html\ndom/nodes/c.html\nurl/c.html\nurl/d.html\nurl/e.html\n");
+    const r2 = try check(ar, g2.git(), opts, ev, held_text, policy);
+    try testing.expect(reportHas(&r2, "MISSING A/B", "ab/list.txt lacks 1 of the 6 files the diff needs (the first: dom/nodes/c.html)"));
 }
 
 test "the red policy main reads: the committed tools/merge_gate_red_paths.txt parses and names code, not data" {
