@@ -1,0 +1,80 @@
+perf_bench: 3038 records from 1 journals
+perf_bench cost: tip 53da60811 against base 1982a20226; the bar is 1.03 (tip / base)
+  default pass /home/bcardarella/crane-work/geo6-pl/tmp/linux-53da60811-a/default: 217 rows, 7 launches of the tip and 7 of the base
+  memory pass: none - MEMORY IS NOT JUDGED (the bar is read on a memory-only pass with the allocator's ring off; the default pass's memory figures are for information)
+  judged: instructions; time is reported, never judged (an instruction verdict)
+GEOMETRIC MEANS (tip / base, over the headline's workloads)
+  default pass: time 1.0011 (n=178) cpu 0.9981 (n=174) instructions 0.9978 (n=174) steady 0.9801 (n=180) peak 0.9955 (n=180)
+TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart; a row on two levels both sides reached is read level against level, rule (a) - [ruling tools2-6])
+  none
+TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL
+  dom.build-tree  instructions: 1.032 (tip 5143.4 M | base 4984.1 M)
+      launches, M    tip:  5139.3 5139.9 5142.0 5143.4 5165.1 5170.2 5172.4
+                     base: 4974.8 4978.3 4981.4 4984.1 4985.1 5139.1 5140.0
+      levels of both sides together: 4981.4 and 5142.0 M; tip 0 low / 7 high, base 5 low / 2 high; level against level: high 1.001; the chance of these shares from one coin 0.021 - the tip is on the high level more often
+      VERDICT: CLEARED (a) - both sides reached a common level, and each level they share reads within the bar
+TIME ABOVE THE BAR, REPORTED - NOT JUDGED (an instruction verdict: a job's time on a shared host)
+  dom.getter-loop  time: 1.036 (tip 10.875 ms | base 10.500 ms)
+      launches, ms   tip:  10.500 10.750 10.875 10.875 11.000 11.250 11.250
+                     base: 10.250 10.250 10.500 10.500 10.500 10.875 11.125
+  dom.setter-loop  time: 1.177 (tip 39.875 ms | base 33.875 ms)
+      launches, ms   tip:  39.375 39.375 39.875 39.875 39.938 40.625 41.000
+                     base: 33.250 33.438 33.750 33.875 34.250 34.688 34.750
+      levels of both sides together: 33.875 and 39.875 ms; tip 0 low / 7 high, base 7 low / 0 high: the sides share no level - the plain rule reads it (the medians, the launches apart)
+  dom.set-get-attribute  time: 1.159 (tip 19.625 ms | base 16.938 ms)
+      launches, ms   tip:  18.875 19.000 19.625 19.625 19.625 19.875 20.500
+                     base: 16.750 16.750 16.875 16.938 17.125 17.375 18.125
+  dom.class-list  time: 1.053 (tip 17.250 ms | base 16.375 ms)
+      launches, ms   tip:  16.750 16.750 17.000 17.250 17.375 17.438 18.313
+                     base: 16.250 16.250 16.375 16.375 16.500 17.000 17.250
+  dom.build-tree  time: 1.142 (tip 29.125 ms | base 25.500 ms)
+      launches, ms   tip:  28.875 28.938 29.000 29.125 29.250 29.313 30.125
+                     base: 24.813 24.813 25.125 25.500 26.313 29.000 30.375
+  query.qsa-attr-presence-small  time: 1.042 (tip 42.313 ms | base 40.625 ms)
+      launches, ms   tip:  40.875 41.375 42.125 42.313 42.375 42.688 44.250
+                     base: 40.500 40.500 40.500 40.625 42.188 43.000 44.250
+  query.qsa-attr-equals-small  time: 1.037 (tip 41.875 ms | base 40.375 ms)
+      launches, ms   tip:  40.250 40.375 40.875 41.875 42.063 42.125 43.750
+                     base: 40.125 40.250 40.250 40.375 40.750 41.500 46.313
+  query.qsa-attr-case-insensitive-small  time: 1.042 (tip 42.313 ms | base 40.625 ms)
+      launches, ms   tip:  40.750 42.000 42.313 42.313 42.375 42.938 43.063
+                     base: 40.625 40.625 40.625 40.625 40.750 42.000 43.750
+  query.agent-by-test-id-small  time: 1.033 (tip 48.500 ms | base 46.938 ms)
+      launches, ms   tip:  46.875 47.375 48.375 48.500 48.625 48.750 48.875
+                     base: 46.750 46.750 46.875 46.938 47.563 48.500 49.063
+  query.agent-aria-scan-small  time: 1.044 (tip 36.750 ms | base 35.188 ms)
+      launches, ms   tip:  35.750 36.500 36.688 36.750 36.750 36.813 38.063
+                     base: 34.938 35.000 35.063 35.188 35.375 36.250 36.313
+  query.qsa-attr-presence-large  time: 1.031 (tip 43.125 ms | base 41.813 ms)
+      launches, ms   tip:  41.500 41.625 41.813 43.125 43.563 44.125 44.813
+                     base: 41.500 41.500 41.750 41.813 43.188 43.375 44.125
+  query.agent-interactive-large  time: 1.051 (tip 24.375 ms | base 23.188 ms)
+      launches, ms   tip:  23.000 23.750 24.000 24.375 24.813 24.875 25.125
+                     base: 22.750 22.875 23.000 23.188 23.313 23.875 24.625
+  json.stringify  time: 1.140 (tip 7.125 ms | base 6.250 ms)
+      launches, ms   tip:  6.000 7.000 7.000 7.125 7.188 7.375 7.438
+                     base: 6.125 6.125 6.250 6.250 7.250 7.250 7.250
+  streams.pipe-through-decoder  time: 1.042 (tip 39.938 ms | base 38.313 ms)
+      launches, ms   tip:  38.250 39.750 39.938 39.938 40.188 41.375 44.375
+                     base: 37.125 37.313 37.688 38.313 38.688 39.063 43.125
+  blob.slice  time: 1.042 (tip 24.813 ms | base 23.813 ms)
+      launches, ms   tip:  24.063 24.438 24.625 24.813 24.875 24.875 25.438
+                     base: 14.938 16.438 16.875 23.813 24.625 24.938 25.250
+      levels of both sides together: 16.438 and 24.813 ms; tip 0 low / 7 high, base 3 low / 4 high; level against level: high 1.001; the chance of these shares from one coin 0.192
+  timers.set-timeout-batch  time: 1.059 (tip 1.125 ms | base 1.063 ms)
+      launches, ms   tip:  1.125 1.125 1.125 1.125 1.125 1.125 1.125
+                     base: 1.000 1.000 1.063 1.063 1.125 1.125 1.125
+  timers.set-timeout-batch-frame  time: 1.032 (tip 19.875 ms | base 19.250 ms)
+      launches, ms   tip:  19.500 19.688 19.688 19.875 19.875 20.063 20.250
+                     base: 19.125 19.125 19.250 19.250 19.500 19.500 19.750
+  url.anchor-href-set  time: 1.138 (tip 26.813 ms | base 23.563 ms)
+      launches, ms   tip:  26.125 26.375 26.750 26.813 26.875 27.000 27.063
+                     base: 23.313 23.313 23.500 23.563 23.625 23.750 23.875
+      levels of both sides together: 23.563 and 26.813 ms; tip 0 low / 7 high, base 7 low / 0 high: the sides share no level - the plain rule reads it (the medians, the launches apart)
+MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+  not judged: no memory pass
+[mgpair1 fixture: 348 lines of the report cut here]
+SPREAD (mean / median |tip / base - 1| over the headline's rows): default pass time 0.0228 / 0.0129 (n=178), instructions 0.0036 / 0.0001 (n=174)
+SUMMARY: time 0 and instructions 0 rows over the bar (0 and 1 above it, cleared level against level); memory (the memory pass) 0 steady or peak figures above it - 0 cleared by (a) common levels within the bar, 0 cleared by (b) the collected figure, 0 NOT CLEARED; 4 memory figures whose sides share no level; 19 default-pass memory figures above the bar, for information
+TIME REPORTED: 18 time rows above the bar, reported and not judged (an instruction verdict)
+VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)

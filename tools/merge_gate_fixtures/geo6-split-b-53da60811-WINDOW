@@ -1,0 +1,16 @@
+tip=/home/bcardarella/crane-work/w2-l-bins/ctip-53da60811 53da60811
+base=/home/bcardarella/crane-costbase/1982a20226/console 1982a20226
+steps=D C
+runs=7
+memory_runs=9
+round=10
+suite=tests/perf/suite.json
+only=workloads/style-recalc.html,workloads/hydration.html,workloads/style-atomic.html,workloads/layout.html
+tree_head=/home/bcardarella/crane-work/w2-l/tmp/geo6.tree.head
+tree_differs=
+host=linux-2
+launches=full
+workloads=style.geometry-read,style.geometry-read-toggle-300,style.geometry-read-toggle-3000,style.geometry-read-insert-3000,style.geometry-read-text-3000,style.geometry-read-prepend-3000,style.geometry-read-has-append-100,style.geometry-read-has-append-3000,style.geometry-read-has-insert-100,style.geometry-read-has-insert-3000,style.geometry-read-has-toggle-3000,style.computed-read-toggle,style.geometry-read-ancestor-toggle-100,style.geometry-read-ancestor-toggle-3000,style.geometry-read-same-class-3000,style.geometry-read-svg-attr-3000,style.geometry-read-insert-button-3000,style.geometry-read-has-subject-3000,style.geometry-read-background-toggle-3000,style.geometry-read-defined-3000,style.hydration-write-read-3000,style.hydration-batch-3000,style.geometry-read-atomic-insert,layout.thrash-100,layout.thrash-1000,layout.read-1000
+os=linux
+second_read=near-bar, full launches
+verdict=instructions

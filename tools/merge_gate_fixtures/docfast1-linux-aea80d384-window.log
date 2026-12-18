@@ -1,0 +1,9 @@
+perf_bench: suite: 46 pages, 216 workloads
+perf_bench: crane aea80d384150eefb760195853220d80972ed7486: /home/bcardarella/crane-work/w7-l-bins/ctip-aea80d384/crane (sha256 OK), for x86_64
+perf_bench: crane_base 0c5f60e3143e79053fcf0e07ea393dedf4bc9c66: /home/bcardarella/crane-work/docfast1-l2-bins/cbase-0c5f60e31/crane (sha256 OK), for x86_64
+[mgpair1 fixture: 13 lines of the window's log cut here]
+== SECOND READ 1:29 AM ET: 1 row(s) over the bar by at most 1.065, are read again - workloads/json.html, 7 launches a side (--launches=full), the verdict reads them over only if this read is over too:
+[mgpair1 fixture: 722 lines of the window's log cut here]
+VERDICT: OVER THE BAR on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)
+==== cost exit status 1 (1 = a row is over the bar and not cleared; the VERDICT line above is the pair's)
+WINDOW END 1:30 AM ET 2026-12-18 -> /home/bcardarella/crane-work/w7-l-bins/costpair-aea80d384-linux: exit 1 (over)

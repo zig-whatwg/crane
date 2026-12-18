@@ -328,7 +328,12 @@ base through `tools/ab_dirs.zig` (the cost-row map's design: `<path pattern> TAB
 A targeted A/B's list is the matched prefixes' worklist files, `--sample`, and the Crane tests the
 lane's tests/wpt gitlink changes (read through the submodule: a changed Crane test by name, a changed
 Crane helper all of crane/, any other WPT file - an update of the tree - the whole worklist).
-`merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options. merge_gate refuses an A/B whose
+`merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options. An A/B made at an earlier tip than the
+lane's is held to the sample (or, WIDE, the whole worklist) of the worklist at its own tip, where wpt_ab
+drew it, and to the lane's mapped directories (a WIDE plan's too) and Crane changes at the lane's tip: a
+file main added to the worklist after the A/B outside those areas is main's, gated by its own lane's
+A/B, and needs neither a rerun nor an `ab-waived` ruling (lane mgpair1, GitHub #600, [ruling
+mgpair1-1]). merge_gate refuses an A/B whose
 `list.txt` (copy it beside `ab.log` into evidence/) lacks a file the diff needs, or is not the list the
 A/B ran (wpt_ab logs its sha256), and an A/B whose base is not its tip's merge base with main (or a
 commit that differs from it only in docs: an older base counts main's own changes as the lane's, or
