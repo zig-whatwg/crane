@@ -1,0 +1,7 @@
+perf_bench: suite: 46 pages, 216 workloads
+perf_bench: crane 93ba9c44beecd797944ef4e1df65867b991a1fea: /Users/bcardarella/crane-work/w7-c-bins/ctip-93ba9c44b/crane (sha256 OK), for apple_m1-fuse_aes
+perf_bench: crane_base 0c5f60e3143e79053fcf0e07ea393dedf4bc9c66: /Users/bcardarella/crane-work/w7-c-bins/cbase-0c5f60e31/crane (sha256 OK), for apple_m1-fuse_aes
+[mgpair1 fixture: 346 lines of the window's log cut here]
+VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)
+==== cost exit status 0 (1 = a row is over the bar and not cleared; the VERDICT line above is the pair's)
+WINDOW END 3:05 AM ET 2026-12-18 -> /Users/bcardarella/crane-work/w7-c-bins/costpair-93ba9c44b-mac: exit 0 (within)

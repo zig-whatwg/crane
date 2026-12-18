@@ -1853,12 +1853,16 @@ split pair), and only the collected figure reads within a Mac's spread. A second
 (`dom.event-ctor-dict` steady 1.159, cleared by (b), its collected launches in two modes) and steady .0059 / .0022,
 peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 
-**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
-the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
+**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window with the memory pass alone
+(`--steps=M,C`); merge_gate reads it with the Linux window as one pair. Since lane mgpair1 (GitHub #582,
+[ruling mgpair1-1]) each side may be several windows of one tip and base over disjoint workloads (a pair too
+long for one window), each judged by its own verdict, their rows together covering what the diff needs; and
+the memory window need not share the Linux window's tip: it stands for the lane's tip on its own, so a file
+of the lane's changed after it needs main's `evidence-stands` ruling for its tree.
 
 **What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): `accepted` since 2026-12-13 ([ruling shadow2-2]):
 a Linux instruction window is the pair for time and instructions where no Mac pair is, and a memory-relevant diff
-takes its memory pass from a Mac window of the same tip and base (the split pair). Through the shadow week it was
+takes its memory pass from Mac memory windows that stand for the tip (the split pair). Through the shadow week it was
 `shadow` - a Linux instruction window was noted (`cost (shadow): ...`) and never read as the pair; the mode stays
 in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 
