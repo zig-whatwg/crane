@@ -230,7 +230,10 @@ const Selectors = struct {
 /// `.section:has(.flag) .title` asks the same section for every title. A
 /// candidate's own :has() is asked once per candidate, so a list with only
 /// those, or with none, makes no cache - and one with no `(` at all is not
-/// even looked at: a :has() is a function token, escaped or not.
+/// even looked at: a :has() is a function token, escaped or not. The cache
+/// is allocated when the list needs one, not kept on the query's stack: a
+/// HasCache in every query's frame would cost every query its 600 bytes'
+/// initialization ([ruling has1-3], this reading accepted).
 const QueryHas = struct {
     cache: ?*HasCache = null,
     allocator: std.mem.Allocator = undefined,
