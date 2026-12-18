@@ -103,6 +103,8 @@ const Pass = struct {
     /// For each node a `.removed` or `.tree` report names, the last such
     /// report's index; made at the first `.inserted` report (`detachedLater`).
     detaches: ?std.AutoHashMapUnmanaged(u64, usize) = null,
+    /// The children this batch both inserts and removes (`movedInBatch`).
+    moved: ?std.AutoHashMapUnmanaged(u64, void) = null,
     /// The boxes generated in this pass (`Builder.made`).
     made: std.AutoHashMapUnmanaged(Index, void) = .empty,
     /// Boxes whose node a box made in this pass took (`Builder.superseded`).
@@ -112,8 +114,15 @@ const Pass = struct {
         switch (report.reason) {
             .text => try self.textChanged(report.node),
             .tree => try self.childrenChanged(report.node),
-            .inserted => try self.inserted(report.node, report.child),
-            .removed => try self.removed(report.node, report.child),
+            // A child inserted AND removed in this batch (a move, or out and
+            // back): its parent's children, read as they are now - the
+            // positions its reports name are gone by the read.
+            .inserted, .removed => if (self.movedInBatch(report.child))
+                try self.childrenChanged(report.node)
+            else if (report.reason == .inserted)
+                try self.inserted(report.node, report.child)
+            else
+                try self.removed(report.node, report.child),
             .style => try self.recheck(report.node),
             .attribute => try self.attributeChanged(report.node),
             .inherited => try self.inheritedChanged(report.node),
@@ -465,6 +474,25 @@ const Pass = struct {
             if (c.inFlow() and c.isBlockLevel()) return true;
         }
         return false;
+    }
+
+    /// Whether this batch both inserts and removes `child` (`moved`).
+    fn movedInBatch(self: *Pass, child: LayoutNode) bool {
+        if (child.id == 0) return false;
+        if (self.moved == null) {
+            var ins: std.AutoHashMapUnmanaged(u64, void) = .empty;
+            var outs: std.AutoHashMapUnmanaged(u64, void) = .empty;
+            var both: std.AutoHashMapUnmanaged(u64, void) = .empty;
+            for (self.doc.reports.items) |report| switch (report.reason) {
+                .inserted => ins.put(self.scratch, report.child.id, {}) catch return true,
+                .removed => outs.put(self.scratch, report.child.id, {}) catch return true,
+                else => {},
+            };
+            var it = ins.keyIterator();
+            while (it.next()) |id| if (outs.contains(id.*)) both.put(self.scratch, id.*, {}) catch return true;
+            self.moved = both;
+        }
+        return self.moved.?.contains(child.id);
     }
 
     /// Whether a report after the one being read takes a node out of

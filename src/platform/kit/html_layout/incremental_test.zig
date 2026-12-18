@@ -1074,4 +1074,5 @@ test "fuzz rounds that once differed (version 3): a display: contents child take
     try fuzzRound(0xcafb8a82d23443ed, 3);
     try fuzzRound(0xafcea5b8636dbead, 3);
     try fuzzRound(0x1912dc1126d3c5b2, 3);
+    try fuzzRound(0x318d44cea7d7f222, 3);
 }
