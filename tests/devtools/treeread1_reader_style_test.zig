@@ -84,21 +84,25 @@ const items_page = blk: {
         rare_state ++ "</head><body>" ++ body ++ "</body>";
 };
 
-/// 40 nested divs, 200 spans in the innermost: from the root, each span's
-/// lineage is 43 entries.
-const deep_page = blk: {
-    @setEvalBranchQuota(200_000);
-    var open: []const u8 = "";
-    var close: []const u8 = "";
-    for (0..40) |_| {
-        open = open ++ "<div>";
-        close = close ++ "</div>";
+/// `depth` nested divs, 200 copies of `item` in the innermost.
+fn nestedPage(comptime depth: usize, comptime item: []const u8) []const u8 {
+    comptime {
+        @setEvalBranchQuota(400_000);
+        var open: []const u8 = "";
+        var close: []const u8 = "";
+        for (0..depth) |_| {
+            open = open ++ "<div>";
+            close = close ++ "</div>";
+        }
+        var items: []const u8 = "";
+        for (0..200) |_| items = items ++ item ++ " ";
+        return "data:text/html,<!doctype html><head><style>.item { color: rgb(1, 2, 3) }</style>" ++
+            rare_state ++ "</head><body>" ++ open ++ items ++ close ++ "</body>";
     }
-    var spans: []const u8 = "";
-    for (0..200) |_| spans = spans ++ "<span class=item>x</span> ";
-    break :blk "data:text/html,<!doctype html><head><style>.item { color: rgb(1, 2, 3) }</style>" ++
-        rare_state ++ "</head><body>" ++ open ++ spans ++ close ++ "</body>";
-};
+}
+
+/// From the root, each span's lineage is 43 entries.
+const deep_page = nestedPage(40, "<span class=item>x</span>");
 
 /// The counters' moves over one call of `reader` on `page`.
 fn moved(reader: Reader, page: []const u8) !Counts {
@@ -183,4 +187,25 @@ test "DOMSnapshot.captureSnapshot resolves the styles it reads with the ancestor
 test "DOMSnapshot.captureSnapshot walks each read's lineage from the nearest ancestor it read" {
     if (builtin.mode != .debug) return error.SkipZigTest;
     try expectLineageBounded(dom_snapshot);
+}
+
+// The accessibility tree's READS, not only their cost: AccName's hidden
+// check (dom/accessibility.zig displayHidden) read the style of every
+// ancestor of the node it checked, for every check, so the tree's reads grew
+// with depth times elements - 65% of them on a 21,000-element article. One
+// read answers it now (dom.style.engine.displayNoneInFlatTree): the
+// ancestors' cached styles are current after the node's own read.
+
+test "Accessibility.getFullAXTree's reads do not grow with the tree's depth" {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    // Buttons, named from their contents: each name checks whether the
+    // button and its span are hidden. (An ignored span is never named.)
+    const button = "<button><span class=item>x</span></button>";
+    const shallow = try moved(ax_tree, comptime nestedPage(4, button));
+    const deep = try moved(ax_tree, comptime nestedPage(40, button));
+    // 36 more divs beside 200 buttons and their spans, each with its own
+    // reads: under 1.2 times. A read per ancestor per check is about three
+    // times.
+    if (deep.reads * 2 > shallow.reads * 3) std.debug.print("getFullAXTree: {d} reads 4 deep, {d} reads 40 deep\n", .{ shallow.reads, deep.reads });
+    try testing.expect(deep.reads * 2 <= shallow.reads * 3);
 }
