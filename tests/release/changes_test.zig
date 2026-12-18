@@ -379,7 +379,7 @@ fn sampleFacts(a: std.mem.Allocator) !changes.Facts {
     };
 }
 
-test "the section's exact text" {
+test "the section's exact text: untrailered merges are Other changes, never a flat details list" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -387,17 +387,13 @@ test "the section's exact text" {
     try testing.expectEqualStrings(
         \\## Changes since nightly-2026-12-12
         \\
-        \\### Issues closed
-        \\#208, #409, #411, #414
-        \\
-        \\<details><summary>Merged changes (4)</summary>
-        \\
+        \\### Other changes
         \\- The default renderer limit is Chrome's figure, so a default context's tabs load side by side in a Profile (Fixes #208)
         \\- Twelve element types keep their state inside the State (Fixes #411, Refs #409)
         \\- A forced read sets Walk.resolved only when it moved the element's serial (Refs #119)
-        \\- Tooling and tests: 1 change
         \\
-        \\</details>
+        \\### Issues closed
+        \\#208, #409, #411, #414
         \\
         \\**Full diff:** https://github.com/crane-casa/crane/compare/fabb7ae6e...83955295f
         \\
@@ -743,4 +739,477 @@ test "the pool's hosts by their names since the 2026-12-15 rename are internal; 
         try testing.expect(changes.leaks(t));
     for ([_][]const u8{ "the linux-x86_64 archive", "crane-v9.8.7-macos-arm64.tar.gz", "macOS 13 and Linux" }) |t|
         try testing.expect(!changes.leaks(t));
+}
+
+// ---- release notes from merge-commit trailers (lane notes2, #589) ---------
+//
+// The merge commit carries its public release note as trailers
+// (`Release-note-category:` and `Release-note:`), the integrator's text; the
+// section groups them by category and prints them as written.
+
+fn expectParsed(a: std.mem.Allocator, body: []const u8) ![]const changes.Note {
+    return switch (try changes.parseTrailers(a, body)) {
+        .notes => |n| n,
+        .none => error.TestExpectedNotes,
+        .bad => |b| {
+            std.debug.print("bad trailers: {s}\n", .{b.reason});
+            return error.TestExpectedNotes;
+        },
+    };
+}
+
+fn expectBad(a: std.mem.Allocator, body: []const u8, reason_part: []const u8, add_part: []const u8) !void {
+    switch (try changes.parseTrailers(a, body)) {
+        .bad => |b| {
+            try testing.expect(std.mem.indexOf(u8, b.reason, reason_part) != null);
+            try testing.expect(std.mem.indexOf(u8, b.add, add_part) != null);
+        },
+        else => return error.TestExpectedBad,
+    }
+}
+
+test "trailers: a category and a note, the note as written with its continuation lines" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const notes_found = try expectParsed(a,
+        \\Fixes #1
+        \\
+        \\Release-note-category: New
+        \\Release-note: **Tabs load side by side** (#208):
+        \\ - a default context's tabs share one renderer
+        \\ - nested lists keep their own indent
+        \\     - like this
+        \\Release-note: **A second note** (#209): one plain sentence.
+    );
+    try testing.expectEqual(@as(usize, 2), notes_found.len);
+    try testing.expectEqual(changes.Category.New, notes_found[0].category);
+    try testing.expectEqualStrings("**Tabs load side by side** (#208):\n- a default context's tabs share one renderer\n- nested lists keep their own indent\n    - like this", notes_found[0].text);
+    try testing.expectEqual(changes.Category.New, notes_found[1].category);
+    try testing.expectEqualStrings("**A second note** (#209): one plain sentence.", notes_found[1].text);
+}
+
+test "trailers: keys in any case, a leading dash on the lead, and a lead on the next line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const notes_found = try expectParsed(a, "release-note-category: Fixes\nRelease-Note: - **Lead** (#1): text\nRelease-note:\n  **Second lead**: text\n");
+    try testing.expectEqualStrings("**Lead** (#1): text", notes_found[0].text);
+    try testing.expectEqualStrings("**Second lead**: text", notes_found[1].text);
+}
+
+test "trailers: a message with none is none; Internal alone is an empty set; a note ends at a blank line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expect((try changes.parseTrailers(a, "Fixes #4\nSome text about Release-note: in the middle\n")) == .none);
+    try testing.expectEqual(@as(usize, 0), (try expectParsed(a, "Release-note-category: Internal\n")).len);
+    const stops = try expectParsed(a, "Release-note-category: Fixes\nRelease-note: **A** (#1): text\n - sub\n\n - not part of the note\nFixes #1\n");
+    try testing.expectEqualStrings("**A** (#1): text\n- sub", stops[0].text);
+}
+
+test "trailers: each category is read, and the notes after a category line belong to it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const found = try expectParsed(a,
+        \\Release-note-category: Performance
+        \\Release-note: **Fast** (#1): text
+        \\Release-note-category: Fixes
+        \\Release-note: **Fixed** (#2): text
+        \\Release-note-category: Internal
+    );
+    try testing.expectEqual(@as(usize, 2), found.len);
+    try testing.expectEqual(changes.Category.Performance, found[0].category);
+    try testing.expectEqual(changes.Category.Fixes, found[1].category);
+    for ([_][]const u8{ "New", "Breaking", "Performance", "Correctness", "Fixes" }) |name| {
+        const one = try expectParsed(a, try std.fmt.allocPrint(a, "Release-note-category: {s}\nRelease-note: **X**: y\n", .{name}));
+        try testing.expectEqualStrings(name, @tagName(one[0].category));
+    }
+}
+
+test "trailers: a bad set names the problem and the line to add" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try expectBad(a, "Release-note-category: Features\nRelease-note: **X**: y\n", "unknown category \"Features\"", "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal");
+    try expectBad(a, "Release-note: **X**: y\n", "before any Release-note-category", "Release-note-category:");
+    try expectBad(a, "Release-note-category: New\n", "has no Release-note", "Release-note: **");
+    try expectBad(a, "Release-note-category: Fixes\nRelease-note-category: New\nRelease-note: **X**: y\n", "Fixes has no Release-note", "Release-note: **");
+    try expectBad(a, "Release-note-category: Internal\nRelease-note: **X**: y\n", "Internal takes no Release-note", "Release-note-category: New");
+    try expectBad(a, "Release-note-category: New\nRelease-note:   \n", "empty Release-note", "Release-note: **");
+}
+
+test "the public-text guard on a note: each internal name is refused with the word, a heading is refused, a clean note passes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad = [_]struct { text: []const u8, word: []const u8 }{
+        .{ .text = "**X** (#1): the lane fixed it", .word = "lane" },
+        .{ .text = "**X** (#1): [ruling build435-7] applies", .word = "ruling" },
+        .{ .text = "**X** (#1): measured on server2", .word = "server2" },
+        .{ .text = "**X** (#1): measured on macos-3.local", .word = ".local" },
+        .{ .text = "**X** (#1): see /Users/someone/projects", .word = "/Users/" },
+        .{ .text = "**X** (#1): the geo6 phase", .word = "geo6" },
+        .{ .text = "**X** (#1): queue 321 ran it", .word = "queue 3" },
+        .{ .text = "**X** (#1): run in tmp/scratch", .word = "tmp/" },
+    };
+    for (bad) |case| {
+        const message = try std.fmt.allocPrint(a, "Release-note-category: New\nRelease-note: {s}\n", .{case.text});
+        const problem = (try changes.checkMessage(a, message)).?;
+        try testing.expect(std.mem.indexOf(u8, problem.reason, case.word) != null);
+        try testing.expect(std.mem.indexOf(u8, problem.reason, "public") != null);
+        try testing.expect(problem.add.len > 0);
+    }
+    const heading = (try changes.checkMessage(a, "Release-note-category: New\nRelease-note: **X** (#1): text\n # A heading\n")).?;
+    try testing.expect(std.mem.indexOf(u8, heading.reason, "heading") != null);
+    try testing.expect((try changes.checkMessage(a, "Release-note-category: New\nRelease-note: **X** (#1): `style.cssText` parses a list of declarations again, as Chrome, Firefox and Safari do.\n")) == null);
+    // A message with no trailer is refused with both lines to add.
+    const none = (try changes.checkMessage(a, "Merge lane/x abc123: something\n\nFixes #1\n")).?;
+    try testing.expect(std.mem.indexOf(u8, none.reason, "no Release-note-category") != null);
+    try testing.expect(std.mem.indexOf(u8, none.add, "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal") != null);
+    try testing.expect(std.mem.indexOf(u8, none.add, "Release-note: ") != null);
+}
+
+/// The 2026-12-17 window's first-parent merges (fa19c956f..245235240), subjects
+/// shortened after the colon, each with the trailers its integrator would
+/// have written at merge time.
+const window_1217 = [_]changes.Commit{
+    .{ .sha = "7bb944b7f1", .subject = "Merge lane/flk510 ad9a5c176 (Fixes #510, Refs #102): a finalizer test expected one safe point to finalize two collections", .body =
+    \\Fixes #510
+    \\Release-note-category: Fixes
+    \\Release-note: **Flaky tests fixed:**
+    \\ - a finalizer test's clock read (#510)
+    },
+    .{ .sha = "5fa376492a", .subject = "Merge lane/cdp2a 963625676 (Fixes #503, Refs #504): the Chrome DevTools Protocol gains DOMSnapshot", .body =
+    \\Fixes #503
+    \\Release-note-category: New
+    \\Release-note: **Chrome DevTools Protocol:** the DOMSnapshot domain (`captureSnapshot` and `getSnapshot`, equal to Chrome 157 on 12 of 12 differential steps) and the CSS domain (68 of 69 steps equal) (#503).
+    },
+    .{ .sha = "f79726a4c0", .subject = "Merge lane/md1 11b093c08 (Refs #465, batch 2 of 3): the page dump gains a link list", .body =
+    \\Refs #465
+    \\Release-note-category: New
+    \\Release-note: **Pages as Markdown, finished** (#465, batches 2 and 3 of 3):
+    \\ - `--html-dump=links` prints one record for the page (URL, status, canonical, meta robots, language), then one per link: its resolved URL, accessible name, element, `rel`, page region, same-origin and same-site, and whether it is hidden.
+    \\ - Several formats come from one load. `--html-with-frames` includes iframe and frame documents up to four levels deep, and a fit mode drops page furniture.
+    },
+    .{ .sha = "9554326320", .subject = "Merge lane/flk502 d971cd3e1 (Fixes #507, Fixes #508, Fixes #509): three flaky tests fixed, all test-only", .body =
+    \\Fixes #507
+    \\Release-note-category: Fixes
+    \\Release-note: **Flaky tests fixed:**
+    \\ - three that shared a host's six connections with their own page's images (#507, #508, #509)
+    },
+    .{ .sha = "b3d999203a", .subject = "Merge lane/rename3 b6dee3558 (Fixes #519): no public header, library, export, binding or build module says whatwg any more", .body =
+    \\Fixes #519
+    \\Release-note-category: Breaking
+    \\Release-note: **No `whatwg` names in the public API** (#519):
+    \\ - `include/` holds `crane.h` alone, and libcrane exports only `crane.h`'s API.
+    \\ - The old C platform API (`libwhatwg`) is retired, and the Swift and Kotlin bindings are removed.
+    \\ - The public Zig module is now `crane-specs`.
+    \\ - CHANGELOG lists every 0.1.0 name that changed.
+    },
+    .{ .sha = "c254d46470", .subject = "Merge lane/flk510 8edd3dbe8 (Fixes #520): a weak-callback test that failed an assertion crashed the whole test process", .body =
+    \\Fixes #520
+    \\Release-note-category: Fixes
+    \\Release-note: **Flaky tests fixed:**
+    \\ - a weak-callback test whose failure crashed the test process instead of reporting (#520)
+    },
+    .{ .sha = "328f42ff9a", .subject = "Remove the last Swift binding file, its SwiftPM Xcode workspace (Refs #519)", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "c46a958b4b", .subject = "crane_guard: a user prompt that names an Xcode removal approves it for that turn", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "5cf5cbdd4c", .subject = "Merge lane/flk502 c54b54d74 (Fixes #526): an agent ended in two steps skipped removing V8's memory-limit callbacks", .body =
+    \\Fixes #526
+    \\Release-note-category: Fixes
+    \\Release-note: **Engine teardown:**
+    \\ - an agent ended in two steps now removes V8's memory-limit callbacks (#526)
+    \\ - a killed agent's long animation frame is no longer queued, which could abort the process
+    },
+    .{ .sha = "3e37d1a9ce", .subject = "Merge lane/conf2 b93c2e83b (Fixes #501, Refs #483): conformance fixes Chrome, Firefox and Safari all pass", .body =
+    \\Fixes #501
+    \\Release-note-category: Correctness
+    \\Release-note: **Conformance fixes Chrome, Firefox and Safari all pass** (#501):
+    \\ - `style.cssText` parses a list of declarations again and reads back only spec names.
+    \\ - The `Option()` constructor leaves the option's dirtiness alone.
+    \\ - `location.search` parses its query as UTF-8 whatever the document's encoding (a recorded departure from the current spec text).
+    \\ - Lone surrogates in URL input become U+FFFD.
+    \\ - Two custom-property serialization cases are fixed.
+    \\ - The client hints metadata #501 asked for is added.
+    },
+    .{ .sha = "e538fb1961", .subject = "Merge lane/mgfix2 7e887f73d: merge_gate tells main's deleted test files from a branch's", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "d9aea30819", .subject = "Merge lane/capi1 432ac1741 (Fixes #521, Fixes #530, Fixes #537, Fixes #538, Fixes #539, Fixes #540): libcrane's C API is tested from C", .body =
+    \\Fixes #521
+    \\Fixes #530
+    \\Release-note-category: New
+    \\Release-note: **libcrane's C API:**
+    \\ - It is now tested from C, linked exactly as an embedder links it. A C11 suite calls every function in `crane.h`, and a generated check compares every struct layout, enum value and constant with Crane's own declarations (#521).
+    \\Release-note-category: Correctness
+    \\Release-note: **libcrane fixes the C suite found:**
+    \\ - a use-after-free when beforeunload's "stay" answers a browser-initiated navigation (#530);
+    \\ - `crane_process_init` ignoring `struct_size`;
+    \\ - a canceled `crane_tab_close` now returns `CRANE_ERR_CLOSE_CANCELED`;
+    \\ - `crane_browser_create` returns `CRANE_ERR_PROCESS_NOT_STARTED` instead of starting the process itself;
+    \\ - `crane_tab_evaluate` from an event callback returns `CRANE_ERR_WRONG_THREAD` instead of blocking for 30 s (#537, #538, #539, #540).
+    },
+    .{ .sha = "9185d21822", .subject = "docs(release): no patch releases for now", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "b95e4ec7bd", .subject = "docs(release): semantic versioning is for now only", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "f49f145ee1", .subject = "Merge lane/idle2 db1ca670d (Fixes #201, Fixes #161, Fixes #196, Fixes #543, Fixes #517; Refs #524): an idle Crane sleeps instead of waking", .body =
+    \\Fixes #201
+    \\Release-note-category: Performance
+    \\Release-note: **An idle Crane sleeps:** every event loop's idle turn sleeps until its next wake-up, where it used to wake about 946 times a second (#201, #161, #196).
+    \\Release-note: **Ctrl-C is fast on a busy page:** on a page running 2,000 busy timers it exits in about 70 ms instead of 18-37 s, with no page callback after the signal (#543).
+    \\Release-note-category: Fixes
+    \\Release-note: **A DevTools browser context's renderer** ends with its last target, and its next tab revives it, with an in-memory profile keeping cookies and storage (#517).
+    },
+    .{ .sha = "24c941493a", .subject = "Merge lane/capi1 160af482f (Fixes #545): a C caller sets how long crane_tab_evaluate waits for an awaited promise", .body =
+    \\Fixes #545
+    \\Release-note-category: New
+    \\Release-note: **libcrane's C API:**
+    \\ - `crane_tab_evaluate_with_options` sets how long an evaluate waits for an awaited promise. `0` keeps the 30-second default and `CRANE_EVAL_TIMEOUT_NONE` waits without limit (#545).
+    },
+    .{ .sha = "bf6451e254", .subject = "Merge lane/flk510 fb5bb4406 (Fixes #542, Refs #546): a V8 memory test sometimes saw a left page still held", .body =
+    \\Fixes #542
+    \\Release-note-category: Fixes
+    \\Release-note: **Flaky tests fixed:**
+    \\ - a V8 memory test racing a background compile (#542)
+    },
+    .{ .sha = "a40e1c32ac", .subject = "Merge lane/mgfix2 b04245dc9: the WPT A/B's compare headline counts upstream WPT first", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "9da0f4a51e", .subject = "Merge lane/qbench1 23bafd4e2 (Fixes #548; Refs #551, #552, #553): the performance suite measures DOM queries", .body =
+    \\Fixes #548
+    \\Release-note-category: New
+    \\Release-note: **Performance suite:** 88 new rows measure DOM queries (`getElementById`, `getElementsByName`, `querySelector` and `querySelectorAll` with every kind of selector, `closest()`, `matches()`, and agent-style lookups by role, text, label and test id), on a 3,100-element and a 53,000-element page, in Crane, Chrome, Firefox, Lightpanda and Ladybird (#548).
+    },
+    .{ .sha = "f89f8aa4f4", .subject = "Merge lane/rv1 bc5e20515 (Fixes #536, Fixes #533): evaluate results carry every value WebDriver BiDi names", .body =
+    \\Fixes #536
+    \\Release-note-category: New
+    \\Release-note: **WebDriver BiDi remote values:** evaluate results carry every value "serialize as a remote value" names: promises, errors (DOMException included), regular expressions, dates, maps and sets with their entries, weak collections, generators, proxies, typed arrays and array buffers, nodes with their attributes and children, windows, node lists and HTML collections. An object met twice gets one `internalId` (#536, #533).
+    },
+    .{ .sha = "89f95226d5", .subject = "Merge lane/md1 13d20a239 (Fixes #465, batch 3 of 3): the page dump takes several URLs at once", .body =
+    \\Fixes #465
+    \\Release-note-category: New
+    \\Release-note: **Pages as Markdown, finished** (#465, batches 2 and 3 of 3):
+    \\ - The document keeps `X-Robots-Tag`, and the link records report it.
+    \\ - The dump takes several URLs at once, each in its own tab, with `--json` output per page and `--fail-on-http-error`.
+    \\ - It waits for load, DOMContentLoaded or a selector, with `--timeout`.
+    \\ - `--html-markdown-alternate` prints a page's own linked Markdown version, and `--html-markdown-negotiate` asks the server for Markdown.
+    \\ - The built-in MCP server gains `list_page_links` and `includeFrames`.
+    },
+    .{ .sha = "e20821daf3", .subject = "Merge lane/flk502 be5eca7ec (Fixes #395): preload/preload-xhr.html passes both subtests 40 of 40 runs", .body =
+    \\Fixes #395
+    \\Release-note-category: Correctness
+    \\Release-note: **Preloads are reused:** `XMLHttpRequest` and `fetch()` now take a matching `<link rel=preload>` response instead of fetching again (#395).
+    },
+    .{ .sha = "7636f14a2c", .subject = "Merge lane/norepl1 0aba5c557 (Refs #549, batch 2): the release smoke is the published crane", .body = "Release-note-category: Internal\n" },
+    .{ .sha = "245235240a", .subject = "Merge lane/capi1 1f7ad7757 (Fixes #531, Fixes #535, Fixes #532): the C API's navigation events say why and where", .body =
+    \\Fixes #531
+    \\Release-note-category: New
+    \\Release-note: **libcrane's C API:**
+    \\ - Navigation events say why a navigation ended: `superseded` when another navigation or a traversal replaced it, `navigable_gone` when its tab or frame closed, and `stopped` only when stopped. Before, all were `stopped` (#531).
+    \\ - The tab-created event carries the URL the tab's first navigation goes to (#535).
+    \\ - `CRANE_ABORT_BLOCKED` is reported at the navigation rate limit, for a web page navigating to a `file:` URL, and for a frame navigating to itself (#532).
+    },
+};
+
+fn facts1217() changes.Facts {
+    return .{
+        .prev_tag = "nightly-2026-12-16",
+        .prev_sha = "fa19c956f3707d22064e7c00a1ac82e5362488ff",
+        .this_sha = "245235240002f35554ebddcf858b30879112d9c3",
+        .commits = &window_1217,
+        .issues_closed = &.{ 161, 196, 201, 395, 465, 501, 503, 507, 508, 509, 510, 517, 519, 520, 521, 526, 530, 531, 532, 533, 535, 536, 537, 538, 539, 540, 542, 543, 545, 548 },
+        .prs = &.{},
+    };
+}
+
+const expected_1217 =
+    \\## Changes since nightly-2026-12-16
+    \\
+    \\### New
+    \\- **Chrome DevTools Protocol:** the DOMSnapshot domain (`captureSnapshot` and `getSnapshot`, equal to Chrome 157 on 12 of 12 differential steps) and the CSS domain (68 of 69 steps equal) (#503).
+    \\- **Pages as Markdown, finished** (#465, batches 2 and 3 of 3):
+    \\  - `--html-dump=links` prints one record for the page (URL, status, canonical, meta robots, language), then one per link: its resolved URL, accessible name, element, `rel`, page region, same-origin and same-site, and whether it is hidden.
+    \\  - Several formats come from one load. `--html-with-frames` includes iframe and frame documents up to four levels deep, and a fit mode drops page furniture.
+    \\  - The document keeps `X-Robots-Tag`, and the link records report it.
+    \\  - The dump takes several URLs at once, each in its own tab, with `--json` output per page and `--fail-on-http-error`.
+    \\  - It waits for load, DOMContentLoaded or a selector, with `--timeout`.
+    \\  - `--html-markdown-alternate` prints a page's own linked Markdown version, and `--html-markdown-negotiate` asks the server for Markdown.
+    \\  - The built-in MCP server gains `list_page_links` and `includeFrames`.
+    \\- **libcrane's C API:**
+    \\  - It is now tested from C, linked exactly as an embedder links it. A C11 suite calls every function in `crane.h`, and a generated check compares every struct layout, enum value and constant with Crane's own declarations (#521).
+    \\  - `crane_tab_evaluate_with_options` sets how long an evaluate waits for an awaited promise. `0` keeps the 30-second default and `CRANE_EVAL_TIMEOUT_NONE` waits without limit (#545).
+    \\  - Navigation events say why a navigation ended: `superseded` when another navigation or a traversal replaced it, `navigable_gone` when its tab or frame closed, and `stopped` only when stopped. Before, all were `stopped` (#531).
+    \\  - The tab-created event carries the URL the tab's first navigation goes to (#535).
+    \\  - `CRANE_ABORT_BLOCKED` is reported at the navigation rate limit, for a web page navigating to a `file:` URL, and for a frame navigating to itself (#532).
+    \\- **Performance suite:** 88 new rows measure DOM queries (`getElementById`, `getElementsByName`, `querySelector` and `querySelectorAll` with every kind of selector, `closest()`, `matches()`, and agent-style lookups by role, text, label and test id), on a 3,100-element and a 53,000-element page, in Crane, Chrome, Firefox, Lightpanda and Ladybird (#548).
+    \\- **WebDriver BiDi remote values:** evaluate results carry every value "serialize as a remote value" names: promises, errors (DOMException included), regular expressions, dates, maps and sets with their entries, weak collections, generators, proxies, typed arrays and array buffers, nodes with their attributes and children, windows, node lists and HTML collections. An object met twice gets one `internalId` (#536, #533).
+    \\
+    \\### Breaking
+    \\- **No `whatwg` names in the public API** (#519):
+    \\  - `include/` holds `crane.h` alone, and libcrane exports only `crane.h`'s API.
+    \\  - The old C platform API (`libwhatwg`) is retired, and the Swift and Kotlin bindings are removed.
+    \\  - The public Zig module is now `crane-specs`.
+    \\  - CHANGELOG lists every 0.1.0 name that changed.
+    \\
+    \\### Performance
+    \\- **An idle Crane sleeps:** every event loop's idle turn sleeps until its next wake-up, where it used to wake about 946 times a second (#201, #161, #196).
+    \\- **Ctrl-C is fast on a busy page:** on a page running 2,000 busy timers it exits in about 70 ms instead of 18-37 s, with no page callback after the signal (#543).
+    \\
+    \\### Correctness
+    \\- **Conformance fixes Chrome, Firefox and Safari all pass** (#501):
+    \\  - `style.cssText` parses a list of declarations again and reads back only spec names.
+    \\  - The `Option()` constructor leaves the option's dirtiness alone.
+    \\  - `location.search` parses its query as UTF-8 whatever the document's encoding (a recorded departure from the current spec text).
+    \\  - Lone surrogates in URL input become U+FFFD.
+    \\  - Two custom-property serialization cases are fixed.
+    \\  - The client hints metadata #501 asked for is added.
+    \\- **libcrane fixes the C suite found:**
+    \\  - a use-after-free when beforeunload's "stay" answers a browser-initiated navigation (#530);
+    \\  - `crane_process_init` ignoring `struct_size`;
+    \\  - a canceled `crane_tab_close` now returns `CRANE_ERR_CLOSE_CANCELED`;
+    \\  - `crane_browser_create` returns `CRANE_ERR_PROCESS_NOT_STARTED` instead of starting the process itself;
+    \\  - `crane_tab_evaluate` from an event callback returns `CRANE_ERR_WRONG_THREAD` instead of blocking for 30 s (#537, #538, #539, #540).
+    \\- **Preloads are reused:** `XMLHttpRequest` and `fetch()` now take a matching `<link rel=preload>` response instead of fetching again (#395).
+    \\
+    \\### Fixes
+    \\- **Flaky tests fixed:**
+    \\  - a finalizer test's clock read (#510)
+    \\  - three that shared a host's six connections with their own page's images (#507, #508, #509)
+    \\  - a weak-callback test whose failure crashed the test process instead of reporting (#520)
+    \\  - a V8 memory test racing a background compile (#542)
+    \\- **Engine teardown:**
+    \\  - an agent ended in two steps now removes V8's memory-limit callbacks (#526)
+    \\  - a killed agent's long animation frame is no longer queued, which could abort the process
+    \\- **A DevTools browser context's renderer** ends with its last target, and its next tab revives it, with an in-memory profile keeping cookies and storage (#517).
+    \\
+    \\### Issues closed
+    \\#161, #196, #201, #395, #465, #501, #503, #507, #508, #509, #510, #517, #519, #520, #521, #526, #530, #531, #532, #533, #535, #536, #537, #538, #539, #540, #542, #543, #545, #548
+    \\
+    \\**Full diff:** https://github.com/crane-casa/crane/compare/fa19c956f...245235240
+    \\
+    \\
+;
+
+test "the 12-17 window renders in categories, in this order, each note as written, the same-lead entries one entry" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rendered = try changes.render(a, "crane-casa/crane", facts1217());
+    try testing.expectEqualStrings(expected_1217, rendered.text);
+    // Every merge has a trailer: nothing to warn about, no flat list, no counts.
+    try testing.expectEqual(@as(usize, 0), rendered.warnings.len);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "<details>") == null);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "Changes for #") == null);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "Tooling and tests") == null);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "Other") == null);
+    try expectNoForbidden(rendered.text);
+    // The public-text guard passes every note of the window.
+    for (window_1217) |commit| try testing.expect((try changes.checkMessage(a, commit.body)) == null);
+    // section() is render()'s text.
+    try testing.expectEqualStrings(expected_1217, try changes.section(a, "crane-casa/crane", facts1217()));
+}
+
+test "Internal merges are absent from the notes, and the headings of empty categories are left out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const commits = [_]changes.Commit{
+        .{ .sha = "1111111111", .subject = "Merge lane/mgfix2 1234567: merge_gate refuses more", .body = "Release-note-category: Internal\n" },
+        .{ .sha = "2222222222", .subject = "Merge lane/x 7654321 (Fixes #7): a fix", .body = "Fixes #7\nRelease-note-category: Fixes\nRelease-note: **A fix** (#7): it works now.\n" },
+    };
+    var facts = facts1217();
+    facts.commits = &commits;
+    facts.issues_closed = &.{7};
+    const rendered = try changes.render(a, "crane-casa/crane", facts);
+    try testing.expectEqualStrings("## Changes since nightly-2026-12-16\n\n### Fixes\n- **A fix** (#7): it works now.\n\n### Issues closed\n#7\n\n**Full diff:** https://github.com/crane-casa/crane/compare/fa19c956f...245235240\n\n", rendered.text);
+    try testing.expectEqual(@as(usize, 0), rendered.warnings.len);
+}
+
+test "an untrailered merge falls back to its cleaned subject under Other changes, with a warning that names it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var commits: std.ArrayList(changes.Commit) = .empty;
+    try commits.append(a, .{ .sha = "aaaaaaaaaa", .subject = "Merge lane/x 7654321 (Fixes #7): a fix", .body = "Fixes #7\nRelease-note-category: Fixes\nRelease-note: **A fix** (#7): it works now.\n" });
+    // Untrailered: a merge (warned and listed), a merge that cannot be cleaned (warned, listed by its issue), a direct docs commit (neither).
+    try commits.append(a, .{ .sha = "bbbbbbbbbb", .subject = "Merge lane/old 1234567 (Fixes #411, Refs #409): twelve element types keep their state inside the State", .body = "Closes #411\n" });
+    try commits.append(a, .{ .sha = "cccccccccc", .subject = "Merge lane/cc1 7654321 (Refs #419)", .body = "" });
+    try commits.append(a, .{ .sha = "dddddddddd", .subject = "docs: the README is a front page", .body = "" });
+    var facts = facts1217();
+    facts.commits = commits.items;
+    facts.issues_closed = &.{ 7, 411 };
+    const rendered = try changes.render(a, "crane-casa/crane", facts);
+    try testing.expectEqualStrings(
+        \\## Changes since nightly-2026-12-16
+        \\
+        \\### Fixes
+        \\- **A fix** (#7): it works now.
+        \\
+        \\### Other changes
+        \\- Twelve element types keep their state inside the State (Fixes #411, Refs #409)
+        \\- Changes for #419
+        \\
+        \\### Issues closed
+        \\#7, #411
+        \\
+        \\**Full diff:** https://github.com/crane-casa/crane/compare/fa19c956f...245235240
+        \\
+        \\
+    , rendered.text);
+    try testing.expectEqual(@as(usize, 2), rendered.warnings.len);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[0], "bbbbbbbbb") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[0], "no Release-note-category") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[1], "ccccccccc") != null);
+    for (rendered.warnings) |w| try testing.expect(std.mem.startsWith(u8, w, "WARNING"));
+}
+
+test "a note that names an internal thing is refused at publish: never printed, the reason in a warning, the merge listed by its cleaned subject" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const commits = [_]changes.Commit{
+        .{ .sha = "eeeeeeeeee", .subject = "Merge lane/x 7654321 (Fixes #7): the tab limit is Chrome's figure", .body = "Release-note-category: Fixes\nRelease-note: **Tabs** (#7): the conc1 lane fixed the limit, measured on server2.\n" },
+        .{ .sha = "ffffffffff", .subject = "Merge lane/y 7654321 (Fixes #8): bad trailer", .body = "Release-note-category: Features\nRelease-note: **A** (#8): text.\n" },
+    };
+    var facts = facts1217();
+    facts.commits = &commits;
+    facts.issues_closed = &.{ 7, 8 };
+    const rendered = try changes.render(a, "crane-casa/crane", facts);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "conc1") == null);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "server2") == null);
+    try testing.expect(std.mem.indexOf(u8, rendered.text, "### Other changes\n- The tab limit is Chrome's figure (Fixes #7)\n") != null);
+    try testing.expectEqual(@as(usize, 2), rendered.warnings.len);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[0], "eeeeeeeee") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[0], "refused") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[0], "conc1") != null);
+    try testing.expect(std.mem.indexOf(u8, rendered.warnings[1], "unknown category \"Features\"") != null);
+    // The warning is for the log; the text a person reads never has either word.
+    try expectNoForbidden(rendered.text);
+}
+
+test "a written summary still uses the old layout (facts, then the merged lines in a details block)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var facts = try sampleFacts(a);
+    facts.prose = "### New\n- **Tabs load side by side** (#208): text.\n";
+    const text = try changes.section(a, "crane-casa/crane", facts);
+    try testing.expect(std.mem.indexOf(u8, text, "<details><summary>Merged changes (4)</summary>") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "### Other changes") == null);
+}
+
+test "trailers decide whether the written summary is asked for" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expect(try changes.anyTrailers(a, &window_1217));
+    const untrailered = try changes.parseLog(a, window_log);
+    try testing.expect(!try changes.anyTrailers(a, untrailered));
+}
+
+test "the real hand-written notes of 12-17 and 12-16 pass the public-text guard" {
+    // Every line of the notes the integrator wrote by hand reads as public text.
+    for ([_][]const u8{
+        "**An idle Crane sleeps:** every event loop's idle turn sleeps until its next wake-up, where it used to wake about 946 times a second (#201, #161, #196).",
+        "**Crane 0.1.0 is released**, and this is the first nightly after it: `main` now reports a development version (#497). One version string in `build.zig.zon` sets every version Crane reports: the user agent, UA client hints, and the CDP, MCP, WebDriver and libcrane versions.",
+        "**Approximate geometry, phase 1** (#53, in progress): a harness that loads the same pages in Chrome and Crane over CDP, then scores every element's box, box presence and hit testing against Chrome's. It runs over 386 local pages (300 WPT CSS and CSSOM View pages plus 43 TodoMVC apps).",
+        "**About 60 tests** now wait for events and counts instead of elapsed time, so a loaded machine no longer fails them.",
+    }) |text| try testing.expectEqual(@as(?[]const u8, null), changes.leakedToken(text));
 }
