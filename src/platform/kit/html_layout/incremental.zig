@@ -690,8 +690,17 @@ const Pass = struct {
                     switch (value.display.box) {
                         .none => {
                             // None now, display: contents before: its
-                            // children's boxes (at the ancestor's level) go.
-                            if (last and try self.boxesUnder(link)) return self.regenerateLevel(ancestor, none, true);
+                            // children's boxes go. They are in the level it
+                            // was generated into (`Tree.contents`), read from
+                            // the entry kept for it - a child removed in this
+                            // batch is no longer among its children, and
+                            // still has its box there (GitHub #606) - or, with
+                            // no entry, found through its children.
+                            if (!last) return;
+                            if (self.tree.contents.fetchSwapRemove(link.id)) |entry| {
+                                if (self.tree.of(.{ .id = entry.value })) |level| return self.regenerateLevel(level, none, true);
+                            }
+                            if (try self.boxesUnder(link)) return self.regenerateLevel(ancestor, none, true);
                             return;
                         },
                         .contents => {
@@ -876,6 +885,16 @@ const Pass = struct {
         if (can_reuse) for (old.items) |child| {
             const c = tree.get(child);
             if (c.node_kind != .element or child == exclude) continue;
+            // A box whose node has a newer one (`stale`) is never linked
+            // again: the newer box was generated from the source as it is
+            // now, and linking the old one would leave the map on the newer
+            // box, freed with the subtree it is in (GitHub #606). The source
+            // can ask for it: a node moved out of a display: contents child
+            // of this level into an element this level makes again keeps its
+            // last box here, while a report read earlier gave it a new one in
+            // that element - and the builder offers this level's boxes to
+            // the new element's children too.
+            if (self.stale(child)) continue;
             try reusable.put(self.scratch, c.node.id, child);
             try parents.put(self.scratch, child, c.parent);
         };
@@ -910,7 +929,9 @@ const Pass = struct {
         // The old boxes not linked again: freed with their subtrees.
         for (old.items) |child| {
             const kept = if (tree.get(child).node_kind == .element) blk: {
-                if (!can_reuse or child == exclude) break :blk false;
+                // Never offered (`exclude`, a box whose node has a newer
+                // one): freed.
+                if (!can_reuse or !parents.contains(child)) break :blk false;
                 break :blk !reusable.contains(tree.get(child).node.id);
             } else false;
             if (kept) continue;
