@@ -241,6 +241,10 @@ fn writeLinks(allocator: Allocator, w: *std.Io.Writer, document: *runtime.Instan
     // One AccName computation for the whole document: its aria-owns map is
     // built once (dom.accessibility.Names).
     var names = try dom.accessibility.Names.init(arena, document, .{ .is_focusable = accessibility_host.options.is_focusable });
+    // One reader of computed style for the links' hidden checks: each read
+    // with the ancestor filter (GitHub #557).
+    var styles = dom.style.engine.TreeStyleReader.init(allocator);
+    defer styles.deinit();
 
     const root_node = dom.instance_bridge.getNodeBase(root) orelse return;
     var walk = flat_tree.Walk.init(arena, root_node);
@@ -270,7 +274,7 @@ fn writeLinks(allocator: Allocator, w: *std.Io.Writer, document: *runtime.Instan
             url = try ownString(arena, element, if (eql(name, "iframe")) try interfaces.HTMLIFrameElement.get_src(element) else try interfaces.HTMLFrameElement.get_src(element));
         }
         if (url) |u| if (u.len > 0 and !std.ascii.startsWithIgnoreCase(u, "javascript:")) {
-            const hidden = if (is_link) false else isHidden(node, name);
+            const hidden = if (is_link) false else isHidden(&styles, node, name);
             const origin = try fetch.internal.origins.serializedOriginOf(arena, u);
             const same_origin = !eql(origin, "null") and eql(origin, document_origin);
             const same_site = if (document_site) |ds| blk: {
@@ -371,11 +375,12 @@ fn inSectioning(node: *NodeBase) bool {
 
 /// Whether a reader cannot see `node` (an area: its map's image, so the
 /// map itself).
-fn isHidden(node: *NodeBase, name: []const u8) bool {
+fn isHidden(styles: *dom.style.engine.TreeStyleReader, node: *NodeBase, name: []const u8) bool {
     const target = if (eql(name, "area")) (flat_tree.parentElement(node) orelse node) else node;
     const element = instanceOf(target) orelse return true;
-    if (!(dom.style.engine.isBeingRenderedOrDelegating(element) catch false)) return true;
-    const held = (dom.style.computedStyle(element, null) catch return false) orelse return true;
+    // Both reads through the dump's reader (GitHub #557).
+    if (!(styles.isBeingRenderedOrDelegating(element) catch false)) return true;
+    const held = (styles.computedStyle(element) catch return false) orelse return true;
     defer held.release();
     return held.style.keyword(.visibility) != .visible;
 }

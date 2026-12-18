@@ -61,6 +61,7 @@ const Allocator = std.mem.Allocator;
 /// one (Fetch's: CSP list, referrer policy).
 pub const PolicyContainer = @import("fetch").internal.PolicyContainer;
 pub const NotRestoredReasons = @import("not_restored_reasons.zig").NotRestoredReasons;
+pub const NotRestoredReason = @import("not_restored_reasons.zig").Reason;
 pub const ReferrerPolicy = @import("fetch").internal.ReferrerPolicy;
 
 /// Whether a document whose referrer policy is `policy` hides its URL from
@@ -1754,6 +1755,55 @@ pub const JointHistory = struct {
             if (entry.document_state != document_state) continue;
             entry.dropNotRestoredReasons(self.allocator);
             entry.not_restored_reasons = owned.clone(self.allocator) catch null;
+        }
+    }
+
+    /// The back/forward cache evicted the document `document_state` kept, for
+    /// `reason`, about the document of its page whose node in the state's
+    /// tree is `node` (NotRestoredReasons.recordEviction: null for a
+    /// document not exposed, which puts "masked" on the root) - on every
+    /// entry of the state, so the document a traversal loads for it says why
+    /// it was not restored (GitHub #592).
+    ///
+    /// HTML "destroy a document and its descendants" step 1, which the user
+    /// agent runs for a document that is not fully active (an eviction):
+    /// "make document unsalvageable" given the document and the reason
+    /// (the cache does that part), then, for a top-level traversable's
+    /// document, "build not restored reasons for a top-level traversable and
+    /// its descendants" given its node navigable. Stated deviation
+    /// ([ruling nrr1-1]; docs/deviations.md): read literally, that build
+    /// reads the navigable's ACTIVE document - the page shown now, not the
+    /// evicted one - and step 7 writes the navigable's active entry's
+    /// document state, so the evicted entry would keep the empty reasons its
+    /// unload built and its next document would report nothing
+    /// (whatwg/html#13471): Crane writes the evicted document's own document
+    /// state. And rather than walk the kept page's frame tree again (its
+    /// iframes' navigables are parked off its navigable while it is kept),
+    /// it adds the reason to the tree that page's unload built (step 19): a
+    /// kept page runs no script and no task, so a new build would give that
+    /// tree plus the reason. Chrome, the one
+    /// engine that ships NotRestoredReasons, likewise replaces the entry's
+    /// tree at the eviction with one carrying the reason on the evicted
+    /// frame (render_frame_host_impl.cc
+    /// EvictFromBackForwardCacheWithFlattenedAndTreeReasons, chromium
+    /// 5e51fcf5dd82); Firefox 161 and Safari 27.3 ship none.
+    ///
+    /// An entry whose unload built no tree (out of memory) gets a root with
+    /// its URL. Out of memory here, an entry keeps what it had.
+    pub fn addNotRestoredReason(self: *JointHistory, document_state: u64, node: ?u32, reason: NotRestoredReason) void {
+        for (self.entries.items) |*entry| {
+            if (entry.document_state != document_state) continue;
+            if (entry.not_restored_reasons == null) {
+                var root: NotRestoredReasons = .{};
+                root.url = self.allocator.dupe(u8, entry.url) catch continue;
+                root.reasons = &.{};
+                root.children = self.allocator.alloc(NotRestoredReasons, 0) catch {
+                    root.deinit(self.allocator);
+                    continue;
+                };
+                entry.not_restored_reasons = root;
+            }
+            entry.not_restored_reasons.?.recordEviction(self.allocator, node, reason) catch {};
         }
     }
 

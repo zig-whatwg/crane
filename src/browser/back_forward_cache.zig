@@ -30,6 +30,13 @@
 //! opener's realm, which would end them otherwise - and before the loop goes
 //! (the lesson "A step deferred to a loop dies with the loop").
 //!
+//! Every eviction a traversal could come back to says why (GitHub #592,
+//! [ruling nrr1-1]): the step that decides it records its reason - for the
+//! document of the page it concerns - before the eviction's task runs, into
+//! the not restored reasons of the page's own session history entry
+//! (`recordReason`, dom.bfcache.PageSteps.record_reason), so the document a
+//! traversal loads in its place reports it. The first reason wins.
+//!
 //! Memory pressure gives pages back (GitHub #590, [ruling bfm1-1]): the
 //! cache keeps the Browser's last memory-pressure level - the platform's
 //! `memory_pressure` event, or an embedder's or a remote end's
@@ -156,6 +163,16 @@ pub const BackForwardCache = struct {
         /// lock was broken (`doomRealms`): it is never restored, and its
         /// eviction is on its way. Under `mutex`.
         doomed: bool = false,
+        /// The frame of the page whose realm was doomed first - an index
+        /// into `page.frames` - or null for the page's own: where a `take`
+        /// that finds it doomed records the reason. Under `mutex`.
+        doomed_frame: ?usize = null,
+        /// Its eviction's reason has been recorded (`recordReason`): the
+        /// first one wins, as Chrome keeps the first
+        /// (render_frame_host_impl.cc
+        /// EvictFromBackForwardCacheWithFlattenedAndTreeReasons returns when
+        /// is_evicted_from_back_forward_cache_).
+        reason_recorded: bool = false,
     };
 
     /// A new, empty cache (BrowserScope.of): it keeps nothing until
@@ -252,11 +269,15 @@ pub const BackForwardCache = struct {
             defer self.unlockList();
             self.entries.appendAssumeCapacity(.{ .page = page, .stored_at_ms = platform.monotonicMillis() });
         }
-        // Oldest first: the ones beyond the size go.
+        // Oldest first: the ones beyond the size go - "masked", as Chrome
+        // reports kCacheLimit (back_forward_cache_can_store_document_result.cc
+        // NotRestoredReasonToReportString, chromium 5e51fcf5dd82; Chrome 159
+        // measured, wpt-results/lanes/nrr1/measurements).
         var over = self.keptCount() -| self.effectiveSize();
         for (self.entries.items) |*entry| {
             if (over == 0) break;
             if (entry.evicting) continue;
+            self.recordReason(entry, null, .masked);
             self.queueEviction(entry);
             over -= 1;
         }
@@ -281,14 +302,21 @@ pub const BackForwardCache = struct {
         // again (lane winslot1, kind 8).
         if (runtime.SlabAllocator.generationOf(entry.page.window) != entry.page.window_generation) return null;
         // Doomed, or taken: decided under the lock `doomRealms` takes.
+        var doomed_frame: ?usize = null;
         const page = blk: {
             self.lockList();
             defer self.unlockList();
-            if (entry.doomed) break :blk null;
+            if (entry.doomed) {
+                doomed_frame = entry.doomed_frame;
+                break :blk null;
+            }
             break :blk self.entries.orderedRemove(index).page;
         } orelse {
             // Its lock was broken: it leaves, if its eviction is not queued
-            // yet (the doom's own task may not have run).
+            // yet (the doom's own task may not have run), and says why - a
+            // doom is always a Web Lock contention's (`doomRealms`) - in case
+            // that task finds its eviction queued already.
+            self.recordReason(entry, doomed_frame, .weblocks_contention);
             self.queueEviction(entry);
             return null;
         };
@@ -315,7 +343,11 @@ pub const BackForwardCache = struct {
         for (realms) |realm| {
             if (self.indexOfRealmLocked(realm) == null) return false;
         }
-        for (realms) |realm| self.entries.items[self.indexOfRealmLocked(realm).?].doomed = true;
+        for (realms) |realm| {
+            const entry = &self.entries.items[self.indexOfRealmLocked(realm).?];
+            if (!entry.doomed) entry.doomed_frame = frameOfRealm(&entry.page, realm);
+            entry.doomed = true;
+        }
         return true;
     }
 
@@ -345,25 +377,82 @@ pub const BackForwardCache = struct {
     }
 
     /// The page holding `object` leaves at a queued task, `reason` recorded
-    /// for its document first.
+    /// first for the document `object` belongs to - the page's, or the frame's
+    /// whose Window or Document it is - and "masked" when it is null: HTML
+    /// "destroy a document and its descendants" step 1.1, no user-agent
+    /// specific reason applying (a service worker's delivery, an IndexedDB
+    /// versionchange).
     pub fn evictHolding(self: *BackForwardCache, object: *const anyopaque, reason: ?Reason) void {
         const index = self.indexOfObject(object) orelse return;
         const entry = &self.entries.items[index];
         if (entry.evicting) return;
-        if (reason) |r| dom.bfcache.makeUnsalvageable(entry.page.document, r);
+        self.recordReason(entry, frameHolding(&entry.page, object), reason orelse .masked);
         self.queueEviction(entry);
     }
 
     /// The page whose realm, or one of whose frames' realms, is `realm`
-    /// (compared only) leaves at a queued task, `reason` recorded first.
+    /// (compared only) leaves at a queued task, `reason` ("masked" when null)
+    /// recorded first for the document of that realm. A page whose eviction
+    /// is queued already - a `take` found it doomed - still gets the reason
+    /// if none was recorded.
     pub fn evictRealm(self: *BackForwardCache, realm: *const anyopaque, reason: ?Reason) void {
         for (self.entries.items) |*entry| {
             if (!pageHasRealm(&entry.page, realm)) continue;
+            self.recordReason(entry, frameOfRealm(&entry.page, realm), reason orelse .masked);
             if (entry.evicting) return;
-            if (reason) |r| dom.bfcache.makeUnsalvageable(entry.page.document, r);
             self.queueEviction(entry);
             return;
         }
+    }
+
+    /// The index in `page.frames` of the frame whose Window or Document is
+    /// `object`; null for the page's own (or none of the page's).
+    fn frameHolding(page: *const KeptPage, object: *const anyopaque) ?usize {
+        for (page.frames, 0..) |frame, i| {
+            if (sameObject(object, frame.window, frame.window_generation)) return i;
+            if (sameObject(object, frame.document, frame.document_generation)) return i;
+        }
+        return null;
+    }
+
+    /// Whether `object` is `instance`, its slot not reissued since it was
+    /// kept (as KeptPage.has compares).
+    fn sameObject(object: *const anyopaque, instance: *runtime.Instance, generation: u64) bool {
+        if (object != @as(*const anyopaque, @ptrCast(instance))) return false;
+        return runtime.SlabAllocator.generationOf(instance) == generation;
+    }
+
+    /// The index in `page.frames` of the frame whose realm is `realm`
+    /// (compared only); null for the page's own (or none of the page's).
+    fn frameOfRealm(page: *const KeptPage, realm: *const anyopaque) ?usize {
+        for (page.frames, 0..) |frame, i| {
+            if (@as(*const anyopaque, frame.realm) == realm) return i;
+        }
+        return null;
+    }
+
+    /// The page of `entry` will not be restored, for `reason`, which
+    /// concerns its document - `frame`'s (an index into its frames), or its
+    /// own for null: HTML "destroy a document and its descendants" step 1 -
+    /// "make document unsalvageable" given that document and the reason,
+    /// then the not restored reasons of the page's session history entry
+    /// (dom.bfcache.PageSteps.record_reason: the reason on that document's
+    /// node, or "masked" on the root for a frame not exposed to the page).
+    /// Once per page: the first reason wins. Decided here, when the
+    /// eviction is, and not in its task: a traversal back that starts in
+    /// between already finds it.
+    fn recordReason(self: *BackForwardCache, entry: *Entry, frame: ?usize, reason: Reason) void {
+        _ = self;
+        if (entry.reason_recorded) return;
+        entry.reason_recorded = true;
+        const page = &entry.page;
+        if (frame) |i| {
+            const kept = page.frames[i];
+            if (runtime.SlabAllocator.generationOf(kept.document) == kept.document_generation) dom.bfcache.makeUnsalvageable(kept.document, reason);
+        } else if (runtime.SlabAllocator.generationOf(page.document) == page.document_generation) {
+            dom.bfcache.makeUnsalvageable(page.document, reason);
+        }
+        page.steps.record_reason(page, if (frame) |i| page.frames[i].reasons_node else 0, reason);
     }
 
     fn pageHasRealm(page: *const KeptPage, realm: *const anyopaque) bool {
@@ -428,7 +517,11 @@ pub const BackForwardCache = struct {
     }
 
     /// Evict now, oldest first, until at most `limit` pages are kept; the
-    /// pages whose eviction is queued go now as well.
+    /// pages whose eviction is queued go now as well. Each one pruned says
+    /// "masked", as Chrome reports kCacheLimitPrunedOnModerateMemoryPressure
+    /// and kCacheLimitPrunedOnCriticalMemoryPressure
+    /// (back_forward_cache_can_store_document_result.cc
+    /// NotRestoredReasonToReportString, chromium 5e51fcf5dd82).
     fn pruneTo(self: *BackForwardCache, limit: usize) void {
         var over = self.keptCount() -| limit;
         var index: usize = 0;
@@ -441,6 +534,7 @@ pub const BackForwardCache = struct {
             }
             if (over > 0) {
                 over -= 1;
+                self.recordReason(&self.entries.items[index], null, .masked);
                 self.evictAt(index);
                 continue;
             }
@@ -545,15 +639,19 @@ pub const BackForwardCache = struct {
     }
 
     /// The ageing timer: a task of the loop. Every page older than the time
-    /// to live leaves.
+    /// to live leaves, saying "masked" (a page leaving already said why), as
+    /// Chrome reports kTimeout (back_forward_cache_can_store_document_result.cc
+    /// NotRestoredReasonToReportString, chromium 5e51fcf5dd82; Chrome 159
+    /// measured, wpt-results/lanes/nrr1/measurements).
     fn ttlFired(data: ?*anyopaque) void {
         const self: *BackForwardCache = @ptrCast(@alignCast(data orelse return));
         self.ttl_timer = 0;
         const now = platform.monotonicMillis();
         var index: usize = 0;
         while (index < self.entries.items.len) {
-            const entry = self.entries.items[index];
+            const entry = &self.entries.items[index];
             if (now - entry.stored_at_ms >= @as(i64, @intCast(self.ttl_ms))) {
+                self.recordReason(entry, null, .masked);
                 self.evictAt(index);
             } else index += 1;
         }

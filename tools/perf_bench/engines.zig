@@ -468,7 +468,20 @@ pub const LaunchOptions = struct {
     /// SIGTERM to its group. Crane's engines only; no other engine's launch
     /// changes.
     remote_debugging: bool = false,
+    /// An `mcp` page (suite.zig `Page.mcp`, GitHub #557): a Crane build's
+    /// MCP listener on this port, `--mcp-port=<port>` in place of `off`,
+    /// which the runner calls tools on (runner.zig `McpLink`). Its bearer
+    /// token goes in the runner's environment for the launch, never on the
+    /// command line. 0: off. The crane only (`mcpServes`).
+    mcp_port: u16 = 0,
 };
+
+/// Whether `pin`'s engine serves the MCP an `mcp` page drives: a Crane
+/// build's own binary, `crane` (GitHub #549) - not another engine, and not
+/// the retired console, which a pin naming `repl` launches.
+pub fn mcpServes(pin: Pin) bool {
+    return pin.name.isCrane() and craneBinaryOf(pin.binary) == .crane;
+}
 
 /// Chrome's switches for a retained page: `gc()` on the global
 /// (`--js-flags=--expose-gc`, a V8 flag), and performance.memory's figures
@@ -492,9 +505,15 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
             const port_flag = try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port});
             switch (program) {
                 // The pressure pass turns its CDP port on in place of `off`;
-                // MCP's stays off.
+                // an `mcp` page, MCP's.
                 .crane => for (crane_flags) |f| {
                     const debugging = options.remote_debugging and std.mem.eql(u8, f, "--remote-debugging-port=off");
+                    const mcp = options.mcp_port != 0 and std.mem.eql(u8, f, "--mcp-port=off");
+                    if (mcp) {
+                        try argv.append(arena, try std.fmt.allocPrint(arena, "--mcp-port={d}", .{options.mcp_port}));
+                        try flags.append(arena, "--mcp-port=<port>");
+                        continue;
+                    }
                     try argv.append(arena, if (debugging) port_flag else f);
                     try flags.append(arena, if (debugging) "--remote-debugging-port=<port>" else f);
                 },
@@ -783,6 +802,31 @@ test "a retained page: Chrome's page may ask for a collection and read its JS he
         try expectStrings(x.argv, y.argv);
         try expectStrings(x.flags, y.flags);
     }
+}
+
+test "an mcp page: a Crane build's MCP listener on the port given, the journal recording the mode; only the crane serves one" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const url = "http://127.0.0.1:8000/workloads/dump.html?perf=t";
+    inline for (.{ Name.crane, Name.crane_base, Name.crane_fast, Name.crane_control }) |name| {
+        const pin: Pin = .{ .name = name, .version = "v", .build = "b", .binary = "/bins/tip/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" };
+        try testing.expect(mcpServes(pin));
+        const l = try launchWith(a, pin, url, "/p", 0, .{ .mcp_port = 9444 });
+        try expectStrings(&.{ "/bins/tip/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=9444" }, l.argv);
+        try expectStrings(&.{ "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=<port>" }, l.flags);
+        // The token is the runner's to hand over in the environment: nothing
+        // of it on the command line or in the launch's own environment.
+        try testing.expectEqual(@as(usize, 0), l.env.len);
+        // Beside the pressure pass's CDP port.
+        const both = try launchWith(a, pin, url, "/p", 9333, .{ .mcp_port = 9444, .remote_debugging = true });
+        try expectStrings(&.{ "/bins/tip/crane", url, "--proxy=direct", "--remote-debugging-port=9333", "--mcp-port=9444" }, both.argv);
+    }
+    // The retired console and every other engine serve none.
+    try testing.expect(!mcpServes(.{ .name = .crane_base, .version = "v", .build = "b", .binary = "/bins/old/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" }));
+    try testing.expect(!mcpServes(.{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha }));
+    try testing.expect(!mcpServes(.{ .name = .lightpanda, .version = "n", .build = "b", .binary = "/l/lightpanda", .sha256 = sha }));
 }
 
 test "a Crane build in a collected pass: its CDP port on the port given, MCP still off, no stdin to hold, every other engine as it was" {
