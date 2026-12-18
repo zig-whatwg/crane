@@ -873,6 +873,20 @@ pub const Registry = struct {
         return false;
     }
 
+    /// Tell each client the back/forward cache keeps (`cached`) whose active
+    /// service worker is `worker` - or, for a null `worker`, any worker of
+    /// `registration` - that it is evicted, for `cause`.
+    fn evictCachedClients(self: *Registry, cause: CachedEviction, worker: ?*const Worker, registration: ?*const Registration) void {
+        for (self.environments.items) |environment| {
+            if (!environment.kind.isClient() or !environment.cached) continue;
+            const active = environment.active_worker orelse continue;
+            if (worker) |w| {
+                if (active != w) continue;
+            } else if (active.registration != registration) continue;
+            self.notifyEnvironment(environment, .{ .cached_eviction = cause });
+        }
+    }
+
     /// Set `environment`'s active service worker to `worker` (taking a
     /// reference), releasing the one it had.
     pub fn setActiveWorker(self: *Registry, environment: *Environment, worker: ?*Worker) void {
@@ -1985,6 +1999,13 @@ pub const Registry = struct {
         const waiting = registration.waiting orelse return;
         // 2. If the active worker is not null: terminate it, redundant.
         if (registration.active) |active| {
+            // Its clients the back/forward cache keeps cannot stay: they are
+            // told first, before anything this activation posts reaches them
+            // (GitHub #596; Chromium's ActivateWaitingVersion evicts the
+            // exiting version's cached controllees as step 5 begins:
+            // EvictBackForwardCachedControllees,
+            // kServiceWorkerVersionActivation).
+            self.evictCachedClients(.version_activated, active, null);
             self.effects.terminate_worker(self.effects.ctx, active);
             self.updateWorkerState(active, .redundant);
         }
@@ -2102,6 +2123,13 @@ pub const Registry = struct {
     fn clearRegistration(self: *Registry, registration: *Registration) void {
         registration.refs += 1;
         defer self.releaseRegistration(registration);
+        // Every caller clears an unregistered registration (Unregister, Try
+        // Clear Registration, Clear-Site-Data): the clients the
+        // back/forward cache keeps that it controls cannot stay, and are
+        // told first (GitHub #596; Chromium's ServiceWorkerVersion::Doom
+        // tells its cached controllees, ServiceWorkerClient::
+        // NotifyControllerLost, kServiceWorkerUnregistration).
+        self.evictCachedClients(.unregistered, null, registration);
         // 2. The installing worker: terminated, redundant, slot cleared.
         if (registration.installing) |worker| {
             self.effects.terminate_worker(self.effects.ctx, worker);
@@ -2267,11 +2295,14 @@ pub const Registry = struct {
     /// MoveControlleeToBackForwardCacheMap, which runs OnNoControllees) and
     /// comes back when restored (RestoreControlleeFromBackForwardCacheMap).
     /// So a cached client blocks neither Clear Registration nor Activate, and
-    /// what those post to it - its registration's slots, its worker going
-    /// redundant - is a delivery the cached page cannot answer: it is
-    /// evicted (realm.zig deliver; Chromium's ServiceWorkerVersion::Doom ->
-    /// ServiceWorkerClient::NotifyControllerLost, kServiceWorkerUnregistration,
-    /// and kServiceWorkerVersionActivation). Firefox evicts at unregister
+    /// a cached client those leave without its controller cannot stay: each
+    /// tells it first that it is evicted, and why (`cached_eviction`:
+    /// unregistered, version_activated - Chromium's ServiceWorkerVersion::
+    /// Doom -> ServiceWorkerClient::NotifyControllerLost,
+    /// kServiceWorkerUnregistration, and ActivateWaitingVersion,
+    /// kServiceWorkerVersionActivation; GitHub #596). The rest of what they
+    /// post waits in the realm until the page is shown again (realm.zig
+    /// deliverWhileKept, GitHub #610). Firefox evicts at unregister
     /// itself (Gecko ServiceWorkerUnregisterJob::Unregister ->
     /// EvictFromBFCache); Safari restores the page. back-forward-cache/
     /// service-worker-unregister.https.html, which unregisters while the test
@@ -2444,6 +2475,10 @@ pub const Registry = struct {
             if (matched != registration) continue;
             // 3.1.6. Not already controlled by the worker.
             if (environment.active_worker == worker) continue;
+            // A client the back/forward cache keeps cannot be claimed: it is
+            // told first, before its controllerchange (GitHub #596;
+            // Chromium's ClaimClients evicts it, kServiceWorkerClaim).
+            if (environment.cached) self.notifyEnvironment(environment, .{ .cached_eviction = .claimed });
             const previous = if (environment.active_worker) |w| w.registration else null;
             if (previous) |p| p.refs += 1;
             defer if (previous) |p| self.releaseRegistration(p);

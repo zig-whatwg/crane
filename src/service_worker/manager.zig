@@ -311,6 +311,19 @@ pub const Delivery = union(enum) {
     /// The client's page is in the back/forward cache and `cause` evicts it
     /// (Registry.CachedEviction).
     cached_eviction: registry_mod.CachedEviction,
+    /// The realm side's own (realm.zig, never the registry's): the
+    /// deliveries its realm held while the back/forward cache kept its page
+    /// run now, the next one in this task. Also what a taken delivery
+    /// leaves behind (`take`): it owns nothing.
+    run_held,
+
+    /// This delivery, moved out (the caller owns it); `run_held`, which owns
+    /// nothing, is left in its place.
+    pub fn take(self: *Delivery) Delivery {
+        const taken = self.*;
+        self.* = .run_held;
+        return taken;
+    }
 
     /// The task source of the task that carries this delivery to its realm:
     /// Client.postMessage adds its task to the client's client message
