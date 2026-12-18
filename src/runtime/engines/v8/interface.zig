@@ -708,6 +708,18 @@ pub fn setterValueLeavesHandle(comptime T: type, value: T) bool {
 ///    payload's conversion, which the payload's rule decides.
 /// 4. A `webidl.Opt`: when not passed - undefined, read before anything is
 ///    converted - and otherwise as its value.
+/// 5. A sequence or a record - a slice converted from this one value: always.
+///    The slice never holds the value's own handle: each element was read
+///    through a handle of its own (v8_Object_Get by index, the iterator's
+///    values, each key's Get), which its element's rule releases at once or
+///    keeps for the slice's free (`freeConvertedArg`) or the call's roots.
+///    `argHandleIsCopied` calls a slice copied only when its elements are,
+///    for a variadic's sake - a variadic's elements ARE argument handles -
+///    but a variadic never reaches this rule: collectVariadicArgs converts
+///    each argument as its element type. Kept, a sequence argument whose
+///    elements keep handles left its array's Global behind on every call:
+///    `new Blob(['x'])` (a BlobPart holds a buffer source's) and postMessage's
+///    `sequence<object>` transfer list (GitHub #505).
 ///
 /// Everything else keeps the conservative answer (false: the value may refer
 /// to the handle) - a callback function's value IS the handle, a callback
@@ -718,6 +730,7 @@ pub fn setterValueLeavesHandle(comptime T: type, value: T) bool {
 pub fn conversionLeavesHandle(comptime T: type, value: T) bool {
     if (comptime argHandleIsCopied(T)) return false;
     if (comptime argumentHandleIsKeptInValue(T)) return keptArgumentHandle(T, value) == null;
+    if (comptime @typeInfo(T) == .pointer and @typeInfo(T).pointer.size == .slice) return true;
     // A union whose only arms that are not copied are callback functions
     // (TimerHandler, ObserverUnion): the function arm holds the handle, and
     // every other arm copied out of it - the union path converts a callable
