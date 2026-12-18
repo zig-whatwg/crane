@@ -173,8 +173,8 @@ const objects_page = page("objects",
     \\    held.addEventListener('updatefound', () => { events.push('updatefound'); if (held.installing) watch(held.installing); });
     \\  })());
     \\}
-    \\function name(w) { return w ? w.scriptURL.split('/').pop() + ':' + w.state : null; }
-    \\function attributes() { return JSON.stringify({ installing: name(held.installing), waiting: name(held.waiting), active: name(held.active) }); }
+    \\function label(w) { return w ? w.scriptURL.split('/').pop() + ':' + w.state : null; }
+    \\function attributes() { return JSON.stringify({ installing: label(held.installing), waiting: label(held.waiting), active: label(held.active) }); }
 );
 
 const routes = [_]http.Route{
