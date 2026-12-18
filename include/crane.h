@@ -250,6 +250,14 @@ typedef struct {
                                    Browser (CRANE_EVENT_CRASHED) or kills its
                                    worker, never the process. 0: the
                                    engine's own ceiling */
+    bool disable_back_forward_cache; /* Chrome's --disable-back-forward-cache:
+                                   no page is kept in the back/forward cache,
+                                   a traversal back loads it again (its
+                                   notRestoredReasons say "masked") */
+    uint32_t back_forward_cache_size; /* pages the back/forward cache keeps;
+                                   0: the default, 8 */
+    uint32_t back_forward_cache_ttl_seconds; /* how long a page stays in it;
+                                   0: the default, 600 */
 } crane_browser_options_t;
 
 typedef enum {
