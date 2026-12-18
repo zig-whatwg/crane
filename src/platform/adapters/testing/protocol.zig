@@ -1108,6 +1108,16 @@ pub const protocol = struct {
         return total;
     }
 
+    /// Test control: how many source nodes box generation read for this
+    /// Browser's documents (kit/html_layout Tree.visits), over their
+    /// layouts' lives: an insertion reads the inserted node alone, not its
+    /// parent's children (GitHub #584).
+    pub fn layoutVisits(browser: *platform.BrowserPlatform) u64 {
+        var total: u64 = 0;
+        for (State.of(browser).extra.layout.documents.values()) |doc| total += doc.tree.visits;
+        return total;
+    }
+
     /// Test control: total calls made to `currentPosition` on this Browser.
     pub fn geolocationRequestCalls(browser: *platform.BrowserPlatform) usize {
         const geo = &State.of(browser).extra.geolocation;

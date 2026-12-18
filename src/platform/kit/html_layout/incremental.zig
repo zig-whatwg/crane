@@ -325,7 +325,14 @@ const Pass = struct {
     /// box). Read lazily: `child` may be gone by now, its id naming nothing.
     fn removed(self: *Pass, parent: LayoutNode, child: LayoutNode) Error!void {
         if (child.id == 0) return;
-        if (self.tree.of(child)) |boxed| return self.detach(boxed);
+        if (self.tree.of(child)) |boxed| {
+            // Its box in `parent`'s level: the one it had there. A box
+            // elsewhere was made in this pass from the source as it is now
+            // (a report before this one generated the level it is in now):
+            // what it had in `parent`'s level is unknown.
+            if (self.tree.of(parent)) |level| if (self.levelParent(boxed) == level) return self.detach(boxed);
+            return self.childrenChanged(parent);
+        }
         switch (self.reader.kind(child)) {
             // A Text node with no box made none.
             .text => return,

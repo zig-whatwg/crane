@@ -1057,3 +1057,7 @@ test "fuzz rounds that once differed (version 2): a positioned box kept from a p
     try fuzzRound(0x96cc261f68985856, 2);
     try fuzzRound(0xb47a78f2ec492cac, 2);
 }
+
+test "fuzz rounds that once differed (version 3): a display: contents element made a box by a report before its removal's, in the level it was moved to" {
+    try fuzzRound(0x4ce800fa0c6ee957, 3);
+}
