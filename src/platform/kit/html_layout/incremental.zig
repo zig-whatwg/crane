@@ -759,6 +759,12 @@ const Pass = struct {
         const box = tree.get(index).*;
         const node = box.node;
         const style = box.style;
+        // A box whose node has another now (made in this pass where the
+        // node is now): it stands where its node was, and the report of the
+        // node's leaving frees it - generating its level from the source
+        // would give the node's children a second box each, and the box map
+        // would follow them into a subtree about to go.
+        if (node.id != 0) if (tree.of(node)) |current| if (current != index) return;
         if (box.replaced != .no) return self.markLayout(index);
         // The level's old boxes, anonymous blocks taken apart.
         var old: std.ArrayList(Index) = .empty;

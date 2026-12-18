@@ -1065,3 +1065,7 @@ test "fuzz rounds that once differed (version 3): a display: contents element ma
 test "fuzz rounds that once differed (version 3): a Text node taken out of a display: contents parent made display: none in the same batch" {
     try fuzzRound(0xf7202e154e42f366, 3);
 }
+
+test "fuzz rounds that once differed (version 3): a child taken out of an element whose box another report had made again elsewhere" {
+    try fuzzRound(0x9e6286c18594cb0d, 3);
+}
