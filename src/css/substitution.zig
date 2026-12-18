@@ -901,11 +901,9 @@ fn namedArgument(nodes: []const Node) bool {
     return false;
 }
 
-/// CSS Mixins 1 §3 "replace a dashed function". TODO(mix1 B2): look the
-/// function up and evaluate it; until then no function is defined, so step
-/// 1 returns "the guaranteed-invalid value".
-fn replaceDashed(_: *Resolver, _: Node, _: []const []const Node) Error!Replacement {
-    return error.Invalid;
+/// CSS Mixins 1 §3 "replace a dashed function" (custom_functions.zig).
+fn replaceDashed(resolver: *Resolver, node: Node, args: []const []const Node) Error!Replacement {
+    return @import("custom_functions.zig").replace(resolver, node, args);
 }
 
 // ============================================================================
@@ -975,15 +973,35 @@ pub const Host = struct {
     /// guaranteed-invalid value, null, for an unregistered one).
     parent_custom_value: ?*const fn (context: *anyopaque, name: []const u8) Error!?Computed = null,
     /// Values 5 Appendix A, "guard" a substitution context (attr() guards
-    /// ("attribute", expanded name), a custom function ("function", name)):
-    /// a context already guarded marks every context from it to the top
-    /// cyclic. Returns the token `unguard` takes.
-    guard: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8) Allocator.Error!usize = null,
+    /// ("attribute", expanded name), a custom function ("function", f)): a
+    /// context already guarded marks every context from it to the top
+    /// cyclic. `owner` is the rest of the context's identity: 0 for an
+    /// element's property or attribute; a custom function's identity
+    /// (custom_functions.zig `Frame.owner`) for ("function", f) and for a
+    /// property of its hypothetical element («"property", name, f»: CSS
+    /// Mixins 1 §3.1 "resolve function styles" step 2). Returns the token
+    /// `unguard` takes.
+    guard: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8, owner: usize) Allocator.Error!usize = null,
     /// The guard's end: whether its context was marked cyclic.
     unguard: ?*const fn (context: *anyopaque, token: usize) bool = null,
-    /// Whether guarding (kind, name) now would be cyclic - a query that marks
-    /// nothing.
-    would_cycle: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8) bool = null,
+    /// Whether guarding (kind, name, owner) now would be cyclic - a query
+    /// that marks nothing.
+    would_cycle: ?*const fn (context: *anyopaque, kind: GuardKind, name: []const u8, owner: usize) bool = null,
+    /// CSS Mixins 1 §3 "replace a dashed function" step 1: the custom
+    /// functions a <dashed-function> can name (the style engine's
+    /// tree-scoped lookup). Null: none is defined.
+    functions: ?FunctionLookup = null,
+    /// The longhand whose declaration is being substituted (CSS Mixins 1
+    /// §3: the calling context's property), or null for a custom property:
+    /// typed values in a custom function resolve relative units as that
+    /// property does (`font-size: --f(2em)` takes the parent's font size).
+    calling_longhand: ?@import("properties.zig").Longhand = null,
+    /// Properties and Values API 1 §2.4 for a custom function's typed
+    /// parameter, local or result: `text` parsed against `definition` and
+    /// computed in the element's context (`calling_longhand`'s), its
+    /// computed value serialized in `allocator`; null when the syntax does
+    /// not match; error.Unavailable when an input is not available yet.
+    typed_value: ?*const fn (context: *anyopaque, allocator: Allocator, calling: ?@import("properties.zig").Longhand, definition: *const @import("syntax_definitions.zig").Definition, text: []const u8, taint: []const TaintRange) Error!?[]const u8 = null,
     /// if()'s style(--x) (Codex row 123): whether custom property `name`
     /// has a value that is not the guaranteed-invalid value. Custom
     /// properties only (a standard property's feature is row 123's unknown).
@@ -1051,6 +1069,11 @@ pub const Resolver = struct {
     early_numeric: usize = 0,
     depth: usize = 0,
     emitted: usize = 0,
+    /// The custom function frame whose hypothetical element this
+    /// substitution is for (custom_functions.zig `Frame`), or null for the
+    /// element's own declarations: a <dashed-function> in it is called from
+    /// that frame.
+    frame: ?*anyopaque = null,
 
     /// Values 5 Appendix A, "substitute arbitrary substitution functions" in
     /// `nodes` (the guard is the caller's: a "property" context for the

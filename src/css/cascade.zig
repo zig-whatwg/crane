@@ -1138,6 +1138,10 @@ const Builder = struct {
     const Guard = struct {
         kind: GuardKind,
         name: []const u8,
+        /// The rest of the context's identity: 0 for the element's own; a
+        /// custom function's for ("function", f) and for its hypothetical
+        /// element's properties (substitution.Host.guard).
+        owner: usize = 0,
         cyclic: bool = false,
     };
 
@@ -1336,15 +1340,22 @@ const Builder = struct {
     const TypedResult = struct { bytes: ?[]u8 = null, unavailable: bool = false };
 
     fn computeTypedResult(self: *Builder, allocator: Allocator, reg: *const registered_mod.Snapshot.Entry, text: []const u8, taint: []const substitution.TaintRange, pending: ?*const @import("pending_values.zig").Pending) Allocator.Error!TypedResult {
+        return self.computeSyntaxResult(allocator, &reg.syntax, text, taint, pending, .width);
+    }
+
+    /// `text` parsed against `definition` and computed in this element's
+    /// context - `math_longhand`'s math (.width: the element's own) - its
+    /// computed value serialized in `allocator`.
+    fn computeSyntaxResult(self: *Builder, allocator: Allocator, definition: *const @import("syntax_definitions.zig").Definition, text: []const u8, taint: []const substitution.TaintRange, pending: ?*const @import("pending_values.zig").Pending, math_longhand: Longhand) Allocator.Error!TypedResult {
         // A declaration's own url()s resolve against its base (the
         // pending value keeps them); a query value's are left as written.
         var value = (if (pending) |p|
-            try p.parseSyntax(allocator, &reg.syntax, text, taint, self.ctx.url_resolver)
+            try p.parseSyntax(allocator, definition, text, taint, self.ctx.url_resolver)
         else
-            try reg.syntax.parseValue(.{ .allocator = allocator, .tainted_ranges = taint }, text)) orelse return .{};
+            try definition.parseValue(.{ .allocator = allocator, .tainted_ranges = taint }, text)) orelse return .{};
         defer value.deinit();
         var computed = try value.compute(allocator, .{
-            .math = self.mathContext(.width),
+            .math = self.mathContext(math_longhand),
             .color = .{ .scheme = self.used_scheme, .forced_colors = self.style.flags.forced_colors_active },
             .writing_mode = self.writing_mode,
             .direction = self.direction,
@@ -1467,9 +1478,13 @@ const Builder = struct {
     /// Values 5 Appendix A, "guard" a substitution context: a context
     /// already guarded marks every context from it to the top cyclic.
     fn guard(self: *Builder, kind: GuardKind, name: []const u8) Allocator.Error!usize {
-        self.markIfCyclic(kind, name);
+        return self.guardOwned(kind, name, 0);
+    }
+
+    fn guardOwned(self: *Builder, kind: GuardKind, name: []const u8, owner: usize) Allocator.Error!usize {
+        self.markIfCyclicOwned(kind, name, owner);
         const at = self.guards.items.len;
-        try self.guards.append(self.ctx.allocator, .{ .kind = kind, .name = name });
+        try self.guards.append(self.ctx.allocator, .{ .kind = kind, .name = name, .owner = owner });
         return at;
     }
 
@@ -1483,14 +1498,22 @@ const Builder = struct {
     /// Whether guarding (kind, name) now would find a cycle - a query that
     /// marks nothing.
     fn wouldCycle(self: *const Builder, kind: GuardKind, name: []const u8) bool {
-        for (self.guards.items) |g| if (g.kind == kind and std.mem.eql(u8, g.name, name)) return true;
+        return self.wouldCycleOwned(kind, name, 0);
+    }
+
+    fn wouldCycleOwned(self: *const Builder, kind: GuardKind, name: []const u8, owner: usize) bool {
+        for (self.guards.items) |g| if (g.kind == kind and g.owner == owner and std.mem.eql(u8, g.name, name)) return true;
         return false;
     }
 
     fn markIfCyclic(self: *Builder, kind: GuardKind, name: []const u8) void {
+        self.markIfCyclicOwned(kind, name, 0);
+    }
+
+    fn markIfCyclicOwned(self: *Builder, kind: GuardKind, name: []const u8, owner: usize) void {
         // Blink CascadeResolver::DetectCycle: [cycle_start, top) is in the
         // cycle.
-        for (self.guards.items, 0..) |g, k| if (g.kind == kind and std.mem.eql(u8, g.name, name)) {
+        for (self.guards.items, 0..) |g, k| if (g.kind == kind and g.owner == owner and std.mem.eql(u8, g.name, name)) {
             for (self.guards.items[k..]) |*entry| entry.cyclic = true;
             return;
         };
@@ -1876,9 +1899,9 @@ const Builder = struct {
         return lookup.attribute(tree_scope, map, prefix, local_name);
     }
 
-    fn guardCallback(context: *anyopaque, kind: substitution.GuardKind, name: []const u8) Allocator.Error!usize {
+    fn guardCallback(context: *anyopaque, kind: substitution.GuardKind, name: []const u8, owner: usize) Allocator.Error!usize {
         const self: *Builder = @ptrCast(@alignCast(context));
-        return self.guard(kind, name);
+        return self.guardOwned(kind, name, owner);
     }
 
     fn unguardCallback(context: *anyopaque, at: usize) bool {
@@ -1886,9 +1909,52 @@ const Builder = struct {
         return self.unguard(at);
     }
 
-    fn wouldCycleCallback(context: *anyopaque, kind: substitution.GuardKind, name: []const u8) bool {
+    fn wouldCycleCallback(context: *anyopaque, kind: substitution.GuardKind, name: []const u8, owner: usize) bool {
         const self: *Builder = @ptrCast(@alignCast(context));
-        return self.wouldCycle(kind, name);
+        return self.wouldCycleOwned(kind, name, owner);
+    }
+
+    /// substitution.Host.functions: the style engine's lookup, recording
+    /// what choosing the body read (an @container condition makes the style
+    /// the element's own).
+    fn findFunctionCallback(context: *anyopaque, allocator: Allocator, tree_scope: u64, name: []const u8) Allocator.Error!?@import("custom_functions.zig").Function {
+        const self: *Builder = @ptrCast(@alignCast(context));
+        const lookup = self.ctx.custom_functions.?;
+        const found = (try lookup.find(lookup.context, allocator, tree_scope, name)) orelse return null;
+        if (found.container) self.record("container");
+        return found;
+    }
+
+    /// substitution.Host.typed_value: a custom function's typed parameter,
+    /// local or result (CSS Mixins 1 §3.1: registered with the parameter or
+    /// return type) parsed and computed as a registered custom property's
+    /// value is (Properties and Values API 1 §2.4; Blink ResolveTypedExpression
+    /// -> ConvertRegisteredPropertyValue), its relative units resolved as the
+    /// calling context's property resolves them - a function called in
+    /// font-size takes the parent's font size (function-property-context.html;
+    /// w3c/csswg-drafts#14338). In a custom property, font-relative units
+    /// need the element's font-size first, as `typedCustom`'s do; while
+    /// font-size is itself being substituted that is a cycle.
+    fn typedValueCallback(context: *anyopaque, allocator: Allocator, calling: ?Longhand, definition: *const @import("syntax_definitions.zig").Definition, text: []const u8, taint: []const substitution.TaintRange) substitution.Error!?[]const u8 {
+        const self: *Builder = @ptrCast(@alignCast(context));
+        if (calling == null) {
+            const deps = fontDependencies(text, self.ctx.is_root);
+            if (deps.font_size or deps.line_height) {
+                if (self.wouldCycle(.property, Longhand.font_size.name())) {
+                    self.markIfCyclic(.property, Longhand.font_size.name());
+                    return null;
+                }
+                if (deps.line_height and self.wouldCycle(.property, Longhand.line_height.name())) {
+                    self.markIfCyclic(.property, Longhand.line_height.name());
+                    return null;
+                }
+                try self.ensureFontSize();
+                if (deps.line_height) try self.ensureLineHeight();
+            }
+        }
+        const result = try self.computeSyntaxResult(allocator, definition, text, taint, null, calling orelse .width);
+        if (result.unavailable) return error.Unavailable;
+        return result.bytes;
     }
     fn resolvePending(self: *Builder, c: Candidate, l: Longhand) Allocator.Error!struct { assigned: properties.Assigned, unavailable: bool = false } {
         if (c.decl.value != .value or c.decl.value.value != .pending) return .{ .assigned = c.decl.value };
@@ -1926,6 +1992,8 @@ const Builder = struct {
             if (!source.tree_count_allowed) context.tree_counts = .{ .index = 0, .count = 0 } else context.tree_count_provider = .{ .context = self, .get = pendingTreeCounts };
             var host = self.substitutionHost(context);
             host.tree_scope = source.tree_scope.serial;
+            // CSS Mixins 1 §3: the calling context's property.
+            host.calling_longhand = l;
             // Values 5 "replace substitution functions in a property": the
             // property's own ("property", name) context is guarded.
             const guarded = try self.guard(.property, l.name());
@@ -1975,6 +2043,8 @@ const Builder = struct {
             .base_appearance = baseAppearanceCallback,
             .environment = self.ctx.environment,
             .math = context,
+            .functions = if (self.ctx.custom_functions != null) .{ .context = self, .find = findFunctionCallback } else null,
+            .typed_value = typedValueCallback,
         };
     }
 
