@@ -201,6 +201,21 @@
 //! tip. A merge base from before the row map reads the hot-path list
 //! (tools/merge_gate_hot_paths.txt), any of whose paths needs a pair.
 //!
+//! A pair over several windows (lane mgpair1, GitHub #582; [ruling
+//! mgpair1-1]): each side of a pair - a Mac pair, a Linux instruction
+//! verdict, a split pair's Mac memory half - is the group of windows of that
+//! kind that stand for the tip, of one tip and one base (`findCostGroup`); of
+//! several groups the newest tree's decides, not folder order. A window that
+//! printed no VERDICT (a diagnostic run) joins no group. The windows' WINDOW
+//! `workloads=` must not overlap (two verdicts for one row) and together hold
+//! every workload the diff needs; each is judged by its own verdict
+//! (`checkGroupRows`). geo6's pair, split over the geometry pages and the
+//! rest, was waived by hand ([ruling geo6-9]). The memory half need not share
+//! the instruction side's tip: it stands for the lane's tip on its own, so a
+//! file of the lane's changed after it needs main's `evidence-stands` ruling
+//! for its tree (clk574's pair, waived by [ruling clk574-12]); its rows are
+//! checked as the instruction side's are.
+//!
 //! The A/B's list (lane abfast1, [rulings abfast1-3, -4]; the user's
 //! decision of 2026-12-09, "go 1+2"): the A/B map
 //! (tools/merge_gate_ab_dirs.txt, read at the merge base through
@@ -209,7 +224,14 @@
 //! run: the whole worklist for a WIDE path, else the mapped directories, the
 //! fixed 1-in-4 sample and the changed Crane tests. The A/B out's list.txt
 //! must hold every one (more is allowed) and match the sha256 wpt_ab logged
-//! for it; a diff the map does not name needs no A/B and no ruling. Every
+//! for it. The sample (or, WIDE, the whole worklist) is read at the A/B's own
+//! tip, where wpt_ab drew it - main's insertions shift a sample taken by line
+//! number - and the lane's mapped directories (a WIDE plan's too) and Crane
+//! changes at the lane's tip; a file main added to the worklist after the
+//! A/B's tip outside those areas is main's, gated by its own lane's A/B, and
+//! is not required (lane mgpair1, GitHub #600, [ruling mgpair1-1];
+//! `abRunNeed`; it retires per-file waivers such as clk574-13, bfh1-21 and
+//! geo6-11). A diff the map does not name needs no A/B and no ruling. Every
 //! A/B's base must be its tip's merge base with main, or a commit that
 //! differs from it only in docs, or stand by main's `ab-base` ruling
 //! ([ruling abfast1-8]: `<id>\tab-base\t<the A/B's tip>\t<its base>\t<why
