@@ -9643,13 +9643,14 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     kit_build.addFetchOptions(b, transitional);
     // A base64 data: URL body is Infra's forgiving-base64 decode.
     fetch_mod.addImport("infra", infra_mod);
+    // ORB step 15 (whatwg/fetch#1755): Fetch's legacy extract an encoding and Encoding's decode.
+    fetch_mod.addImport("encoding", encoding_mod);
 
     kit_build.linkTransitional(b, target, platform_build.prepareC(target), transitional);
 
     // fetch_mod dependencies will be added as implementation progresses:
     // fetch_mod.addImport("url", url_mod);
     // fetch_mod.addImport("streams", streams_mod);
-    // fetch_mod.addImport("encoding", encoding_mod);
 
     // XMLHttpRequest module (WHATWG XHR Standard)
     const xhr_mod = graphModule(b, public, "xhr", .{

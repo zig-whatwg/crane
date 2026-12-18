@@ -1,0 +1,7 @@
+perf_bench: suite: 45 pages, 207 workloads
+perf_bench: crane 53da60811: /home/bcardarella/crane-work/w2-l-bins/ctip-53da60811/crane (sha256 OK), for x86_64
+perf_bench: crane_base 1982a20226: /home/bcardarella/crane-costbase/1982a20226/console/crane (sha256 OK), for x86_64
+[mgpair1 fixture: 440 lines of the window's log cut here]
+VERDICT: within the bar on instructions; TIME REPORTED, NOT JUDGED; MEMORY NOT JUDGED (no memory pass)
+==== cost exit status 0 (1 = a row is over the bar and not cleared; the VERDICT line above is the pair's)
+WINDOW END 12:31 PM ET 2026-12-17 -> /home/bcardarella/crane-work/geo6-pl/tmp/linux-53da60811-a: exit 0 (within)

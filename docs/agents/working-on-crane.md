@@ -104,6 +104,15 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
   on USE, merge the pinned base (not a newer main) at the start of the gate round, and queue the pair `--share`
   against the store's console, so up to four lanes share one window (docs/performance.md "The cost base of the
   day").
+- **A pair too long for one window may run as several** over disjoint workloads, of one tip and one base
+  (lane mgpair1, GitHub #582): merge_gate judges each window's verdict and needs their rows together to
+  cover the diff's. Keep only one window per workload in evidence/ (move a superseded one to superseded/).
+  A Mac memory window from an earlier tip still pairs with a later Linux window when every file of yours
+  changed since stands by main's `evidence-stands` ruling for the memory window's tree: ask for the ruling
+  instead of re-running the Mac window.
+- **A merge of main that only adds worklist files does not void your A/B** (lane mgpair1, GitHub #600):
+  merge_gate reads the sample at the A/B's own tip, and a file main added outside your mapped directories
+  is not required. Re-run only for files added inside your areas.
 - **Merge current main into your branch before you report.** If your gated tip's tree is the tree the
   integrator would merge, your gates stand and the merge needs no re-run.
 

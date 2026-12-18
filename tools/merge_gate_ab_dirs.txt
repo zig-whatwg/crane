@@ -17,8 +17,9 @@
 #   no cost pair. Every src/ path matches a line: the last line makes an unnamed one WIDE.
 #
 # A targeted A/B's list is the union of its lines' prefixes (wpt_ab --dirs) PLUS the fixed 1-in-4
-# sample of the tip's worklist (wpt_ab --sample=4; `awk 'NR%4==1'` over its non-comment lines: about
-# a fifth of a full side's time) PLUS every Crane test the lane's tests/wpt gitlink adds or changes.
+# sample of the A/B tip's worklist (merge_gate reads it there: GitHub #600; wpt_ab --sample=4;
+# `awk 'NR%4==1'` over its non-comment lines: about a fifth of a full side's time) PLUS every Crane
+# test the lane's tests/wpt gitlink adds or changes.
 # `merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options; merge_gate accepts an A/B whose
 # list.txt holds every required file (more is always allowed). zig build test holds every top-level
 # worklist directory - and each second level of html/, css/ and dom/ - to a targeted line here, and

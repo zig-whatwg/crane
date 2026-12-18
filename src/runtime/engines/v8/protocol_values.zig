@@ -564,6 +564,28 @@ pub fn regExpCreateCheck(realm: Context, pattern: []const u8, ignore_case: bool)
     };
 }
 
+/// ECMAScript ParseText(sourceText, Script), for its answer (engine.
+/// parseTextAsScript; Fetch's opaque-response-safelist check, step 15):
+/// compiled unbound in the agent's utility context - the regexp operations',
+/// made on first use (protocol_agents.patternMatcherOf) - under a TryCatch,
+/// the script and any SyntaxError discarded (v8_wrapper.cpp,
+/// v8_ParseTextAsScript, says why there and not in a page's realm). No
+/// script runs and it is a native step: no kAuto microtask checkpoint. A
+/// terminating agent cannot answer: NotSupported.
+pub fn parseTextAsScript(agent: *engine.Agent, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
+    const entered = ffi.v8_Isolate_GetCurrent() != isolate;
+    if (entered) ffi.v8_Isolate_Enter(isolate);
+    defer if (entered) ffi.v8_Isolate_Exit(isolate);
+    if (source_text.len > std.math.maxInt(c_int)) return error.OutOfMemory;
+    return switch (ffi.v8_ParseTextAsScript(isolate, protocol_agents.patternMatcherOf(isolate), source_text.ptr, @intCast(source_text.len))) {
+        1 => true,
+        0 => false,
+        -3 => error.NotSupported,
+        else => error.OutOfMemory,
+    };
+}
+
 /// ECMAScript RegExpBuiltinExec(RegExpCreate(pattern, "v" or "vi"), input)
 /// with lastIndex 0, in the agent's utility context (v8_wrapper.cpp,
 /// v8_RegExpBuiltinExecCaptures, says why RegExp::Exec in the page's realm
