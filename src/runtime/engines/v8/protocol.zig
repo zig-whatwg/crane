@@ -374,6 +374,19 @@ pub fn detachWindowRealm(realm: Context) void {
     protocol_realms.detachWindowRealm(realm);
 }
 
+/// engine.windowDocumentChanged: the cached `document` of each of the
+/// Window's realms points at its new Document (protocol_realms).
+pub fn windowDocumentChanged(window: *engine.Instance) Error!void {
+    return protocol_realms.windowDocumentChanged(window);
+}
+
+/// engine.documentNamedPropertyChanged: Document's binding keeps the named
+/// shadow of a name its prototype chain has on each wrapper of `document`
+/// (interface.zig, `shadows_as_own_properties`).
+pub fn documentNamedPropertyChanged(document: *engine.Instance, property_name: []const u8) Error!void {
+    return @import("interface_bindings.zig").Document.syncNamedShadow(document, property_name);
+}
+
 pub fn createWorkerRealm(agent: *Agent, options: *const engine.WorkerRealmOptions) Error!engine.WorkerRealm {
     return worker_realm.createWorkerRealm(agent, options.*) catch |err| protocolError(err);
 }

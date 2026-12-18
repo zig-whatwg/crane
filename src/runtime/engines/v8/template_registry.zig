@@ -471,6 +471,16 @@ pub fn wrapInstanceAsV8Object(
             if (is_iframe) {
                 log.debug("[wrapInstanceAsV8Object] Cached iframe instance={*} in cache={*}", .{ instance, cache });
             }
+            // A document's new wrapper - any world's - gets the named
+            // shadows of the names its document already supports (lane
+            // docfast1; Document's binding, `installNamedShadows`): a parsed
+            // or a script-made document may have named elements before its
+            // first wrap. The length first: every wrap passes here.
+            if (interface_name.len >= "Document".len and std.mem.endsWith(u8, interface_name, "Document") and isDocumentInterface(interface_name)) {
+                @import("interface_bindings.zig").Document.installNamedShadows(instance, held) catch |err| {
+                    log.err("a document's wrapper has not every named property shadow: {s}", .{@errorName(err)});
+                };
+            }
             return held;
         } else {
             if (is_iframe) {
@@ -484,6 +494,12 @@ pub fn wrapInstanceAsV8Object(
     }
 
     return final_object;
+}
+
+/// Whether a wrapper of interface `interface_name` is a Document's: Document
+/// (HTMLDocument is its alias) and XMLDocument, which inherits it.
+fn isDocumentInterface(interface_name: []const u8) bool {
+    return std.mem.eql(u8, interface_name, "Document") or std.mem.eql(u8, interface_name, "XMLDocument");
 }
 
 /// A wrapper `wrapInstanceAsV8Object` made but could not cache: severed (a

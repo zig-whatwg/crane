@@ -729,6 +729,16 @@ pub fn bindWindowToGlobal(
     // and the realm's end tears it down through it.
     context_manager.setWindowForContext(context, window) catch return error.OperationFailed;
 
+    // What Window's cached accessors read (lane docfast1, GitHub #556):
+    // `window`, `self` and `frames` the global proxy, `document` undefined
+    // until the Window's document is set (windowDocumentChanged; a world
+    // realm's own wrapper of it once the world realm is made,
+    // `refreshCachedDocument`). Set before the accessors are installed below:
+    // V8 CHECKs that a cached accessor's private is there when it is read.
+    if (!realm_global.setCachedWindowAttribute(context, realm_global.window_proxy_cache_key, @ptrCast(global)) or
+        !realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, null))
+        return error.OperationFailed;
+
     // The realm record - context, agent, global object: cross-realm errors,
     // the realm's intrinsics, and "the realm's global object" - made before
     // the global's cache entry, so that the realm answers for its Window
@@ -781,6 +791,51 @@ pub fn bindWindowToGlobal(
     // setter - html/browsers/the-window-object/window-properties.https.html):
     // their getters answer the global this value (answerWindowGetter), so
     // `self === globalThis` still holds, and a detached frame's still answer.
+}
+
+/// engine.windowDocumentChanged: `window`'s associated Document changed
+/// (Window.setDocument). Each realm of the Window - its own, and each of its
+/// isolated worlds' - reads its `document` from its global (lane docfast1,
+/// GitHub #556: a cached accessor, as Blink's LocalWindowProxy::
+/// UpdateDocumentProperty keeps [CachedAccessor=kWindowDocument]): each is
+/// pointed at the Document's wrapper in that realm. A Window no engine realm
+/// is bound to (a test's own) has nothing to point.
+pub fn windowDocumentChanged(window: *engine.Instance) Error!void {
+    if (!isRealmWindow(window)) return;
+    const main = window.ctx;
+    var failed = !refreshCachedDocument(main, window);
+    var worlds: [16]Context = undefined;
+    const count = @import("protocol_worlds.zig").worldRealmsOf(main, &worlds);
+    if (count > worlds.len) {
+        // More worlds than the buffer: a list of them all.
+        const all = window.ctx.allocator.alloc(Context, count) catch return error.OutOfMemory;
+        defer window.ctx.allocator.free(all);
+        const listed = @import("protocol_worlds.zig").worldRealmsOf(main, all);
+        for (all[0..@min(listed, all.len)]) |world_realm| {
+            if (!refreshCachedDocument(world_realm, window)) failed = true;
+        }
+    } else for (worlds[0..count]) |world_realm| {
+        if (!refreshCachedDocument(world_realm, window)) failed = true;
+    }
+    if (failed) return error.OutOfMemory;
+}
+
+/// Point `realm`'s cached `document` (realm_global.window_document_cache_key)
+/// at `window`'s associated Document's wrapper in `realm` - its own world's -
+/// or undefined while the Window has none. False when the wrapper could not
+/// be made: the realm reads the Document it read before.
+pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
+    const context: *ffi.Context = @ptrCast(@alignCast(realm.engine_ctx orelse return true));
+    const isolate = ffi.v8_Isolate_GetCurrent() orelse return false;
+    const document = @import("interfaces").Window.get_document(window) catch null;
+    const wrapper: ?*ffi.Value = if (document) |doc|
+        (conversions.instanceToV8InWorld(isolate, doc, @import("protocol_worlds.zig").worldOfContext(context)) catch return false)
+    else
+        null;
+    // An undefined the conversion made (no realm to wrap it in) is ours.
+    const made_undefined = if (wrapper) |w| ffi.v8_Value_IsUndefined(w) else false;
+    defer if (made_undefined) ffi.v8_Value_Dispose(wrapper.?);
+    return realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, if (made_undefined) null else wrapper);
 }
 
 /// A Window realm whose end is under way: a stack, one node per `endRealm`

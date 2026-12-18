@@ -59,6 +59,12 @@ pub fn handOn(old_context: *ffi.Context) void {
 /// a later realm took over names that realm's - and the anchor's instance is cleared, which severs the
 /// hidden global and every object wrapped with the anchor (WindowProperties) at once.
 pub fn clearInstance(context: *ffi.Context, instance: ?*runtime.Instance) void {
+    // A Window's: its cached `document` lets go of the Document's wrapper
+    // (lane docfast1), which the Window it belongs to no longer holds - a
+    // global script still reaches reads undefined there, and keeps no tree.
+    if (instance) |window| if (std.mem.eql(u8, window.vtable.name, "Window")) {
+        _ = setCachedWindowAttribute(context, window_document_cache_key, null);
+    };
     if (ffi.v8_Context_Global(context)) |proxy| {
         defer ffi.v8_Object_Dispose(proxy);
         if (ffi.v8_Object_InternalFieldCount(proxy) >= 1) {
@@ -80,6 +86,29 @@ pub fn retainedStore(realm: runtime.Context) ?*ffi.Value {
     const context: *ffi.Context = @ptrCast(@alignCast(engine_ctx));
     const ref = context_manager.globalAnchorOf(context) orelse return null;
     return ffi.v8_GlobalAnchor_Retained(ref);
+}
+
+// ============================================================================
+// The Window attributes a realm keeps on its global (lane docfast1, GitHub #556)
+// ============================================================================
+
+/// The private property of a Window realm's global object that its `document`
+/// accessor's value is read from (interface.zig `isWindowCachedAttribute`,
+/// v8_wrapper.cpp v8_Object_SetCachedAccessorPropertyChecked): the Window's
+/// associated Document's wrapper in that realm - Blink's
+/// V8PrivateProperty::GetWindowDocumentCachedAccessor.
+pub const window_document_cache_key = "crane:window.document";
+
+/// The private property `window`, `self` and `frames` are read from: the
+/// realm's global proxy, its WindowProxy - Blink's
+/// V8PrivateProperty::CachedAccessor::kWindowProxy.
+pub const window_proxy_cache_key = "crane:window.proxy";
+
+/// Set the cached Window attribute `key` of `context`'s global to `value`
+/// (BORROWED), or to undefined for null. Before the accessor reading it is
+/// installed: V8 CHECKs that a cached accessor's private exists.
+pub fn setCachedWindowAttribute(context: *ffi.Context, comptime key: []const u8, value: ?*ffi.Value) bool {
+    return ffi.v8_Context_SetGlobalPrivate(context, key.ptr, @intCast(key.len), value);
 }
 
 // ============================================================================

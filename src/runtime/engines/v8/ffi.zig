@@ -4843,3 +4843,32 @@ pub extern fn v8_ObservableArrayDescriptor_Size() usize;
 /// is set.
 pub extern fn v8_ObservableArray_DefineProperty(info: *const FunctionCallbackInfo, key_kind: c_int, own_fields: bool, out: *ObservableArrayDescriptor) c_int;
 // ---- end lane: oarray2 ----
+
+// ---- lane: docfast1 ----
+// Cached Window accessors and Document named shadows (GitHub #556, #559;
+// v8_wrapper.cpp's lane docfast1 block).
+
+/// v8_Object_SetAccessorPropertyChecked with a getter V8 never calls for a
+/// property read (FunctionTemplate::NewWithCache): the holder's private
+/// `cache_key` answers it, and must be set before any script runs.
+pub extern fn v8_Object_SetCachedAccessorPropertyChecked(
+    object: *Object,
+    context: *Context,
+    name: *String,
+    getter: FunctionCallback,
+    setter: ?FunctionCallback,
+    getter_accepts_any_receiver: bool,
+    setter_accepts_any_receiver: bool,
+    attributes: c_int,
+    cache_key: [*]const u8,
+    cache_key_len: c_int,
+) bool;
+/// The private `key` of `context`'s global set to `value` (BORROWED), or to
+/// undefined for null: what a cached Window accessor answers.
+pub extern fn v8_Context_SetGlobalPrivate(context: *Context, key: [*]const u8, key_len: c_int, value: ?*Value) bool;
+/// `wrapper`'s own named shadow `name` (ASCII) made to agree with `present`:
+/// 1 changed, 0 nothing to do, -1 failed.
+pub extern fn v8_Object_SyncNamedShadow(wrapper: *Object, name: [*]const u8, name_len: c_int, present: bool, getter: AccessorNameGetterCallback) c_int;
+/// A stale named shadow's read: the holder's prototype chain's value of `name`.
+pub extern fn v8_PropertyCallbackInfo_ReturnPrototypeChainValue(info: *const PropertyCallbackInfo, name: [*]const u8, name_len: c_int) void;
+// ---- end lane: docfast1 ----

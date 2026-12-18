@@ -15,10 +15,12 @@
 //! tests/v8 cases failed behind it (design 2.11).
 //!
 //! The behaviour cases go through each interceptor shape the binding installs
-//! (interface.zig): a masking named one (Document), a non-masking named one
-//! (HTMLCollection), an indexed one (HTMLSelectElement), each with a hit and
-//! a miss. WebIDL 3.9.1 LegacyPlatformObjectGetOwnProperty; 3.9.7 the named
-//! property visibility algorithm.
+//! (interface.zig): a masking named one (HTMLFormElement's
+//! [LegacyOverrideBuiltIns]; Document's was one until lane docfast1), a
+//! non-masking named one (HTMLCollection, and Document's since lane docfast1),
+//! an indexed one (HTMLSelectElement), each with a hit and a miss. WebIDL
+//! 3.9.1 LegacyPlatformObjectGetOwnProperty; 3.9.7 the named property
+//! visibility algorithm.
 //!
 //! The file shares tests/v8's process: it starts the engine as any file may
 //! (initializeEngine is idempotent) and makes its own agent.
@@ -105,13 +107,17 @@ const prelude =
 test "a masking named interceptor passes a name it does not support on to the prototype chain" {
     const page = try Page.open();
     defer page.close();
+    // HTMLFormElement's [LegacyOverrideBuiltIns] interceptor masks: V8 asks
+    // it before the form's prototype chain.
     try page.expectOk(prelude ++
-        \\const d = new Document();
-        \\check("new Document().implementation is a DOMImplementation", d.implementation instanceof DOMImplementation, true);
-        \\check("typeof new Document().createElement", typeof d.createElement, "function");
-        \\check("'implementation' in new Document()", "implementation" in d, true);
-        \\check("an unknown name reads undefined", d.noSuchName, undefined);
-        \\check("an unknown name is no own property", Object.getOwnPropertyDescriptor(d, "noSuchName"), undefined);
+        \\const doc = new Document().implementation.createHTMLDocument("");
+        \\const form = doc.createElement("form");
+        \\doc.body.appendChild(form);
+        \\check("form.method is its attribute's value", form.method, "get");
+        \\check("typeof form.submit", typeof form.submit, "function");
+        \\check("'submit' in form", "submit" in form, true);
+        \\check("an unknown name reads undefined", form.noSuchName, undefined);
+        \\check("an unknown name is no own property", Object.getOwnPropertyDescriptor(form, "noSuchName"), undefined);
         \\failures.join("; ") || "ok"
     );
 }
@@ -122,14 +128,66 @@ test "a masking named interceptor answers a supported name" {
     try page.expectOk(prelude ++
         \\const doc = new Document().implementation.createHTMLDocument("");
         \\const form = doc.createElement("form");
-        \\form.setAttribute("name", "x");
         \\doc.body.appendChild(form);
-        \\check("doc.x is the form named x", doc.x, form);
-        \\check("'x' in doc", "x" in doc, true);
-        \\const desc = Object.getOwnPropertyDescriptor(doc, "x");
-        \\check("doc's own x descriptor's value", desc && desc.value, form);
+        \\const input = doc.createElement("input");
+        \\input.setAttribute("name", "x");
+        \\form.appendChild(input);
+        \\check("form.x is the input named x", form.x, input);
+        \\check("'x' in form", "x" in form, true);
+        \\const desc = Object.getOwnPropertyDescriptor(form, "x");
+        \\check("form's own x descriptor's value", desc && desc.value, input);
         \\failures.join("; ") || "ok"
     );
+}
+
+/// The adapter's diagnostics counter `name` (Debug builds count), read in
+/// `realm`.
+fn readCounter(realm: runtime.Context, comptime name: []const u8) !i64 {
+    const Read = struct {
+        value: i64 = -1,
+        fn steps(data: ?*anyopaque) void {
+            const read: *@This() = @ptrCast(@alignCast(data.?));
+            const counters = protocol.diagnosticCounters(testing.allocator) catch return;
+            defer testing.allocator.free(counters);
+            for (counters) |c| if (std.mem.eql(u8, c.name, name)) {
+                read.value = c.value;
+            };
+        }
+    };
+    var read: Read = .{};
+    try protocol.runInRealm(realm, Read.steps, &read);
+    if (read.value < 0) return error.NoSuchCounter;
+    return read.value;
+}
+
+test "Document's named interceptor is non-masking: V8 asks it only for a name the document's prototype chain lacks" {
+    if (@import("builtin").mode != .debug) return error.SkipZigTest;
+    const page = try Page.open();
+    defer page.close();
+    try page.expectOk(prelude ++
+        \\globalThis.doc = new Document().implementation.createHTMLDocument("");
+        \\const form = doc.createElement("form");
+        \\form.setAttribute("name", "x");
+        \\doc.body.appendChild(form);
+        \\"ok"
+    );
+    const before = try readCounter(page.realm, "document_named_interceptor_gets");
+    // The page's prelude ran with the first script: each later one starts
+    // with no failures.
+    try page.expectOk(
+        \\failures.length = 0;
+        \\for (let i = 0; i < 10; i++) check("doc.createElement", typeof doc.createElement, "function");
+        \\check("doc.implementation", doc.implementation instanceof DOMImplementation, true);
+        \\failures.join("; ") || "ok"
+    );
+    try testing.expectEqual(before, try readCounter(page.realm, "document_named_interceptor_gets"));
+    try page.expectOk(
+        \\failures.length = 0;
+        \\check("doc.x is the form named x", doc.x, doc.forms[0]);
+        \\check("doc.noSuchName", doc.noSuchName, undefined);
+        \\failures.join("; ") || "ok"
+    );
+    try testing.expectEqual(before + 2, try readCounter(page.realm, "document_named_interceptor_gets"));
 }
 
 test "a non-masking named interceptor and an indexed interceptor answer hits and pass misses on" {
