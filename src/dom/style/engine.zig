@@ -2382,8 +2382,12 @@ fn readerInputs(engine: *StyleEngine, document: *runtime.Instance, reader: *cons
     if (p.document != document) return null;
     const same = engine.styleTreeVersion(document) == p.key.tree_version and readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
     if (builtin.mode == .debug) invariant.assert(same, @src());
+    // Never expected: said, so a dump that prepared again shows on stderr.
+    if (!same) reader_log.warn("a style reader's inputs moved between two reads: prepared again", .{});
     return if (same) p else null;
 }
+
+const reader_log = std.log.scoped(.style_reader);
 
 /// resolvedStyleIn, through a TreeStyleReader's prepared inputs and the
 /// lineage it last walked when `reader` is given.
