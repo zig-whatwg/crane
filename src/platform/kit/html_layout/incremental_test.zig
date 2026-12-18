@@ -1076,3 +1076,11 @@ test "fuzz rounds that once differed (version 3): a display: contents child take
     try fuzzRound(0x1912dc1126d3c5b2, 3);
     try fuzzRound(0x318d44cea7d7f222, 3);
 }
+
+test "fuzz rounds that once differed (version 3): a child with no box moved from one element to another, in a batch that restyles detached elements" {
+    try fuzzRound(0x22ce696a284c6eb7, 3);
+}
+
+test "fuzz rounds that once differed (version 3): a child freed after its removal and another moved into the same parent, read in one batch" {
+    try fuzzRound(0x816c7ddf730b2d9f, 3);
+}
