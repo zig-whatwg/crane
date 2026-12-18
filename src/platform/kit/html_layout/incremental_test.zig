@@ -826,6 +826,11 @@ const Fuzz = struct {
     /// reports when it moved out of the element whose `.inherited` change
     /// reached it).
     version: u8 = 2,
+    /// An element inserted or moved under a connected parent is also
+    /// reported `.style` (`insertedStyle`), whatever the version: the random
+    /// rounds of version 2 since GitHub #606 (version 4 always). Off for a
+    /// replay of a seed found without it, which keeps its exact reports.
+    inserted_style: bool = false,
 
     const words = [_][]const u8{ "X", "XX", "XXX XX", "X X X X", "XXXXXXXXXXXX", " ", "  X  ", "" };
 
@@ -1040,7 +1045,10 @@ const Fuzz = struct {
                     break :blk id;
                 };
                 try f.tree.insertBefore(parent, node, self.slot(parent, before));
-                if (self.version < 3) return f.mutated(parent, .tree);
+                if (self.version < 3) {
+                    f.mutated(parent, .tree);
+                    return self.insertedStyle(parent, node);
+                }
                 f.inserted(parent, node);
                 self.insertedStyle(parent, node);
             },
@@ -1079,6 +1087,7 @@ const Fuzz = struct {
                 }
                 f.mutated(old_parent, .tree);
                 f.mutated(parent, .tree);
+                self.insertedStyle(parent, node);
             },
         }
     }
@@ -1086,7 +1095,7 @@ const Fuzz = struct {
     /// Version 4: an element inserted under a connected parent, reported
     /// `.style` as well, as Crane's style invalidation does (markInserted).
     fn insertedStyle(self: *Fuzz, parent: u64, node: u64) void {
-        if (self.version < 4) return;
+        if (self.version < 4 and !self.inserted_style) return;
         if (self.f.tree.at(node).kind != .element or !self.connected(parent)) return;
         self.f.restyled(node);
     }
@@ -1111,13 +1120,19 @@ const Fuzz = struct {
 /// One fuzz round from `seed`: a random tree, then 30 times one to three
 /// random reported mutations and a read, each compared with a whole layout.
 fn fuzzRound(seed: u64, version: u8) !void {
+    return fuzzRoundModel(seed, version, false);
+}
+
+/// `fuzzRound`, with an inserted or moved element reported `.style` too
+/// (`Fuzz.inserted_style`) when `inserted_style`.
+fn fuzzRoundModel(seed: u64, version: u8, inserted_style: bool) !void {
     var prng = std.Random.DefaultPrng.init(seed);
     const rand = prng.random();
     var f = try Fixture.init();
     defer f.deinit();
     if (version >= 2 and rand.uintLessThan(u8, 4) == 0) f.tree.quirks = .quirks;
     _, const body = try test_tree.page(&f.tree);
-    var fuzz: Fuzz = .{ .f = &f, .rand = rand, .body = body, .version = version };
+    var fuzz: Fuzz = .{ .f = &f, .rand = rand, .body = body, .version = version, .inserted_style = inserted_style };
     defer fuzz.deinit();
     try fuzz.build(10 + rand.uintLessThan(usize, 50));
     try f.start();
@@ -1129,7 +1144,7 @@ fn fuzzRound(seed: u64, version: u8) !void {
         try fuzz.read();
         f.note("read | ", .{});
         f.expectWhole() catch |err| {
-            std.debug.print("fuzz round seed 0x{x}, version {d}\n", .{ seed, version });
+            std.debug.print("fuzz round seed 0x{x}, version {d}{s}\n", .{ seed, version, if (inserted_style and version < 4) " (an inserted element restyled)" else "" });
             return err;
         };
     }
@@ -1137,7 +1152,11 @@ fn fuzzRound(seed: u64, version: u8) !void {
 
 test "fuzz: random mutations, each reported, then reads: every incremental layout equals the whole document's" {
     var prng = std.Random.DefaultPrng.init(testing.random_seed);
-    for (0..60) |_| try fuzzRound(prng.random().int(u64), 2);
+    // An inserted or moved element restyled, as Crane's style invalidation
+    // reports it (markInserted): without it, a child moved out of the element
+    // whose .inherited change reached it was a stale style Crane never
+    // produces (GitHub #606; seed 0x946b36fdf9752650).
+    for (0..60) |_| try fuzzRoundModel(prng.random().int(u64), 2, true);
 }
 
 test "fuzz (version 4): insertions and removals reported with the child - every kind at every position, comments, subtrees built before their insertion, removed nodes freed before the read, an inserted element restyled" {
@@ -1194,4 +1213,11 @@ test "fuzz rounds that once differed (version 3), on the regeneration path too: 
 
 test "fuzz rounds that once differed (version 3), on the regeneration path too: a node moved into an element made again, its last box still in a display: contents sibling's level" {
     try fuzzRound(0x1580fa72d30704e1, 3);
+}
+
+test "fuzz rounds that differed only without the inserted element's style report: a node moved out of the element whose .inherited change reached it" {
+    try fuzzRoundModel(0x946b36fdf9752650, 2, true);
+    try fuzzRound(0x946b36fdf9752650, 4);
+    try fuzzRound(0x870029610bb44bb, 4);
+    try fuzzRound(0x65ef452a382ebdb5, 4);
 }
