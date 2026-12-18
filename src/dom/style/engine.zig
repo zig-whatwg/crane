@@ -416,6 +416,16 @@ pub const StyleEngine = struct {
         /// Rare exists. A test reads it
         /// (tests/html/load119_sheet_checks_test.zig).
         property_rule_scans: usize = 0,
+        /// Debug builds (GitHub #586): the reads' setups (`prepare`: the
+        /// active sheets, the color schemes, the singletons, the key and the
+        /// registered properties) while this Rare exists. A test reads it
+        /// (tests/html/inv1_read_context_test.zig): an update, or a layout
+        /// pass, prepares its reads once.
+        prepares: usize = 0,
+        /// Debug builds (GitHub #586): the TreeStyleReader scopes opened
+        /// (`TreeStyleReader.open`) while this Rare exists. A test reads it:
+        /// a geometry read with nothing to lay out opens none.
+        reader_opens: usize = 0,
         /// GitHub #622: the :has() results of the style update or the
         /// TreeStyleReader scopes open on this document (both open and
         /// close it), which style matching reads through each read's
@@ -649,7 +659,13 @@ pub const StyleEngine = struct {
     /// the next sheet/registration change; absent registrations allocate no
     /// rare state. Current browsers ignore registrations from shadow sheets.
     pub fn propertyRegistry(self: *StyleEngine, document: *runtime.Instance) Error!?*const css.property_registry.Registry {
-        const active = try self.ensureActive(document);
+        return self.propertyRegistryOf(try self.ensureActive(document));
+    }
+
+    /// `propertyRegistry` for the active sheets the caller has just checked
+    /// (`ensureActive`): a read's setup checks them once, not again for its
+    /// registrations (`prepare`; GitHub #586).
+    fn propertyRegistryOf(self: *StyleEngine, active: *Active) Error!?*const css.property_registry.Registry {
         if (self.rare) |rare| {
             if (rare.property_registry_generation == self.generation) return rare.property_registry;
         }
@@ -703,8 +719,9 @@ pub const StyleEngine = struct {
     /// PropertyRegistryChanged. Null when the document registers nothing,
     /// so the cascade's fast path reads no registry at all. Borrowed until
     /// the next style read.
-    fn registeredSnapshot(self: *StyleEngine, document: *runtime.Instance, media: *const css.media_queries.MediaValues) Error!?*css.registered_properties.Snapshot {
-        const registry = (try self.propertyRegistry(document)) orelse return null;
+    fn registeredSnapshot(self: *StyleEngine, active: *Active) Error!?*css.registered_properties.Snapshot {
+        const media = &active.media;
+        const registry = (try self.propertyRegistryOf(active)) orelse return null;
         const rare = self.rare.?;
         if (registry.scripted.entries.count() == 0 and registry.declared.entries.count() == 0) {
             if (rare.registered) |old| old.release();
@@ -2290,6 +2307,7 @@ pub const TreeStyleReader = struct {
             self.unscoped_opens += 1;
             return .{ .rare = null, .hold = .{ .realm = null } };
         };
+        if (builtin.mode == .debug) rare.reader_opens += 1;
         if (rare.tree_reads == 0) rare.tree_reader = self;
         rare.tree_reads += 1;
         rare.has_cache.open(engine.allocator);
@@ -2424,14 +2442,7 @@ pub fn baseStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?HeldSty
 /// released, on every read. Private to this file: everything else reads
 /// through `computedStyle`, which holds it (lane cs1).
 fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const ComputedStyle {
-    return resolvedStyleIn(element, pseudo, null);
-}
-
-/// resolvedStyle, with the update walk's ancestor filter for `element`
-/// itself (UpdateWalk.update): the lineage above it, resolved here when its
-/// caches are stale, is matched unfiltered.
-fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ancestor_filter.Walk) Error!?*const ComputedStyle {
-    return resolvedStyleWith(element, pseudo, walk, null);
+    return resolvedStyleWith(element, pseudo, null, null);
 }
 
 /// The inputs of a read of `document`'s styles, found before its lineage is
@@ -2439,6 +2450,9 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
 /// the page color scheme, the singleton states, the cache key and the
 /// registered properties (resolvedStyleWith; TreeStyleReader keeps them).
 fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
+    if (builtin.mode == .debug) if (engine.rare) |rare| {
+        rare.prepares += 1;
+    };
     const active = try engine.ensureActive(document);
     // HTML 4.2.5.1's re-run, when a meta element's own steps asked for it.
     // A changed answer moves the generation every cached style is keyed
@@ -2470,7 +2484,8 @@ fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
         .focused_element = singletons.focused,
         .preferred_color_scheme = preferred,
         .page_color_scheme = css.color_scheme.used(engine.page_color_schemes, preferred),
-        .registered = try engine.registeredSnapshot(document, &active.media),
+        // The registrations of the sheets just checked: one check a read.
+        .registered = try engine.registeredSnapshot(active),
     };
 }
 
@@ -2503,8 +2518,10 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
     const engine = hooks.engineOf(document) orelse return null;
     // GitHub #597: a read with no walk and no reader of its own, inside a
     // whole-tree walk's scope (TreeStyleReader.open), reads through the
-    // walk's reader and its filter. The style update's own walk keeps its
-    // filter and no reader.
+    // walk's reader and its filter. The style update's own walk passes its
+    // filter and its reader (UpdateWalk; GitHub #586): the filter, made for
+    // the element it visits, filters that element alone (`ancestor_walk`
+    // below), and the lineage above it is matched unfiltered.
     const scoped: ?*TreeStyleReader = if (given_walk == null and given_reader == null) (if (engine.rare) |rare| rare.tree_reader else null) else null;
     if (builtin.mode == .debug) if (engine.rare) |rare| {
         rare.style_reads += 1;
@@ -5647,7 +5664,12 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     var subtrees: std.ArrayList(*NodeBase) = .empty;
     defer subtrees.deinit(allocator);
     try collectMarked(allocator, root, true, &subtrees);
-    var walk: UpdateWalk = .{ .allocator = allocator };
+    // One walk context for the whole update (GitHub #586): its reads
+    // prepared once and each started at its flat-tree parent's entry
+    // (UpdateWalk.reader).
+    var reader: TreeStyleReader = .init(allocator);
+    defer reader.deinit();
+    var walk: UpdateWalk = .{ .allocator = allocator, .reader = &reader };
     defer walk.deinit();
     // One ancestor filter for every subtree this update walks: a root next
     // to the last pushes only the ancestors they do not share, not its
@@ -5686,7 +5708,10 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             continue;
         }
         if (filter == null) filter = .{ .allocator = allocator };
-        if (try updateSubtreeWith(allocator, node, &filter.?)) any_volatile = true;
+        // Its subtree below it: it was resolved just above (GitHub #586: the
+        // walk resolved each such element twice, once here and once as its
+        // subtree's root).
+        if (try updateSubtreeWith(allocator, node, &filter.?, &reader, .below_root)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
@@ -5789,13 +5814,20 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
     var filter: ancestor_filter.Walk = .{ .allocator = allocator };
     defer filter.deinit();
     defer if (builtin.mode == .debug) countFilterPushes(root, filter.pushes);
-    return updateSubtreeWith(allocator, root, &filter);
+    var reader: TreeStyleReader = .init(allocator);
+    defer reader.deinit();
+    return updateSubtreeWith(allocator, root, &filter, &reader, .inclusive);
 }
 
-/// updateSubtree with the ancestor filter of the update it is part of:
-/// one update's subtrees share one, which re-syncs to each subtree's root
-/// (ancestor_filter.Walk.enter; [ruling load119-42]).
-fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk) !bool {
+/// Where a subtree walk starts (`updateSubtreeWith`): at its root, or below
+/// it when the caller resolved the root already.
+const SubtreeStart = enum { inclusive, below_root };
+
+/// updateSubtree with the ancestor filter and the walk context of the
+/// update it is part of: one update's subtrees share one filter, which
+/// re-syncs to each subtree's root (ancestor_filter.Walk.enter; [ruling
+/// load119-42]), and one reader (`UpdateWalk.reader`).
+fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_filter.Walk, reader: *TreeStyleReader, start: SubtreeStart) !bool {
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
     // In tree order: the ancestor filter follows the walk down and up - for
@@ -5811,10 +5843,11 @@ fn updateSubtreeWith(allocator: Allocator, root: *NodeBase, filter: *ancestor_fi
     // to 25 elements; 64 nodes (about 30 elements with their text) is on
     // the safe side of that. Matching gives the same result either way.
     const filtered = nodes.items().len >= filtered_subtree_nodes;
-    var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null };
+    var walk: UpdateWalk = .{ .allocator = allocator, .filter = if (filtered) filter else null, .reader = reader };
     defer walk.deinit();
     var any_volatile = false;
-    for (nodes.items()) |node| {
+    for (nodes.items(), 0..) |node, index| {
+        if (index == 0 and start == .below_root) continue;
         if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
         if (try walk.update(node)) any_volatile = true;
     }
@@ -5842,6 +5875,20 @@ const UpdateWalk = struct {
     /// The ancestor filter of a walk over a subtree in tree order
     /// (updateSubtree); null for single elements.
     filter: ?*ancestor_filter.Walk = null,
+    /// The update's walk context (GitHub #586): every read of the update
+    /// goes through one TreeStyleReader, so its inputs are prepared once and
+    /// each read starts at the nearest lineage entry it already read - in
+    /// tree order, its flat-tree parent - instead of preparing again and
+    /// validating the lineage from the root. Blink's style recalc carries
+    /// one StyleRecalcContext down the tree (core/css/style_recalc_context.h)
+    /// and WebKit's Style::TreeResolver a parent stack (style/
+    /// StyleTreeResolver.cpp, pushParent): neither validates an ancestor per
+    /// element. No script runs during an update, and nothing it resolves
+    /// moves the tree version, the generation or the slot version the
+    /// reader's inputs are taken at (Debug asserts it at each read:
+    /// readerInputs). The reader's own ancestor filter stays unused: the
+    /// walk's `filter` is the one its matching reads.
+    reader: ?*TreeStyleReader = null,
     names: std.ArrayList([]u8) = .empty,
     /// Asked after the first resolution: the active sheets exist then.
     generated: ?bool = null,
@@ -5860,7 +5907,7 @@ const UpdateWalk = struct {
         if (builtin.mode == .debug) countWalkVisit(element);
         // Walked: no mark of the invalidation's is left on it.
         if (element_style.existingOf(element)) |state| state.walk = .{};
-        _ = resolvedStyleIn(element, null, self.filter) catch return false;
+        _ = resolvedStyleWith(element, null, self.filter, self.reader) catch return false;
         if (self.generated == null) self.generated = generatedPseudoRules(node);
         const state = element_style.existingOf(element) orelse return false;
         const any_volatile = if (state.cached) |cached| cached.@"volatile" else false;
@@ -5886,7 +5933,7 @@ const UpdateWalk = struct {
         // starting-style.html, Chrome 157 1/1).
         if (selectKind(element) == .drop_down) try addPseudo(allocator, &self.names, "picker");
         try addViewTransitionPseudos(allocator, &self.names, node);
-        for (self.names.items) |n| _ = resolvedStyleIn(element, n, self.filter) catch continue;
+        for (self.names.items) |n| _ = resolvedStyleWith(element, n, self.filter, self.reader) catch continue;
         return any_volatile;
     }
 };

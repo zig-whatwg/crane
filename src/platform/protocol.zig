@@ -2023,6 +2023,19 @@ pub const LayoutSource = extern struct {
     /// flat tree (a light child of a shadow host that no slot takes, a node
     /// of a detached tree's root) and for the document.
     parent: *const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) LayoutNode,
+    /// A layout pass of `document` begins (GitHub #586): every read until
+    /// the matching `endPass` is one extent in which nothing runs script or
+    /// changes the tree, so the source may serve them from inputs it
+    /// prepares once - Crane reads the pass's computed styles through one
+    /// style reader (dom.layout_source), as a browser lays out from the
+    /// styles its last style recalc left. A renderer calls it only when it
+    /// lays out - never for a read its kept layout answers - before the
+    /// pass's first read, and `endPass` after its last, once per beginPass,
+    /// nested only by a pass of another document. Optional: a source sets
+    /// both or neither; a renderer calls neither when null.
+    beginPass: ?*const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) void = null,
+    /// The pass `beginPass` began ends: the source drops what it prepared.
+    endPass: ?*const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) void = null,
 };
 
 /// A document's layout input revision, in two parts (LayoutSource.revision;
