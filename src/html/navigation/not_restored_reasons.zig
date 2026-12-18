@@ -169,6 +169,58 @@ pub const NotRestoredReasons = struct {
         return reasons.len > 0;
     }
 
+    /// The node at `index` in a preorder walk of the tree - the root is 0,
+    /// then each child with its own descendants, in order: a document's node
+    /// as dom.bfcache.Builder numbers it (`Builder.nodeOf`). A masked node
+    /// counts, its hidden descendants do not (they are not in the tree).
+    /// Null past the last node.
+    pub fn nodeAt(self: *NotRestoredReasons, index: u32) ?*NotRestoredReasons {
+        var remaining = index;
+        return self.walkTo(&remaining);
+    }
+
+    fn walkTo(self: *NotRestoredReasons, remaining: *u32) ?*NotRestoredReasons {
+        if (remaining.* == 0) return self;
+        remaining.* -= 1;
+        for (self.children orelse &.{}) |*child| {
+            if (child.walkTo(remaining)) |found| return found;
+        }
+        return null;
+    }
+
+    /// `reason` added to this node's reasons, unless it is there already
+    /// (its reasons are a clone of a document's bfcache blocking details, a
+    /// set: "append to a set"). A node with none (null) gets a list of one.
+    pub fn appendReason(self: *NotRestoredReasons, allocator: Allocator, reason: Reason) Allocator.Error!void {
+        const reasons = self.reasons orelse &.{};
+        if (std.mem.indexOfScalar(Reason, reasons, reason) != null) return;
+        const grown = try allocator.alloc(Reason, reasons.len + 1);
+        @memcpy(grown[0..reasons.len], reasons);
+        grown[reasons.len] = reason;
+        if (self.reasons) |old| allocator.free(old);
+        self.reasons = grown;
+    }
+
+    /// A kept document of this tree's page was evicted from the back/forward
+    /// cache for `reason` (GitHub #592; HTML "destroy a document and its
+    /// descendants" step 1 - see JointHistory.addNotRestoredReason): the
+    /// reason goes on the node of the document it concerns, `node` (its
+    /// `nodeAt` index), as Chrome reports an eviction on the frame it
+    /// evicted (NotRestoredReasonBuilder::PopulateReasons with its
+    /// EvictionInfo); when that document's node is not exposed - `node` is
+    /// null: the document is cross-origin to the page's, or inside a
+    /// cross-origin frame - the root says "masked" instead, as "build not
+    /// restored reasons for a top-level traversable" steps 5-6 mask a
+    /// cross-origin descendant's reasons (Chrome's
+    /// HasUnexposedCrossOriginBlockingIframe): a page never learns what a
+    /// cross-origin frame did while it was cached.
+    pub fn recordEviction(self: *NotRestoredReasons, allocator: Allocator, node: ?u32, reason: Reason) Allocator.Error!void {
+        if (node) |index| if (self.nodeAt(index)) |target| if (target.reasons != null) {
+            return target.appendReason(allocator, reason);
+        };
+        return self.appendReason(allocator, .masked);
+    }
+
     /// "Build not restored reasons for a top-level traversable" steps
     /// 5.3-5.5 for a cross-origin descendant: its URL, reasons and children
     /// are not exposed (src, id and name, its container's, stay).
@@ -217,6 +269,49 @@ test "a clone owns its copy, and masking drops a descendant's URL, reasons and c
     try testing.expect(copy.children.?[0].reasons == null);
     // The original is untouched.
     try testing.expectEqualStrings("http://b.test/", root.children.?[0].url.?);
+}
+
+test "nodeAt numbers the nodes in preorder, a masked node counting and its hidden descendants not" {
+    const allocator = testing.allocator;
+    // root(0) -> [same(1) -> [grandchild(2)], masked(3), last(4)]
+    const grandchildren = try allocator.alloc(NotRestoredReasons, 1);
+    grandchildren[0] = .{ .reasons = try allocator.dupe(Reason, &.{}) };
+    const children = try allocator.alloc(NotRestoredReasons, 3);
+    children[0] = .{ .url = try allocator.dupe(u8, "http://a.test/same"), .reasons = try allocator.dupe(Reason, &.{}), .children = grandchildren };
+    children[1] = .{ .name = try allocator.dupe(u8, "other") };
+    children[2] = .{ .url = try allocator.dupe(u8, "http://a.test/last"), .reasons = try allocator.dupe(Reason, &.{}), .children = try allocator.alloc(NotRestoredReasons, 0) };
+    var root: NotRestoredReasons = .{ .url = try allocator.dupe(u8, "http://a.test/"), .reasons = try allocator.dupe(Reason, &.{}), .children = children };
+    defer root.deinit(allocator);
+    try testing.expectEqual(&root, root.nodeAt(0).?);
+    try testing.expectEqual(&root.children.?[0], root.nodeAt(1).?);
+    try testing.expectEqual(&root.children.?[0].children.?[0], root.nodeAt(2).?);
+    try testing.expectEqual(&root.children.?[1], root.nodeAt(3).?);
+    try testing.expectEqual(&root.children.?[2], root.nodeAt(4).?);
+    try testing.expect(root.nodeAt(5) == null);
+}
+
+test "an eviction's reason goes on its document's node, or masked on the root for a hidden one, each once" {
+    const allocator = testing.allocator;
+    const children = try allocator.alloc(NotRestoredReasons, 2);
+    children[0] = .{ .url = try allocator.dupe(u8, "http://a.test/same"), .reasons = try allocator.dupe(Reason, &.{}), .children = try allocator.alloc(NotRestoredReasons, 0) };
+    // A masked (cross-origin) frame: no reasons to add to.
+    children[1] = .{ .name = try allocator.dupe(u8, "other") };
+    var root: NotRestoredReasons = .{ .url = try allocator.dupe(u8, "http://a.test/"), .reasons = try allocator.dupe(Reason, &.{}), .children = children };
+    defer root.deinit(allocator);
+
+    try root.recordEviction(allocator, 1, .broadcastchannel_message);
+    try testing.expectEqualSlices(Reason, &.{.broadcastchannel_message}, root.children.?[0].reasons.?);
+    try testing.expectEqual(@as(usize, 0), root.reasons.?.len);
+    // A hidden document (null), a masked node, or a node past the end: the
+    // root says masked - once.
+    try root.recordEviction(allocator, null, .broadcastchannel_message);
+    try root.recordEviction(allocator, 2, .weblocks_contention);
+    try root.recordEviction(allocator, 9, .lock);
+    try testing.expectEqualSlices(Reason, &.{.masked}, root.reasons.?);
+    try testing.expect(root.children.?[1].reasons == null);
+    // The page's own document.
+    try root.recordEviction(allocator, 0, .weblocks_contention);
+    try testing.expectEqualSlices(Reason, &.{ .masked, .weblocks_contention }, root.reasons.?);
 }
 
 test "a clone that runs out of memory frees what it made" {

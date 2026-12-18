@@ -303,6 +303,13 @@ pub const KeptFrame = struct {
     window: *runtime.Instance,
     window_generation: u64,
     realm: runtime.Context,
+    /// Its document's node in the not restored reasons the page's unload
+    /// built (`Builder.nodeOf`): its index in a preorder walk of that tree,
+    /// the page's own document being 0. Null when the node is not exposed -
+    /// the frame is cross-origin to the page, or inside a cross-origin frame
+    /// - or the tree has none for it: a reason about it is "masked" on the
+    /// root (NotRestoredReasons.recordEviction).
+    reasons_node: ?u32 = null,
 };
 
 /// What the navigation code does for a page leaving the cache.
@@ -312,7 +319,19 @@ pub const PageSteps = struct {
     /// never with the page's script on the stack); the page has left the
     /// cache already.
     evict: *const fn (page: *const KeptPage) void,
+    /// The page will not be restored, for `reason` (GitHub #592): the reason
+    /// joins the not restored reasons of its session history entry's
+    /// document state (`page.document_state`), on the node `node` names - 0
+    /// for the page's own document, a frame's `reasons_node` - or "masked"
+    /// on the root for null, so the document a traversal loads for that
+    /// entry says why (JointHistory.addNotRestoredReason). Called by the
+    /// cache when it decides the eviction, before its task runs - "the step
+    /// that ends a record names why" - and once per page: the first reason
+    /// wins, as in Chrome. No script runs.
+    record_reason: *const fn (page: *const KeptPage, node: ?u32, reason: Reason) void = &noReasonRecord,
 };
+
+fn noReasonRecord(_: *const KeptPage, _: ?u32, _: Reason) void {}
 
 /// What the browser layer supplies (installed at process start).
 pub const Cache = struct {
@@ -336,7 +355,9 @@ pub const Cache = struct {
     /// Whether `object` - a Window or a Document - is a kept page's.
     holds: *const fn (object: *const anyopaque) bool,
     /// The page holding `object` leaves the cache to be destroyed, at a task
-    /// queued now; `reason`, when given, is recorded for it first.
+    /// queued now; `reason` is recorded for the document `object` belongs to
+    /// first - "masked" when null: HTML "destroy a document and its
+    /// descendants" step 1.1, no user-agent specific reason applying.
     evict: *const fn (object: *const anyopaque, reason: ?Reason) void,
     /// The page of the Browser whose scope is `scope` that holds the realm
     /// `realm` - its own or a frame's, compared only (a key that names no
@@ -437,9 +458,9 @@ pub fn assertNotCached(realm: runtime.Context) void {
 }
 
 /// Evict the page holding `object`, recording `reason` (Chrome's
-/// "broadcastchannel-message", for one) - the page cannot answer what is
-/// being delivered to it (Blink kIgnoreEventAndEvict). Nothing when no page
-/// holds it.
+/// "broadcastchannel-message", for one; "masked" when null) for the document
+/// `object` belongs to - the page cannot answer what is being delivered to
+/// it (Blink kIgnoreEventAndEvict). Nothing when no page holds it.
 pub fn evict(object: *const anyopaque, reason: ?Reason) void {
     const impl = cache.get() orelse return;
     impl.evict(object, reason);
@@ -582,7 +603,44 @@ pub const Builder = struct {
         /// Not same origin with the top-level traversable's document: its
         /// node is masked (steps 3-5).
         cross_origin: bool,
+        /// Its parent document's index in `captured` (preorder: always
+        /// before it); null for the root.
+        parent: ?u32 = null,
     };
+
+    /// `document`'s node in the finished tree (`finish`, which masks the
+    /// cross-origin nodes): its index in a preorder walk of that tree
+    /// (NotRestoredReasons.nodeAt), the root's 0. Null when its node is not
+    /// exposed - the document is cross-origin to the top-level one (its node
+    /// is masked), or inside a cross-origin frame (its node was dropped with
+    /// that frame's children) - or the tree has no node for it. What a kept
+    /// page's eviction needs to put its reason on the right node
+    /// (KeptFrame.reasons_node; GitHub #592).
+    pub fn nodeOf(self: *const Builder, document: *const runtime.Instance) ?u32 {
+        // `captured` is the tree in preorder, each parent before its
+        // children: a node is in the finished tree when its parent is and
+        // is not masked; it is exposed when it is in the tree and not
+        // masked itself.
+        var next: u32 = 0;
+        for (self.captured.items, 0..) |entry, i| {
+            if (!self.inFinishedTree(i)) continue;
+            const index = next;
+            next += 1;
+            if (@as(*const runtime.Instance, entry.document) != document) continue;
+            if (runtime.SlabAllocator.generationOf(entry.document) != entry.generation) return null;
+            return if (entry.cross_origin) null else index;
+        }
+        return null;
+    }
+
+    fn inFinishedTree(self: *const Builder, index: usize) bool {
+        var i = index;
+        while (self.captured.items[i].parent) |parent| {
+            if (self.captured.items[parent].cross_origin) return false;
+            i = parent;
+        }
+        return true;
+    }
 
     /// Read `document`'s frame tree ("build not restored reasons for
     /// document state" steps 1-4 and 6, for it and each descendant).
@@ -590,7 +648,7 @@ pub const Builder = struct {
         var builder: Builder = .{ .allocator = allocator, .tree = .{} };
         errdefer builder.deinit();
         const top_window = (interfaces.Document.get_defaultView(document) catch null);
-        try builder.read(&builder.tree, document, top_window, false, 0);
+        try builder.read(&builder.tree, document, top_window, false, 0, null);
         return builder;
     }
 
@@ -632,7 +690,7 @@ pub const Builder = struct {
                 const root = self.captured.items[0];
                 if (runtime.SlabAllocator.generationOf(root.document) == root.generation) makeUnsalvageable(root.document, .masked);
             }
-            try appendReason(&self.tree, .masked, self.allocator);
+            try self.tree.appendReason(self.allocator, .masked);
         }
         self.finished = true;
         const tree = self.tree;
@@ -645,12 +703,14 @@ pub const Builder = struct {
         self.captured.deinit(self.allocator);
     }
 
-    fn read(self: *Builder, node: *NotRestoredReasons, document: *runtime.Instance, top_window: ?*runtime.Instance, cross_origin: bool, depth: usize) Allocator.Error!void {
+    fn read(self: *Builder, node: *NotRestoredReasons, document: *runtime.Instance, top_window: ?*runtime.Instance, cross_origin: bool, depth: usize, parent: ?u32) Allocator.Error!void {
+        const own_index: u32 = @intCast(self.captured.items.len);
         try self.captured.append(self.allocator, .{
             .node = if (depth == 0) null else node,
             .document = document,
             .generation = runtime.SlabAllocator.generationOf(document),
             .cross_origin = cross_origin,
+            .parent = parent,
         });
         // Step 2: the document's URL.
         if (interfaces.Document.get_URL(document)) |url| {
@@ -675,7 +735,7 @@ pub const Builder = struct {
         for (documents.items, nodes) |child, *child_node| {
             try containerAttributes(child_node, child.container, self.allocator);
             const child_cross_origin = if (top_window) |top| !sameOriginWithTop(child.document, top) else false;
-            try self.read(child_node, child.document, top_window, child_cross_origin, depth + 1);
+            try self.read(child_node, child.document, top_window, child_cross_origin, depth + 1, own_index);
         }
     }
 
@@ -733,15 +793,4 @@ fn sameOriginWithTop(document: *runtime.Instance, top_window: *runtime.Instance)
         .{ .serialized = a, .record = global_settings.originRecordOf(window) },
         .{ .serialized = b, .record = global_settings.originRecordOf(top_window) },
     );
-}
-
-/// `reason` added to `tree`'s own reasons, unless it is there already.
-fn appendReason(tree: *NotRestoredReasons, reason: Reason, allocator: Allocator) Allocator.Error!void {
-    const reasons = tree.reasons orelse &.{};
-    if (std.mem.indexOfScalar(Reason, reasons, reason) != null) return;
-    const grown = try allocator.alloc(Reason, reasons.len + 1);
-    @memcpy(grown[0..reasons.len], reasons);
-    grown[reasons.len] = reason;
-    if (tree.reasons) |old| allocator.free(old);
-    tree.reasons = grown;
 }
