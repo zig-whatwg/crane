@@ -330,13 +330,16 @@ pub const Tree = struct {
     root: Index = none,
     /// Each node's box.
     by_node: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
-    /// Each display: contents element generated, by id: the box whose level
-    /// holds its children's boxes. A removal read lazily finds them through
-    /// it - by the read, the element's own children may have moved
-    /// (incremental.zig `removed`; GitHub #584). An entry goes with the
-    /// element's removal or a whole layout; one left for an element no longer
-    /// display: contents costs a level generated again, never a wrong box.
-    contents: std.AutoArrayHashMapUnmanaged(u64, Index) = .empty,
+    /// Each display: contents element generated, by id: the node whose box's
+    /// level holds its children's boxes (`levelNode`). A removal read lazily
+    /// finds them through it - by the read, the element may be freed and its
+    /// children moved (incremental.zig `removed`; GitHub #584). The node, not
+    /// the box: that box may be freed since and its slot another box's (an
+    /// anonymous block's, emptied when read as the level: fuzz seed
+    /// 0x22ce696a284c6eb7). An entry goes with the element's removal or a
+    /// whole layout; one left for an element no longer display: contents
+    /// costs a level generated again, never a wrong box.
+    contents: std.AutoArrayHashMapUnmanaged(u64, u64) = .empty,
     /// Each replaced box's natural size; an <input>'s or <textarea>'s
     /// size/cols/rows attribute in `width`/`height` when it has no natural
     /// size of its own (replaced.zig) - beside the boxes, which a replaced
@@ -398,6 +401,18 @@ pub const Tree = struct {
 
     pub fn of(self: *const Tree, node: LayoutNode) ?Index {
         return self.by_node.get(node.id);
+    }
+
+    /// The node whose box holds `index`'s level: `index`'s own, or past an
+    /// anonymous box (a customizable select's picker) its nearest
+    /// ancestor's; 0 for none.
+    pub fn levelNode(self: *const Tree, index: Index) u64 {
+        var at = index;
+        while (at != none) : (at = self.get(at).parent) {
+            const node = self.get(at).node;
+            if (node.id != 0) return node.id;
+        }
+        return 0;
     }
 
     pub fn fragmentsOf(self: *const Tree, box: *const Box) []platform.Rect {
@@ -721,14 +736,6 @@ pub const Builder = struct {
     // tombstones: short-lived - one regeneration's, in a scratch arena
     // reset after the pass.
     reusable: ?*std.AutoHashMapUnmanaged(u64, Index) = null,
-    /// While an incremental pass runs: every box generated in it (in the
-    /// reader's scratch), so a removal report can tell a box made from the
-    /// source as it is now from the one its node had at the last layout.
-    made: ?*std.AutoHashMapUnmanaged(Index, void) = null,
-    /// While an incremental pass runs: the boxes a box made in it took a
-    /// node from (the node had a box elsewhere, from the last layout): each
-    /// stands where its node was, and the pass generates its level again.
-    superseded: ?*std.ArrayList(Index) = null,
 
     /// `node`'s computed style, shared with every box whose values are the
     /// same, one reference the caller owns; null when it has none.
@@ -766,16 +773,8 @@ pub const Builder = struct {
         if (self.tree.root != none) try self.fixup(self.tree.root);
     }
 
-    /// `node`'s box is `index` now; a box it had before is superseded.
-    fn mapNode(self: *Builder, node: LayoutNode, index: Index) Allocator.Error!void {
-        const entry = try self.tree.by_node.getOrPut(self.allocator, node.id);
-        if (entry.found_existing and entry.value_ptr.* != index) if (self.superseded) |list| try list.append(self.reader.scratch, entry.value_ptr.*);
-        entry.value_ptr.* = index;
-    }
-
     fn append(self: *Builder, parent: Index, box: Box) Allocator.Error!Index {
         const index = try self.tree.add(self.allocator, box);
-        if (self.made) |made| try made.put(self.reader.scratch, index, {});
         if (parent != none) self.tree.link(parent, index);
         return index;
     }
@@ -849,7 +848,7 @@ pub const Builder = struct {
             .out_of_flow = out_of_flow,
             .flags = .{ .reads_attributes = reads_attributes or base_select },
         });
-        try self.mapNode(node, index);
+        try self.tree.by_node.put(self.allocator, node.id, index);
         if (replaced != .no) {
             try self.tree.naturals.put(self.allocator, index, try self.naturalOf(node, replaced));
             return index;
@@ -916,7 +915,7 @@ pub const Builder = struct {
                 if (self.reader.text(child).len == 0) return;
                 self.tree.styles.retain(parent_style);
                 const index = try self.append(parent, .{ .node = child, .node_kind = .text, .kind = .text, .style = parent_style });
-                try self.mapNode(child, index);
+                try self.tree.by_node.put(self.allocator, child.id, index);
             },
             .element, .before, .after, .marker => |kind| {
                 // An element box of the level being generated again, whose
@@ -934,7 +933,7 @@ pub const Builder = struct {
                     .contents => {
                         defer self.tree.styles.release(self.allocator, style);
                         if (kind == .element) {
-                            try self.tree.contents.put(self.allocator, child.id, parent);
+                            try self.tree.contents.put(self.allocator, child.id, self.tree.levelNode(parent));
                             try self.childrenOf(parent, child, style);
                         }
                         return;
