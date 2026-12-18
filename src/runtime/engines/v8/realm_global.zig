@@ -59,6 +59,16 @@ pub fn handOn(old_context: *ffi.Context) void {
 /// a later realm took over names that realm's - and the anchor's instance is cleared, which severs the
 /// hidden global and every object wrapped with the anchor (WindowProperties) at once.
 pub fn clearInstance(context: *ffi.Context, instance: ?*runtime.Instance) void {
+    // A Window's: its cached `document` lets go of the Document's wrapper
+    // (lane docfast1), which the Window it belongs to no longer holds - a
+    // global script still reaches reads undefined there, and keeps no tree.
+    // Only while the proxy is attached to this realm's global: one a
+    // navigation handed on reaches the NEXT realm's global, whose `document`
+    // this would clear (`setCachedWindowAttribute`); this realm's own global,
+    // which nothing can reach any more, keeps its value until it is collected.
+    if (instance) |window| if (std.mem.eql(u8, window.vtable.name, "Window")) {
+        _ = setCachedWindowAttribute(context, window_document_cache_key, null);
+    };
     if (ffi.v8_Context_Global(context)) |proxy| {
         defer ffi.v8_Object_Dispose(proxy);
         if (ffi.v8_Object_InternalFieldCount(proxy) >= 1) {
@@ -80,6 +90,78 @@ pub fn retainedStore(realm: runtime.Context) ?*ffi.Value {
     const context: *ffi.Context = @ptrCast(@alignCast(engine_ctx));
     const ref = context_manager.globalAnchorOf(context) orelse return null;
     return ffi.v8_GlobalAnchor_Retained(ref);
+}
+
+// ============================================================================
+// The Window attributes a realm keeps on its global (lane docfast1, GitHub #556)
+// ============================================================================
+
+/// The private property of a Window realm's global object that its `document`
+/// accessor's value is read from (interface.zig `isWindowCachedAttribute`,
+/// v8_wrapper.cpp v8_Object_SetCachedAccessorPropertyChecked): the Window's
+/// associated Document's wrapper in that realm - Blink's
+/// V8PrivateProperty::GetWindowDocumentCachedAccessor.
+pub const window_document_cache_key = "crane:window.document";
+
+/// The private property `window`, `self` and `frames` are read from: the
+/// realm's global proxy, its WindowProxy - Blink's
+/// V8PrivateProperty::CachedAccessor::kWindowProxy.
+pub const window_proxy_cache_key = "crane:window.proxy";
+
+/// What `setCachedWindowAttribute` did.
+pub const CachedWrite = enum {
+    /// The realm's global object holds the value.
+    set,
+    /// Nothing was written: the realm's global proxy is attached to another
+    /// realm's global object (a navigation handed it on) or to none (it was
+    /// detached), and a write through it would land there, not on this
+    /// realm's global (see `setCachedWindowAttribute`).
+    not_attached,
+    /// The write failed (out of memory).
+    failed,
+};
+
+/// Set the cached Window attribute `key` of `context`'s global object to
+/// `value` (BORROWED), or to undefined for null. Before the accessor reading
+/// it is installed: V8 CHECKs that a cached accessor's private exists.
+///
+/// The only path V8 >= 14 leaves to a context's global object is its global
+/// proxy (the file comment), and a property set through the proxy lands on
+/// whichever global object the proxy is attached to NOW
+/// (LookupIterator::GetStoreTarget): a navigated-away realm's `Global()`
+/// still answers the proxy its navigation handed on, now the next realm's.
+/// So the write is made only while the proxy is attached to `context`'s own
+/// global, and is `.not_attached` otherwise: once its proxy went on, a realm
+/// can no longer reach its own global object, which keeps the values it had
+/// - its `document` read by the realm's own script, as the old Window's
+/// associated Document. Before this, the end of a realm whose proxy had
+/// gone on - a detach that could not make its record, out of memory
+/// (`detach`), or a detached realm ended while live - cleared the NEXT
+/// realm's `document` (tests/html/docfast1_window_proxy_hand_on_test.zig;
+/// iframe_policy_container_oom_test at failing allocation 247). Blink writes
+/// its cached document only for the frame's current, initialized context
+/// (LocalWindowProxy::UpdateDocument, UpdateDocumentProperty) and leaves the
+/// old global's alone in DisposeContext (local_window_proxy.cc at Chromium
+/// 157.0.8103.51); Gecko clears its [StoreInSlot] document on the inner
+/// window's own reflector, never through the outer window proxy
+/// (nsGlobalWindowInner::ClearDocumentDependentSlots, called from
+/// nsGlobalWindowOuter::SetNewDocument for the new inner window only;
+/// mozilla-firefox/firefox cd555a874a30); WebKit keeps no cache - a
+/// navigation points the JSWindowProxy at a new JSDOMWindow (JSWindowProxy::
+/// setWindow, WebKit 8fc127ef7ef7), whose `document` is a plain getter
+/// (DOMWindow.idl).
+pub fn setCachedWindowAttribute(context: *ffi.Context, comptime key: []const u8, value: ?*ffi.Value) CachedWrite {
+    return switch (ffi.v8_Context_SetGlobalPrivate(context, key.ptr, @intCast(key.len), value)) {
+        1 => .set,
+        0 => .not_attached,
+        else => .failed,
+    };
+}
+
+/// Whether `context`'s global proxy is attached to `context`'s own global
+/// object - whether `setCachedWindowAttribute` can reach it.
+pub fn globalIsAttached(context: *ffi.Context) bool {
+    return ffi.v8_Context_GlobalIsAttached(context);
 }
 
 // ============================================================================

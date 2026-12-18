@@ -69,6 +69,7 @@ const instance_bridge = @import("instance_bridge.zig");
 const live_collections = @import("live_collections.zig");
 const query_index = @import("query_index.zig");
 const Hook = @import("hook.zig").Hook;
+const engine = @import("engine");
 
 const log = std.log.scoped(.tree_ordered_map);
 
@@ -367,8 +368,10 @@ pub const Maps = struct {
         return kinds;
     }
 
-    /// Add `member` under `key` for each of `kinds`: one hash lookup.
-    fn add(self: *Maps, kinds: std.EnumSet(Kind), key: []const u8, member: Link) error{OutOfMemory}!void {
+    /// Add `member` under `key` for each of `kinds`: one hash lookup. True
+    /// when `key` became a document's named-property name (its
+    /// `document_named` entry's first element).
+    fn add(self: *Maps, kinds: std.EnumSet(Kind), key: []const u8, member: Link) error{OutOfMemory}!bool {
         const gop = try self.map.getOrPut(self.allocator, key);
         if (!gop.found_existing) {
             gop.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
@@ -380,9 +383,11 @@ pub const Maps = struct {
         } else if (slotIsEmpty(gop.value_ptr)) {
             self.empty_slots -= 1;
         }
+        var became_named = false;
         var it = kinds.iterator();
         while (it.next()) |kind| {
             const entry = gop.value_ptr.getPtr(kind);
+            if (kind == .document_named and entry.count == 0) became_named = true;
             // Blink TreeOrderedMap::Add: a second element may precede the
             // first.
             entry.first = if (entry.count == 0) member else null;
@@ -390,17 +395,27 @@ pub const Maps = struct {
             entry.count += 1;
             self.totals.getPtr(kind).* += 1;
         }
+        return became_named;
     }
 
     /// Take `member` out from under `key` for each of `kinds`: one lookup,
-    /// no allocation.
-    fn remove(self: *Maps, kinds: std.EnumSet(Kind), key: []const u8, member: Link) void {
-        const slot = self.map.getPtr(key) orelse return self.inexact("removed key not kept", key);
+    /// no allocation. True when `key` stopped being a document's
+    /// named-property name (its `document_named` entry's last element went).
+    fn remove(self: *Maps, kinds: std.EnumSet(Kind), key: []const u8, member: Link) bool {
+        const slot = self.map.getPtr(key) orelse {
+            self.inexact("removed key not kept", key);
+            return false;
+        };
+        var stopped_named = false;
         var it = kinds.iterator();
         while (it.next()) |kind| {
             const entry = slot.getPtr(kind);
-            if (entry.count == 0) return self.inexact("removed key not kept", key);
+            if (entry.count == 0) {
+                self.inexact("removed key not kept", key);
+                return false;
+            }
             if (entry.count == 1) {
+                if (kind == .document_named) stopped_named = true;
                 entry.forgetOrder(self.allocator);
                 entry.* = .{};
             } else {
@@ -417,7 +432,7 @@ pub const Maps = struct {
             }
             self.totals.getPtr(kind).* -= 1;
         }
-        if (!slotIsEmpty(slot)) return;
+        if (!slotIsEmpty(slot)) return stopped_named;
         // Its key stays for the next element that has it - a churn of the
         // same elements (all removed, then all put back) makes no key copy
         // and no hash insert - until the emptied keys outnumber the most the
@@ -426,6 +441,7 @@ pub const Maps = struct {
         // sweep is paid for by at least as many removals as it visits.
         self.empty_slots += 1;
         if (self.empty_slots > @max(64, self.live_peak)) self.sweepEmptySlots();
+        return stopped_named;
     }
 
     fn sweepEmptySlots(self: *Maps) void {
@@ -458,24 +474,28 @@ pub const Maps = struct {
 
     /// Register an element with `facts` under each of its keys. A failed
     /// allocation degrades the maps: no half-registered element stays.
-    fn register(self: *Maps, facts: Facts, member: Link) void {
+    /// `root` is the scope's root, told when a name becomes one of its
+    /// named-property names (`namedPropertyChanged`).
+    fn register(self: *Maps, facts: Facts, member: Link, root: *NodeBase) void {
         if (self.degraded) return;
         for (distinctKeys(facts)) |key| {
             if (key.len == 0) continue;
             const kinds = self.kindsWithKey(facts, key);
             if (kinds.count() == 0) continue;
-            self.add(kinds, key, member) catch return self.degrade();
+            const became_named = self.add(kinds, key, member) catch return self.degrade();
+            if (became_named) namedPropertyChanged(root, key);
         }
     }
 
-    fn unregister(self: *Maps, facts: Facts, member: Link) void {
+    fn unregister(self: *Maps, facts: Facts, member: Link, root: *NodeBase) void {
         if (self.degraded) return;
         for (distinctKeys(facts)) |key| {
             if (key.len == 0) continue;
             const kinds = self.kindsWithKey(facts, key);
             if (kinds.count() == 0) continue;
-            self.remove(kinds, key, member);
+            const stopped_named = self.remove(kinds, key, member);
             if (self.degraded) return;
+            if (stopped_named) namedPropertyChanged(root, key);
         }
     }
 
@@ -489,7 +509,7 @@ pub const Maps = struct {
         while (at) |node| : (at = nextInTree(node, root)) {
             const facts = factsOf(node) orelse continue;
             if (!facts.hasKeys()) continue;
-            self.register(facts, Link.to(node.instance()));
+            self.register(facts, Link.to(node.instance()), root);
             if (self.degraded) return false;
         }
         return true;
@@ -573,11 +593,14 @@ const LazyScope = struct {
     parent: *NodeBase,
     found: bool = false,
     maps: ?*Maps = null,
+    /// The scope's root, once `get` found it.
+    root: *NodeBase = undefined,
 
     fn get(self: *LazyScope) ?*Maps {
         if (!self.found) {
             self.found = true;
-            self.maps = mapsOfRoot(rootOf(self.parent));
+            self.root = rootOf(self.parent);
+            self.maps = mapsOfRoot(self.root);
         }
         const maps = self.maps orelse return null;
         return if (maps.degraded) null else maps;
@@ -597,7 +620,7 @@ pub fn inserted(node: *NodeBase, parent: *NodeBase) void {
         const facts = factsOf(current) orelse continue;
         if (!facts.hasKeys()) continue;
         const maps = scope.get() orelse return;
-        maps.register(facts, Link.to(current.instance()));
+        maps.register(facts, Link.to(current.instance()), scope.root);
     }
 }
 
@@ -610,7 +633,7 @@ pub fn removed(node: *NodeBase, old_parent: *NodeBase) void {
         const facts = factsOf(current) orelse continue;
         if (!facts.hasKeys()) continue;
         const maps = scope.get() orelse return;
-        maps.unregister(facts, Link.to(current.instance()));
+        maps.unregister(facts, Link.to(current.instance()), scope.root);
     }
 }
 
@@ -628,8 +651,8 @@ pub fn moved(node: *NodeBase, old_parent: *NodeBase, new_parent: *NodeBase) void
         const facts = factsOf(current) orelse continue;
         if (!facts.hasKeys()) continue;
         const member = Link.to(current.instance());
-        if (old_scope.get()) |maps| maps.unregister(facts, member);
-        if (new_scope.get()) |maps| maps.register(facts, member);
+        if (old_scope.get()) |maps| maps.unregister(facts, member, old_scope.root);
+        if (new_scope.get()) |maps| maps.register(facts, member, new_scope.root);
     }
 }
 
@@ -641,6 +664,8 @@ pub fn moved(node: *NodeBase, old_parent: *NodeBase, new_parent: *NodeBase) void
 pub const Change = struct {
     maps: *Maps,
     member: Link,
+    /// The tree scope's root.
+    root: *NodeBase,
 };
 
 /// What changed, for `beginChange`: the element's ID or its name attribute,
@@ -673,11 +698,12 @@ pub fn beginChange(element: *runtime.Instance, data: element_data.View, old_name
     // A parentless element is its own tree's root, no tree scope: the
     // parser's and createElement's attributes, set before insertion.
     if (node.parent_node == null) return null;
-    const maps = mapsOfRoot(rootOf(node)) orelse return null;
+    const root = rootOf(node);
+    const maps = mapsOfRoot(root) orelse return null;
     if (maps.degraded) return null;
     const member = Link.to(element);
-    if (facts.hasKeys()) maps.unregister(facts, member);
-    return .{ .maps = maps, .member = member };
+    if (facts.hasKeys()) maps.unregister(facts, member, root);
+    return .{ .maps = maps, .member = member, .root = root };
 }
 
 /// After `element`'s ID or name changed: put it back as it is now.
@@ -685,7 +711,42 @@ pub fn endChange(data: element_data.View, change: ?Change) void {
     const taken = change orelse return;
     if (taken.maps.degraded) return;
     const facts = factsOfData(data);
-    if (facts.hasKeys()) taken.maps.register(facts, taken.member);
+    if (facts.hasKeys()) taken.maps.register(facts, taken.member, taken.root);
+}
+
+// =============================================================================
+// The engine's view of a document's named properties
+// =============================================================================
+
+/// `key` became, or stopped being, one of the supported property names of
+/// the document whose tree `root` is (HTML 3.1.7): its `document_named`
+/// entry gained its first element or lost its last. The engine keeps a named
+/// property that shadows one of the document's built-ins as an own property
+/// of its wrappers (engine.documentNamedPropertyChanged; lane docfast1,
+/// GitHub #559) and is told here, as Blink's HTMLDocument::AddNamedItem and
+/// RemoveNamedItem tell LocalWindowProxy and Gecko's Document::AddToNameTable
+/// and RemoveFromNameTable bump the generation its ICs guard. A shadow root's
+/// scope keeps no named kinds, so only a document's root is ever told.
+fn namedPropertyChanged(root: *NodeBase, key: []const u8) void {
+    if (root.node_type != NodeBase.DOCUMENT_NODE) return;
+    const document = instanceOf(root) orelse return;
+    engine.documentNamedPropertyChanged(document, key) catch |err| {
+        // Only memory: the shadow of a built-in's name could not be made or
+        // taken away on one of the document's wrappers.
+        log.warn("the engine could not follow document named property \"{s}\": {s}", .{ key, @errorName(err) });
+    };
+}
+
+/// Whether `document`'s tree may have a named element (HTML 3.1.7): false
+/// only when its maps are exact and hold no `document_named` key - most
+/// documents - so a caller that would ask about every name it knows
+/// (the engine making a document's wrapper) asks nothing.
+pub fn mayHaveNamedElements(document: *runtime.Instance) bool {
+    const root = instance_bridge.getNodeBase(document) orelse return false;
+    if (root.parent_node != null) return false;
+    const maps = mapsOfRoot(root) orelse return true;
+    if (maps.degraded) return true;
+    return maps.totals.get(.document_named) != 0;
 }
 
 // =============================================================================

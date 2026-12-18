@@ -105,6 +105,10 @@ pub const AsyncFetch = struct {
     /// response of its cache key that another fetch is bringing (`pump`
     /// asks each turn; GitHub #570).
     awaiting_http_cache: bool = false,
+    /// The `.opaque_response` step: HTTP fetch step 4.4's
+    /// opaque-response-safelist check reads the body still arriving
+    /// (`pump` asks each turn; GitHub #569).
+    awaiting_opaque_response: bool = false,
     /// Handle Fetch 13.3.4's race, while the call races the network (and,
     /// when the network's response won, until its body has arrived).
     race: Race = .{},
@@ -283,6 +287,8 @@ pub const AsyncFetch = struct {
         errdefer job.destroy();
         // Its hooks ask the agent's own observer first (AgentFetches.observer).
         job.agent_observer = &fetches.observer;
+        // HTTP fetch step 4.4 parses with the agent's engine.
+        job.script_parser = fetches.script_parser;
 
         const self = allocator.create(AsyncFetch) catch return FetchError.OutOfMemory;
         errdefer allocator.destroy(self);
@@ -578,6 +584,18 @@ pub const AsyncFetch = struct {
                         continue;
                     }
                     self.awaiting_document_resource = true;
+                    return;
+                },
+                .opaque_response => {
+                    // Asked again at every turn of the loop (`pump`). The
+                    // body arriving is the response's: its end is reported
+                    // to the job as for main fetch step 23's (`.body`).
+                    if (self.job.opaqueResponseReady()) {
+                        next = self.job.resumeOpaqueResponse();
+                        continue;
+                    }
+                    self.awaiting_opaque_response = true;
+                    self.track_body_end = self.source != null;
                     return;
                 },
                 .http_cache => {
@@ -1092,6 +1110,16 @@ pub const AsyncFetch = struct {
         };
     }
 
+    /// `pump`: the `.opaque_response` step's wait, over once the body has
+    /// brought what the check reads (FetchJob.opaqueResponseReady, which
+    /// takes what its step 15 reads as it comes).
+    fn awaitOpaqueResponse(self: *AsyncFetch) bool {
+        if (!self.awaiting_opaque_response or !self.job.opaqueResponseReady()) return false;
+        self.awaiting_opaque_response = false;
+        self.advance(self.job.resumeOpaqueResponse());
+        return true;
+    }
+
     /// `pump`: the `.document_resource` step's wait, over once the
     /// candidate's fetch has its response (or failed).
     fn awaitDocumentResource(self: *AsyncFetch) bool {
@@ -1447,6 +1475,13 @@ pub const AgentFetches = struct {
     /// begins to wait, then once a turn until it ends. Read by tests, which
     /// count that a waiter stops being asked once it settled.
     http_cache_polls: u64 = 0,
+    /// The agent's engine's ParseText(sourceText, Script), which HTTP fetch
+    /// step 4.4's opaque-response-safelist check runs for its step 15
+    /// (orb.ScriptParser; engine.parseTextAsScript): given by the agent's
+    /// owner the first time a realm reaches these fetches
+    /// (dom.agent_fetches.of), and read by each fetch as it starts. Null:
+    /// none, the check's fallback.
+    script_parser: ?@import("orb.zig").ScriptParser = null,
 
     /// A body arriving through a relay another thread writes: what this
     /// agent's loop drains into its source each turn. The source's producer:
@@ -1619,6 +1654,7 @@ pub const AgentFetches = struct {
             if (f.pumpUpload()) progressed = true;
             if (f.awaitRequestBody()) progressed = true;
             if (f.awaitDocumentResource()) progressed = true;
+            if (f.awaitOpaqueResponse()) progressed = true;
             if (f.awaiting_http_cache) {
                 const now = now_ms orelse platform.monotonicMillis();
                 now_ms = now;

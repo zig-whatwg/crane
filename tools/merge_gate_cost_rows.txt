@@ -179,4 +179,5 @@ src/html/focus*.zig	style.*	focusability reads style
 src/html/inner_text.zig	style.*	innerText
 src/html/dialog.zig	dom.dialog-modal	showModal, the top layer
 src/html/popover.zig	dom.dialog-modal	the top layer
+src/html/document_dump/**	dump.*	the HTML engine's document dumps (GitHub #557): Markdown, fit mode and links, as MCP calls them
 src/html/**	*	script execution, the window, the microtask checkpoint: every page

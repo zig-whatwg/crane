@@ -230,21 +230,32 @@ pub fn sample(arena: Allocator, worklist: []const []const u8) Allocator.Error![]
 pub fn requiredList(arena: Allocator, p: Plan, worklist: []const []const u8) Allocator.Error![]const []const u8 {
     if (!p.required()) return &.{};
     if (p.wide) return sortUnique(arena, worklist);
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.appendSlice(arena, try reachedFiles(arena, p.dirs, p.crane, worklist));
+    try out.appendSlice(arena, try sample(arena, worklist));
+    return sortUnique(arena, out.items);
+}
+
+/// The worklist files a lane's own areas reach, sorted, each once: the
+/// files under `dirs`, and its Crane changes `crane` (a listed test itself;
+/// any other Crane file, every Crane test) - a targeted list without the
+/// sample. merge_gate holds an A/B to these at the lane's tip and to the
+/// sample at the A/B's own tip (lane mgpair1, GitHub #600).
+pub fn reachedFiles(arena: Allocator, dirs: []const []const u8, crane: []const []const u8, worklist: []const []const u8) Allocator.Error![]const []const u8 {
     var listed: std.StringHashMapUnmanaged(void) = .empty;
     for (worklist) |w| try listed.put(arena, w, {});
-    var dirs: std.ArrayList([]const u8) = .empty;
-    try dirs.appendSlice(arena, p.dirs);
+    var all_dirs: std.ArrayList([]const u8) = .empty;
+    try all_dirs.appendSlice(arena, dirs);
     var out: std.ArrayList([]const u8) = .empty;
-    for (p.crane) |c| {
+    for (crane) |c| {
         // A listed Crane test is run itself; any other Crane file (a helper
         // page, a support script) may be any Crane test's: all of them.
-        if (listed.contains(c)) try out.append(arena, c) else try dirs.append(arena, crane_dir);
+        if (listed.contains(c)) try out.append(arena, c) else try all_dirs.append(arena, crane_dir);
     }
-    for (worklist) |w| for (dirs.items) |d| if (under(w, d)) {
+    for (worklist) |w| for (all_dirs.items) |d| if (under(w, d)) {
         try out.append(arena, w);
         break;
     };
-    try out.appendSlice(arena, try sample(arena, worklist));
     return sortUnique(arena, out.items);
 }
 
@@ -559,5 +570,41 @@ test "the committed map: it parses, every worklist directory is reached, every p
         try testing.expect(reach == .dirs);
         try testing.expectEqualStrings("html/semantics/embedded-content", reach.dirs[0]);
         try testing.expectEqualStrings("html/dom", reach.dirs[1]);
+    }
+}
+
+test "the required list is the files the plan reaches and the sample, on the committed worklist and map (lane mgpair1: merge_gate takes the two apart)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    // As the committed-map test: zig build test runs this suite in the
+    // repository's root, with both files as inputs.
+    const map_text = try std.Io.Dir.cwd().readFileAlloc(io, "tools/merge_gate_ab_dirs.txt", a, .limited(1 << 20));
+    const wl_text = try std.Io.Dir.cwd().readFileAlloc(io, "tests/wpt_0_1_worklist.txt", a, .limited(16 << 20));
+    var problem: Problem = .{};
+    const map = try parseMap(a, map_text, &problem);
+    const wl = try worklistPaths(a, wl_text);
+    // A targeted path, two areas at once, a sample-only path, a changed
+    // Crane test and a changed Crane support file.
+    const crane_test = for (wl) |w| {
+        if (under(w, crane_dir)) break w;
+    } else return error.NoCraneTestInTheWorklist;
+    const cases = [_]struct { paths: []const []const u8, wpt: ?[]const []const u8 }{
+        .{ .paths = &.{"src/webidl/impls/CanvasDrawImage.zig"}, .wpt = null },
+        .{ .paths = &.{ "src/webidl/impls/CanvasDrawImage.zig", "src/dom/xpath/evaluate.zig" }, .wpt = null },
+        .{ .paths = &.{gitlink}, .wpt = &.{crane_test} },
+        .{ .paths = &.{gitlink}, .wpt = &.{"crane/resources/mgpair1-helper.js"} },
+    };
+    for (cases) |c| {
+        const p = try plan(a, map, c.paths, c.wpt);
+        try testing.expect(!p.wide);
+        const whole = try requiredList(a, p, wl);
+        var parts: std.ArrayList([]const u8) = .empty;
+        try parts.appendSlice(a, try reachedFiles(a, p.dirs, p.crane, wl));
+        try parts.appendSlice(a, try sample(a, wl));
+        const joined = try sortUnique(a, parts.items);
+        try testing.expectEqual(whole.len, joined.len);
+        for (whole, joined) |x, y| try testing.expectEqualStrings(x, y);
     }
 }

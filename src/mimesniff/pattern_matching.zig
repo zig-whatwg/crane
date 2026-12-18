@@ -821,6 +821,164 @@ pub fn matchArchiveTypePattern(input: []const u8) ?MimeType {
 }
 
 // ============================================================================
+// Prefix twins (lane orb1; GitHub #569, [rulings orb1-17, orb1-18])
+// ============================================================================
+//
+// Fetch's opaque-response-safelist check sniffs a response's first bytes
+// (whatwg/fetch#1755, "obtain a copy of the first bytes of response": 8096 of
+// them, or the whole body when it is shorter), and a body that trickles never
+// gets there - fetch/api/abort/general.any.js's no-cors response is an
+// endless run of dots, one every 10 ms (web-platform-tests/wpt#66863). The
+// twins below run the algorithms above on a PREFIX of the sequence they will
+// be given, and say what no further byte can change.
+//
+// A match on a prefix is the algorithm's match on every sequence it starts:
+// each reads only bytes inside the prefix to find it, and its length checks
+// only loosen as the sequence grows. No match is final once the prefix holds
+// every byte the algorithm could read for it, or once a byte it already
+// holds rules every continuation out. Anything else needs more. The
+// algorithms above stay as the spec writes them; each twin calls its own.
+
+/// What a sniffing algorithm can say from a prefix of its sequence.
+pub const PrefixMatch = union(enum) {
+    /// The algorithm matches every sequence this prefix starts, with this
+    /// MIME type.
+    match: MimeType,
+    /// It matches none of them.
+    no_match,
+    /// Further bytes decide.
+    need_more,
+};
+
+const Tri = enum { match, no_match, need_more };
+
+/// The pattern matching algorithm on a prefix of its input.
+fn patternPrefix(prefix: []const u8, pattern: Pattern) Tri {
+    if (patternMatching(prefix, pattern.pattern, pattern.mask, pattern.ignored)) return .match;
+    // Its steps on the bytes there are; step 2's length check passes on a
+    // longer input, so only the bytes decide.
+    var s: usize = 0;
+    while (s < prefix.len and std.mem.indexOfScalar(u8, pattern.ignored, prefix[s]) != null) s += 1;
+    var p: usize = 0;
+    while (p < pattern.pattern.len) : ({
+        s += 1;
+        p += 1;
+    }) {
+        if (s >= prefix.len) return .need_more;
+        if (prefix[s] & pattern.mask[p] != pattern.pattern[p]) return .no_match;
+    }
+    // Every byte matched: step 2 refused a shorter input than the pattern,
+    // which cannot be (s >= pattern's length here).
+    return .match;
+}
+
+/// A table's patterns in their order: the first that matches decides, so a
+/// match is final only once every pattern before it has settled.
+fn tablePrefix(prefix: []const u8, patterns: []const Pattern, candidates: []const usize) PrefixMatch {
+    for (candidates) |index| {
+        const pattern = patterns[index];
+        switch (patternPrefix(prefix, pattern)) {
+            .match => return .{ .match = pattern.mime_type.* },
+            .need_more => return .need_more,
+            .no_match => {},
+        }
+    }
+    return .no_match;
+}
+
+fn allIndices(comptime n: usize) [n]usize {
+    var indices: [n]usize = undefined;
+    for (&indices, 0..) |*index, i| index.* = i;
+    return indices;
+}
+
+const AUDIO_VIDEO_INDICES = allIndices(AUDIO_VIDEO_PATTERNS.len);
+const FONT_INDICES = allIndices(FONT_PATTERNS.len);
+
+/// `matchImageTypePattern` on `prefix`, the first bytes of a sequence of at
+/// most `limit` bytes.
+pub fn matchImageTypePatternPrefix(prefix: []const u8, limit: usize) PrefixMatch {
+    if (prefix.len >= limit) return exactly(matchImageTypePattern(prefix[0..limit]));
+    if (prefix.len == 0) return .need_more;
+    // The algorithm's own candidates: its first-byte dispatch.
+    const entry = IMAGE_FIRST_BYTE_DISPATCH[prefix[0]];
+    return tablePrefix(prefix, &IMAGE_PATTERNS, entry.indices[0..entry.count]);
+}
+
+/// `matchAudioOrVideoTypePattern` on `prefix`, the first bytes of a sequence
+/// of at most `limit` bytes: its table, then MP4, WebM and MP3 without ID3,
+/// in its order.
+pub fn matchAudioOrVideoTypePatternPrefix(prefix: []const u8, limit: usize) PrefixMatch {
+    if (prefix.len >= limit) return exactly(matchAudioOrVideoTypePattern(prefix[0..limit]));
+    const table = tablePrefix(prefix, &AUDIO_VIDEO_PATTERNS, &AUDIO_VIDEO_INDICES);
+    if (table != .no_match) return table;
+    const signatures = [_]struct { Tri, *const MimeType }{
+        .{ mp4Prefix(prefix, limit), &mime_constants.VIDEO_MP4 },
+        .{ webmPrefix(prefix), &mime_constants.VIDEO_WEBM },
+        .{ mp3Prefix(prefix, limit), &mime_constants.AUDIO_MPEG },
+    };
+    for (signatures) |signature| {
+        switch (signature[0]) {
+            .match => return .{ .match = signature[1].* },
+            .need_more => return .need_more,
+            .no_match => {},
+        }
+    }
+    return .no_match;
+}
+
+/// `matchFontTypePattern` on `prefix`, the first bytes of a sequence of at
+/// most `limit` bytes.
+pub fn matchFontTypePatternPrefix(prefix: []const u8, limit: usize) PrefixMatch {
+    if (prefix.len >= limit) return exactly(matchFontTypePattern(prefix[0..limit]));
+    return tablePrefix(prefix, &FONT_PATTERNS, &FONT_INDICES);
+}
+
+fn exactly(found: ?MimeType) PrefixMatch {
+    return if (found) |m| .{ .match = m } else .no_match;
+}
+
+/// "Matches the signature for MP4" on a prefix. It reads the box's size
+/// (bytes 0-3), "ftyp" (4-7) and the box's brands (8 to its size, which must
+/// be whole); a size that is not a multiple of 4, or one past `limit`, can
+/// never be read whole.
+fn mp4Prefix(prefix: []const u8, limit: usize) Tri {
+    if (matchesMp4Signature(prefix)) return .match;
+    if (prefix.len < 4) return .need_more;
+    const box_size = std.mem.readInt(u32, prefix[0..4], .big);
+    if (box_size % 4 != 0 or box_size > limit) return .no_match;
+    if (prefix.len >= 8 and !std.mem.eql(u8, prefix[4..8], "ftyp")) return .no_match;
+    // Every byte it reads is here: its answer on the prefix is its answer.
+    if (prefix.len >= @max(12, box_size)) return .no_match;
+    return .need_more;
+}
+
+/// "Matches the signature for WebM" on a prefix. It reads the EBML magic
+/// (bytes 0-3), then looks for the DocType element before offset 38, reading
+/// at most 8 bytes of its size and the 4 after it: never past byte 51, so a
+/// prefix of 64 bytes is its whole input.
+fn webmPrefix(prefix: []const u8) Tri {
+    if (matchesWebmSignature(prefix)) return .match;
+    if (prefix.len < 4) return .need_more;
+    if (!std.mem.eql(u8, prefix[0..4], &[_]u8{ 0x1A, 0x45, 0xDF, 0xA3 })) return .no_match;
+    return if (prefix.len >= 64) .no_match else .need_more;
+}
+
+/// "Matches the signature for MP3 without ID3" on a prefix. It reads the
+/// header at 0 (bytes 0-3), and then the header one frame on - past the
+/// sequence when the frame is longer than `limit` allows.
+fn mp3Prefix(prefix: []const u8, limit: usize) Tri {
+    if (matchesMp3Signature(prefix)) return .match;
+    if (prefix.len < 4) return if (prefix.len >= 1 and prefix[0] != 0xFF) .no_match else .need_more;
+    if (!matchMp3Header(prefix, prefix.len, 0)) return .no_match;
+    const skipped_bytes = computeMp3FrameSize(parseMp3Frame(prefix, 0));
+    // Its own bound (skipped-bytes + 4 must stay under the length).
+    if (skipped_bytes < 4 or skipped_bytes + 4 >= limit) return .no_match;
+    if (prefix.len > skipped_bytes + 4) return .no_match;
+    return .need_more;
+}
+
+// ============================================================================
 // Test Helpers
 // ============================================================================
 
