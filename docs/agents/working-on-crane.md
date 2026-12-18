@@ -41,6 +41,8 @@ designing a mechanism, not after a theory has failed:
 
 **Compare all three, then choose for Crane** (the user, 2026-12-16 12:30 AM ET: "why not cite all of the browsers on what would be best for Crane?"). For an engine-internal design - anything a page cannot observe: threading, ownership, teardown, caching, process or renderer lifetime, data structures - read how Blink, Gecko and WebKit each solve it, compare them, and choose (or combine) what fits Crane's own architecture: one process with a thread per Browser, not a process per renderer; a reference-counted DOM; a renderer behind the platform layout protocol; Zig with an engine adapter. The commit or design note cites all three and says why the choice fits Crane. "Chrome does it this way" alone is never the reason. Web-observable behaviour is still decided by the spec and the three-browser majority (golden rule 2), and Chrome-defined surfaces (CDP, chrome-devtools-mcp parity) still follow Chrome.
 
+**Read the research too** (the user, 2026-12-17 11:31 PM ET: "also consider any academic research. There may be solutions that vendors haven't implemented in academic research that would be best for us"). Before choosing a design, search the academic literature for the problem as well: papers and theses in the venues where browser, language-runtime and systems work is published (PLDI, OOPSLA, ISMM, ASPLOS, OSDI/SOSP, USENIX ATC and Security, WWW, IEEE S&P, CCS, NDSS; arXiv; the engines' own published papers). Weigh a published approach on the same terms as the three engines' designs: correctness, what real pages and agents need, security, performance, simplicity, and how it fits Crane's architecture. A design no browser ships can be the best one for Crane (golden rule 2 already allows departing from every browser); where a lane takes one, the design note cites the paper (authors, title, venue, year) beside the three engines and says why it fits Crane better, and a spec-observable departure gets its docs/deviations.md line as usual. Say so too when the search found nothing that beats the engines.
+
 
 | Question | Where |
 |----------|-------|
@@ -178,6 +180,22 @@ merge_gate never counts a run of these kinds from a train.
 4. A known flake in a train's run clears only when each member's rulings.txt has the `flaky` ruling, and only when no member changes the test's file.
 
 **Measure it.** Count macOS gate jobs per merge and red trains. If red trains pass 15%, stay at pairs and fix the flakes first (the research's rule).
+
+### The release note on every merge (the user, 2026-12-17, GH #589)
+
+The nightly's notes read in categories ("### New", "### Breaking", "### Performance", "### Correctness", "### Fixes", "### Issues closed"), and nobody rewrites them by hand: they are the merge commits' own trailers, which the integrator writes at merge time, in the commit's body, as public text (the format and the rules: [docs/releasing.md](../releasing.md), "The release notes").
+
+```
+Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal
+Release-note: **Short bold lead** (#123): one plain sentence a user can read.
+ - or sub-bullets, each on a line that starts with a space
+```
+
+- **Every merge commit to main carries them**: one `Release-note-category:` line, then its `Release-note:` line(s); a merge that adds a feature and fixes a bug writes both categories, each followed by its notes. `Internal` (tooling, tests only, docs, process; nothing a user sees) takes no note and leaves the merge out of the notes.
+- **A lane's batches share one entry** by giving their notes the same first line (the lead): their sub-bullets join in merge order.
+- **Public text only**: no lane, ruling, host, queue, path or process word, never "the user" for the person (the same filter that cleans commit subjects; `merge_gate --check-message` and the publish step both apply it).
+- **Check the drafted message before committing the merge**: write the message to a file and run `merge_gate --check-message=<file>`. It prints PASS, or REFUSE with what is wrong and the exact line to add. merge_gate's lane check (`--lane --tip`) cannot refuse a message, because it reads a lane tip and the merge commit does not exist yet; its PASS block ends with a reminder of the two trailers.
+- A merge without a usable trailer is not lost: the publish step prints `WARNING release notes: commit <sha> ...` for each one in the nightly's log and lists its cleaned subject under "### Other changes". That warning is the gap made visible: fix the habit, not the notes.
 
 ### The real-site survey before merge (the user, GH #306, 2026-12-10)
 

@@ -353,16 +353,17 @@ fn isWarmSlot(word: []const u8) bool {
     return word.len == 2 or (word.len == 4 and word[2] == '-' and std.ascii.isAlphabetic(word[3]));
 }
 
-/// True when `text` names something internal: a lane, a ruling, a host, a
-/// local path, a queue number, a warm slot, or the process words.
-pub fn leaks(text: []const u8) bool {
+/// The first thing in `text` that names something internal - a lane, a
+/// ruling, a host, a local path, a queue number, a warm slot, or a process
+/// word - as the text itself; null when there is none.
+pub fn leakedToken(text: []const u8) ?[]const u8 {
     const substrings = [_][]const u8{ "/users/", "~/", "tmp/", "/tmp", ".claude", ".local", "crane-remote", "crane-pool", "main:", "post-audit", "author kept", "perf_bench", "merge_gate", "wpt_ab", "lane/", "ssh " };
-    for (substrings) |s| if (containsIgnoreCase(text, s)) return true;
+    for (substrings) |s| if (std.ascii.findIgnoreCase(text, s)) |at| return text[at .. at + s.len];
     // "queue 321": the queue's numbers.
     var from: usize = 0;
     while (std.ascii.findIgnoreCasePos(text, from, "queue ")) |at| {
         const after = at + 6;
-        if (after < text.len and std.ascii.isDigit(text[after])) return true;
+        if (after < text.len and std.ascii.isDigit(text[after])) return text[at .. after + 1];
         from = after;
     }
     var i: usize = 0;
@@ -376,8 +377,8 @@ pub fn leaks(text: []const u8) bool {
         if (word.len > lower_buffer.len) continue;
         const lower = std.ascii.lowerString(&lower_buffer, word);
         const names = [_][]const u8{ "lane", "lanes", "ruling", "rulings", "integrator", "chat", "chat2", "chat3", "server1", "server2", "server3", "linux-1", "linux-2", "macos-1", "macos-3", "macos-2", "wq", "pool-lane", "ruled" };
-        for (names) |n| if (std.mem.eql(u8, lower, n)) return true;
-        if (isWarmSlot(lower)) return true;
+        for (names) |n| if (std.mem.eql(u8, lower, n)) return word;
+        if (isWarmSlot(lower)) return word;
         if (std.mem.eql(u8, lower, "user") or std.mem.eql(u8, lower, "users")) {
             // "the user's", "(user, ..." name the person; "user activation", "user agent" are the platform's.
             var j = i;
@@ -390,11 +391,16 @@ pub fn leaks(text: []const u8) bool {
             for (platform) |p| if (std.ascii.eqlIgnoreCase(next, p)) {
                 ok = true;
             };
-            if (!ok) return true;
+            if (!ok) return word;
         }
-        if (isLaneShaped(lower) and !isTechWord(lower)) return true;
+        if (isLaneShaped(lower) and !isTechWord(lower)) return word;
     }
-    return false;
+    return null;
+}
+
+/// True when `text` names something internal (`leakedToken`).
+pub fn leaks(text: []const u8) bool {
+    return leakedToken(text) != null;
 }
 
 fn isWordChar(ch: u8) bool {
@@ -603,6 +609,169 @@ fn refsOnlyWith(a: Allocator, subject: []const u8, refs: []const u8) !Cleaned {
     return .{ .kind = .refs_only, .text = try out.toOwnedSlice(a) };
 }
 
+// ---- release notes from merge-commit trailers ---------------------------
+//
+// Lane notes2 (#589; the user, 2026-12-17: the notes must read in
+// categories, with no hand rewrite). Each merge commit to main carries its
+// public release note as trailers, written by the integrator at merge time:
+//
+//     Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal
+//     Release-note: **Bold lead** (#123): one plain sentence.
+//      - or sub-bullets, each on a line that starts with a space
+//
+// A Release-note belongs to the Release-note-category line before it, and a
+// message may carry several of each (a merge that adds a feature and fixes a
+// bug names both). `Internal` leaves the merge out of the notes (tooling,
+// tests only, docs, process) and takes no note.
+
+/// The categories, in the order the notes print them.
+pub const Category = enum { New, Breaking, Performance, Correctness, Fixes, Internal };
+
+/// The line that names the categories, for a refusal's "add this".
+const category_choices = "New|Breaking|Performance|Correctness|Fixes|Internal";
+
+/// One public note: its category and its Markdown, line by line - the first
+/// line is the entry's text (the bullet's "- " is added when it prints), the
+/// others its continuation, already de-indented.
+pub const Note = struct { category: Category, text: []const u8 };
+
+/// Why a message's trailers are not usable, and the line (or lines) that
+/// would make them so.
+pub const Bad = struct { reason: []const u8, add: []const u8 };
+
+pub const Trailers = union(enum) {
+    /// No trailer line at all.
+    none,
+    /// Every Release-note of the message; empty for a message that is only
+    /// Internal.
+    notes: []const Note,
+    bad: Bad,
+};
+
+const add_both = "Release-note-category: " ++ category_choices ++ "\nRelease-note: **<short bold lead>** (#<issue>): <one plain public sentence, or - sub-bullets on lines that start with a space>";
+const add_note = "Release-note: **<short bold lead>** (#<issue>): <one plain public sentence, or - sub-bullets on lines that start with a space>";
+
+fn keyValue(line: []const u8, key: []const u8) ?[]const u8 {
+    if (line.len < key.len or !std.ascii.eqlIgnoreCase(line[0..key.len], key)) return null;
+    return line[key.len..];
+}
+
+fn leadingSpace(line: []const u8) usize {
+    var n: usize = 0;
+    while (n < line.len and (line[n] == ' ' or line[n] == '\t')) n += 1;
+    return n;
+}
+
+/// The note the lines `first` (the trailer's own text, maybe empty) and
+/// `rest` (its indented continuation lines) make: null when it is empty.
+fn buildNote(a: Allocator, category: Category, first: []const u8, rest: []const []const u8) !?Note {
+    var lines: std.ArrayList([]const u8) = .empty;
+    var indent: usize = std.math.maxInt(usize);
+    for (rest) |line| indent = @min(indent, leadingSpace(line));
+    var lead = std.mem.trim(u8, first, " \t");
+    var from: usize = 0;
+    if (lead.len == 0) {
+        // The note starts on the next line.
+        if (rest.len == 0) return null;
+        lead = std.mem.trim(u8, rest[0], " \t");
+        from = 1;
+        if (lead.len == 0) return null;
+    }
+    if (std.mem.startsWith(u8, lead, "- ")) lead = std.mem.trimStart(u8, lead[2..], " ");
+    if (lead.len == 0) return null;
+    try lines.append(a, lead);
+    for (rest[from..]) |line| try lines.append(a, std.mem.trimEnd(u8, line[indent..], " \t"));
+    return .{ .category = category, .text = try std.mem.join(a, "\n", lines.items) };
+}
+
+/// The trailers of a commit message (subject and body). A trailer line starts
+/// at column 0 with its key (any case); its continuation lines start with a
+/// space or tab; a blank line, or any other line, ends it.
+pub fn parseTrailers(a: Allocator, message: []const u8) !Trailers {
+    var notes: std.ArrayList(Note) = .empty;
+    var saw = false;
+    var category: ?Category = null;
+    // The category line whose first Release-note has not come yet.
+    var owes_note: ?Category = null;
+    var open_first: ?[]const u8 = null;
+    var open_rest: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, message, '\n');
+    while (true) {
+        const raw = lines.next();
+        const line = if (raw) |r| std.mem.trimEnd(u8, r, " \t\r") else "";
+        const continuation = raw != null and line.len > 0 and (raw.?[0] == ' ' or raw.?[0] == '\t');
+        if (open_first != null and continuation) {
+            try open_rest.append(a, line);
+            continue;
+        }
+        // The line does not continue the open note: close it.
+        if (open_first) |first| {
+            const made = try buildNote(a, category.?, first, open_rest.items);
+            if (made) |n| {
+                try notes.append(a, n);
+            } else return .{ .bad = .{ .reason = "an empty Release-note", .add = add_note } };
+            open_first = null;
+            open_rest.clearRetainingCapacity();
+        }
+        if (raw == null) break;
+        if (keyValue(line, "Release-note-category:")) |value| {
+            saw = true;
+            if (owes_note) |c| return .{ .bad = .{ .reason = try std.fmt.allocPrint(a, "Release-note-category {s} has no Release-note", .{@tagName(c)}), .add = add_note } };
+            const name = std.mem.trim(u8, value, " \t");
+            category = std.meta.stringToEnum(Category, name) orelse return .{ .bad = .{ .reason = try std.fmt.allocPrint(a, "unknown category \"{s}\" (the categories are {s})", .{ name, category_choices }), .add = "Release-note-category: " ++ category_choices } };
+            owes_note = if (category.? == .Internal) null else category;
+        } else if (keyValue(line, "Release-note:")) |value| {
+            saw = true;
+            const c = category orelse return .{ .bad = .{ .reason = "a Release-note before any Release-note-category", .add = add_both } };
+            if (c == .Internal) return .{ .bad = .{ .reason = "the category Internal takes no Release-note (it leaves the merge out of the notes)", .add = "Release-note-category: " ++ category_choices ++ "   (a public category in place of Internal), or drop the Release-note line" } };
+            owes_note = null;
+            open_first = value;
+        }
+    }
+    if (owes_note) |c| return .{ .bad = .{ .reason = try std.fmt.allocPrint(a, "Release-note-category {s} has no Release-note", .{@tagName(c)}), .add = add_note } };
+    if (!saw) return .none;
+    return .{ .notes = try notes.toOwnedSlice(a) };
+}
+
+/// Why a note may not be published, as text for the log or the merge check;
+/// null when it is public text.
+fn noteProblem(a: Allocator, note: Note) !?Bad {
+    if (leakedToken(note.text)) |word| {
+        return .{
+            .reason = try std.fmt.allocPrint(a, "the Release-note names \"{s}\", an internal name (a lane, ruling, host, path, queue or process word); the notes are public text - say what a user sees instead", .{word}),
+            .add = "rewrite the Release-note line without it",
+        };
+    }
+    var lines = std.mem.splitScalar(u8, note.text, '\n');
+    while (lines.next()) |line| {
+        if (line.len > 0 and line[0] == '#') return .{ .reason = "a Release-note line starts a Markdown heading (the notes' headings are the categories)", .add = "rewrite the Release-note line without a leading #" };
+    }
+    return null;
+}
+
+/// What is wrong with a merge message's release note, null when it is fine:
+/// trailers present and valid, every note public text. The merge check
+/// (tools/merge_gate.zig --check-message) prints it.
+pub fn checkMessage(a: Allocator, message: []const u8) !?Bad {
+    switch (try parseTrailers(a, message)) {
+        .none => return .{ .reason = "the message has no Release-note-category trailer (the nightly's notes are grouped by it)", .add = add_both },
+        .bad => |b| return b,
+        .notes => |notes| {
+            for (notes) |n| if (try noteProblem(a, n)) |bad| return bad;
+            return null;
+        },
+    }
+}
+
+/// True when any of `commits` carries release-note trailers (valid or not).
+pub fn anyTrailers(a: Allocator, commits: []const Commit) !bool {
+    for (commits) |commit| {
+        const message = try std.fmt.allocPrint(a, "{s}\n{s}", .{ commit.subject, commit.body });
+        if ((try parseTrailers(a, message)) != .none) return true;
+    }
+    return false;
+}
+
 // ---- the section ------------------------------------------------------
 
 fn short(sha: []const u8) []const u8 {
@@ -613,14 +782,135 @@ fn plural(n: usize) []const u8 {
     return if (n == 1) "change" else "changes";
 }
 
+pub const Rendered = struct {
+    text: []u8,
+    /// Lines for the publish log (each starts with "WARNING"): the merges
+    /// whose note is missing, malformed or refused. Never part of the notes.
+    warnings: []const []const u8,
+};
+
+/// The notes of one category, as the bullets they print: an entry whose first
+/// line is the same as an earlier entry's of that category joins it (its
+/// other lines follow the earlier ones), so a lane's batches that share a
+/// lead are one entry.
+fn entriesOf(a: Allocator, notes: []const Note, category: Category, out: *std.ArrayList(std.ArrayList(u8))) !void {
+    var leads: std.ArrayList([]const u8) = .empty;
+    for (notes) |note| {
+        if (note.category != category) continue;
+        const nl = std.mem.indexOfScalar(u8, note.text, '\n');
+        const lead = note.text[0 .. nl orelse note.text.len];
+        var target: ?usize = null;
+        for (leads.items, 0..) |l, i| if (std.mem.eql(u8, l, lead)) {
+            target = i;
+        };
+        if (target == null) {
+            try leads.append(a, lead);
+            var entry: std.ArrayList(u8) = .empty;
+            try entry.print(a, "- {s}\n", .{lead});
+            try out.append(a, entry);
+            target = leads.items.len - 1;
+        }
+        if (nl) |at| {
+            var rest = std.mem.splitScalar(u8, note.text[at + 1 ..], '\n');
+            while (rest.next()) |line| try out.items[target.?].print(a, "  {s}\n", .{line});
+        }
+    }
+}
+
+fn isMerge(subject: []const u8) bool {
+    return std.mem.startsWith(u8, subject, "Merge ");
+}
+
 /// The "## Changes since <prev>" section, ending in a blank line so the
-/// notes' own text follows it unchanged. The seam's prose, when it has any,
-/// goes above "### Issues closed".
-pub fn section(a: Allocator, repo_slug: []const u8, facts: Facts) ![]u8 {
+/// notes' own text follows it unchanged, and the log's warnings.
+///
+/// Layout: a heading and its bullets per category, in the order of
+/// `Category` (a category with no entry has no heading); "### Other changes"
+/// for the merges with no usable trailer (their cleaned subjects); "### Issues
+/// closed"; the Full diff line. When the written summary (prose.zig) is
+/// present - the old path, for a window with no trailers - the section keeps
+/// its older layout: the summary, "### Issues closed", the merged lines in a
+/// details block.
+pub fn render(a: Allocator, repo_slug: []const u8, facts: Facts) !Rendered {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
+    var warnings: std.ArrayList([]const u8) = .empty;
     try out.print(a, "## Changes since {s}\n\n", .{facts.prev_tag});
-    if (facts.prose) |text| try out.print(a, "{s}\n\n", .{std.mem.trim(u8, text, "\n")});
+    var notes: std.ArrayList(Note) = .empty;
+    var fallback: std.ArrayList([]const u8) = .empty;
+    for (facts.commits) |commit| {
+        const message = try std.fmt.allocPrint(a, "{s}\n{s}", .{ commit.subject, commit.body });
+        var problem: ?[]const u8 = null;
+        switch (try parseTrailers(a, message)) {
+            .notes => |found| {
+                var refused: ?[]const u8 = null;
+                for (found) |n| if (refused == null) {
+                    if (try noteProblem(a, n)) |bad| refused = bad.reason;
+                };
+                if (refused) |why| {
+                    problem = try std.fmt.allocPrint(a, "its Release-note was refused ({s}); the note is not printed", .{why});
+                } else try notes.appendSlice(a, found);
+            },
+            .bad => |bad| problem = try std.fmt.allocPrint(a, "its release-note trailers are unusable ({s}); add: {s}", .{ bad.reason, bad.add }),
+            .none => {
+                // A direct commit that is tooling or nothing is not a change a user reads; a merge always is one.
+                const kind = (try cleanSubject(a, commit.subject)).kind;
+                if (!isMerge(commit.subject) and (kind == .tooling or kind == .other)) continue;
+                problem = "it has no Release-note-category trailer";
+            },
+        }
+        if (problem) |why| {
+            const subject = commit.subject[0..@min(commit.subject.len, 100)];
+            try warnings.append(a, try std.fmt.allocPrint(a, "WARNING release notes: commit {s} ({s}): {s}; its cleaned subject goes {s}", .{ short(commit.sha), subject, why, if (facts.prose == null) "under \"Other changes\"" else "in the merged lines" }));
+            const cleaned = try cleanSubject(a, commit.subject);
+            switch (cleaned.kind) {
+                .line, .refs_only => try fallback.append(a, cleaned.text),
+                .tooling, .other => {},
+            }
+        }
+    }
+    if (facts.prose) |text| {
+        try out.print(a, "{s}\n\n", .{std.mem.trim(u8, text, "\n")});
+        try issuesClosedBlock(a, &out, facts);
+        // The raw lines stay one click away.
+        var tooling: usize = 0;
+        var other: usize = 0;
+        var details: std.ArrayList(u8) = .empty;
+        for (facts.commits) |commit| {
+            const cleaned = try cleanSubject(a, commit.subject);
+            switch (cleaned.kind) {
+                .line, .refs_only => try details.print(a, "- {s}\n", .{cleaned.text}),
+                .tooling => tooling += 1,
+                .other => other += 1,
+            }
+        }
+        if (tooling > 0) try details.print(a, "- Tooling and tests: {d} {s}\n", .{ tooling, plural(tooling) });
+        if (other > 0) try details.print(a, "- Other: {d} {s}\n", .{ other, plural(other) });
+        if (facts.commits.len > 0) try out.print(a, "\n<details><summary>Merged changes ({d})</summary>\n\n{s}\n</details>\n", .{ facts.commits.len, details.items });
+        try fullDiff(a, &out, repo_slug, facts);
+        return .{ .text = try out.toOwnedSlice(a), .warnings = try warnings.toOwnedSlice(a) };
+    }
+
+    const categories = [_]Category{ .New, .Breaking, .Performance, .Correctness, .Fixes };
+    for (categories) |category| {
+        var entries: std.ArrayList(std.ArrayList(u8)) = .empty;
+        try entriesOf(a, notes.items, category, &entries);
+        if (entries.items.len == 0) continue;
+        try out.print(a, "### {s}\n", .{@tagName(category)});
+        for (entries.items) |entry| try out.appendSlice(a, entry.items);
+        try out.append(a, '\n');
+    }
+    if (fallback.items.len > 0) {
+        try out.appendSlice(a, "### Other changes\n");
+        for (fallback.items) |line| try out.print(a, "- {s}\n", .{line});
+        try out.append(a, '\n');
+    }
+    try issuesClosedBlock(a, &out, facts);
+    try fullDiff(a, &out, repo_slug, facts);
+    return .{ .text = try out.toOwnedSlice(a), .warnings = try warnings.toOwnedSlice(a) };
+}
+
+fn issuesClosedBlock(a: Allocator, out: *std.ArrayList(u8), facts: Facts) !void {
     try out.appendSlice(a, "### Issues closed\n");
     if (facts.issues_closed.len == 0) {
         try out.appendSlice(a, "None.\n");
@@ -631,23 +921,15 @@ pub fn section(a: Allocator, repo_slug: []const u8, facts: Facts) ![]u8 {
         }
         try out.appendSlice(a, "\n");
     }
-    // The raw lines stay one click away.
-    var tooling: usize = 0;
-    var other: usize = 0;
-    var details: std.ArrayList(u8) = .empty;
-    for (facts.commits) |commit| {
-        const cleaned = try cleanSubject(a, commit.subject);
-        switch (cleaned.kind) {
-            .line, .refs_only => try details.print(a, "- {s}\n", .{cleaned.text}),
-            .tooling => tooling += 1,
-            .other => other += 1,
-        }
-    }
-    if (tooling > 0) try details.print(a, "- Tooling and tests: {d} {s}\n", .{ tooling, plural(tooling) });
-    if (other > 0) try details.print(a, "- Other: {d} {s}\n", .{ other, plural(other) });
-    if (facts.commits.len > 0) try out.print(a, "\n<details><summary>Merged changes ({d})</summary>\n\n{s}\n</details>\n", .{ facts.commits.len, details.items });
+}
+
+fn fullDiff(a: Allocator, out: *std.ArrayList(u8), repo_slug: []const u8, facts: Facts) !void {
     try out.print(a, "\n**Full diff:** https://github.com/{s}/compare/{s}...{s}\n\n", .{ repo_slug, short(facts.prev_sha), short(facts.this_sha) });
-    return out.toOwnedSlice(a);
+}
+
+/// The section's text (`render` without its warnings).
+pub fn section(a: Allocator, repo_slug: []const u8, facts: Facts) ![]u8 {
+    return (try render(a, repo_slug, facts)).text;
 }
 
 /// The library release's one-line pointer to the program release's section.

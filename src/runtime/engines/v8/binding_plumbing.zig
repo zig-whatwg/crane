@@ -816,8 +816,15 @@ fn operationReceiver(self: *const Operation, info: *const v8.FunctionCallbackInf
     // on acts on that realm's own Window (design 2.3, the ruling).
     if (!self.global_interface) {
         // A node interface's receiver is unwrapped as a node wrapper
-        // (`thisNodeInstance`: Object::Unwrap, comptime per interface).
-        const found_instance = if (self.node_receiver) nodeReceiverInstance(info) else thisInstance(info);
+        // (`thisNodeInstance`: Object::Unwrap, comptime per interface). A
+        // node is never a Window: no name compare for it (lane qperf1,
+        // GitHub #551: 2% of a node method's call).
+        if (self.node_receiver) {
+            if (thisNodeInstance(info)) |found| {
+                if (!isPoisoned(@intFromPtr(found))) return @ptrCast(@alignCast(found));
+            }
+        }
+        const found_instance = thisInstance(info);
         if (found_instance) |found| {
             if (!isPoisoned(@intFromPtr(found))) {
                 const instance: *runtime.Instance = @ptrCast(@alignCast(found));
