@@ -28,6 +28,17 @@
 //! so no steady or peak figure is ever read in a launch that got one. Each
 //! of its collected figures' records says whether the notice was answered
 //! before it (`annotatePressure`).
+//!
+//! An `mcp` page (suite.zig `Page.mcp`, GitHub #557) is timed like any other,
+//! but each of its runs is an MCP tool called so many times on the page: the
+//! page posts a `mcp` mark (harness.js `perf.mcp`) and the runner answers it
+//! only after the calls, over the crane's Streamable HTTP MCP server
+//! (`McpLink`) - the path an agent's get_page_markdown takes, so the run's
+//! instructions are the tool's. A Crane build (`crane`) is launched with its
+//! MCP listener on and a bearer token of the runner's, made per launch from
+//! the operating system's entropy and handed over in CRANE_MCP_TOKEN: never
+//! on a command line, in a log or in the journal. Every other engine's
+//! workloads on such a page are recorded unsupported, without a launch.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,6 +54,7 @@ const engines = @import("engines.zig");
 const server_mod = @import("server.zig");
 const collector_mod = @import("collector.zig");
 const cdp = @import("cdp.zig");
+const mcp = @import("mcp.zig");
 const webdriver = @import("webdriver.zig");
 
 const Collector = collector_mod.Collector;
@@ -317,6 +329,11 @@ const Live = struct {
     launch_seq: u64 = 0,
     /// What the launch's `pressure` marks got (in its collector's arena).
     notices: Notices = .{},
+    /// The launch's MCP link for its `mcp` marks (an `mcp` page's Crane
+    /// build), or null, and how many marks are using it now (the launch's
+    /// end waits for none).
+    mcp: ?*McpLink = null,
+    mcp_users: u32 = 0,
 
     fn reading(self: *Live) proc.Reading {
         return self.readingOf(true, true);
@@ -372,6 +389,7 @@ const Live = struct {
         const t = mark.token;
         if (t.len <= self.token.len or !std.mem.startsWith(u8, t, self.token) or t[self.token.len] != '.') return;
         if (std.mem.eql(u8, mark.type, "pressure")) return self.onPressure(c, mark.workload);
+        if (std.mem.eql(u8, mark.type, "mcp")) return self.onMcp(c, mark);
         const r = self.reading();
         // A timed workload begins: each process's footprint high-water
         // interval starts again here, so the end mark reads this workload's
@@ -404,6 +422,35 @@ const Live = struct {
         self.notices.by_workload.put(c.arena, workload, notice) catch {};
         self.notices.last = notice;
         if (failure) |err| c.log.print(c.arena, "pressure: Memory.simulatePressureNotification after {s}'s collection failed: {t}\n", .{ workload, err }) catch {};
+    }
+
+    /// An `mcp` mark (tests/perf/harness.js `perf.mcp`, one run of an
+    /// `mcp` page's workload): the tool called `mark.ops` times over the
+    /// launch's MCP link before the mark is answered - the server answers it
+    /// when this returns. The calls are made outside the lock, as a
+    /// `pressure` mark's notice is; a failure is recorded under it, on the
+    /// workload (Collector.mcpFailed), for the launch it was made in. The
+    /// mark's strings are in the collector's arena, which outlives the
+    /// launch's marks. Called and returns with the lock held.
+    fn onMcp(self: *Live, c: *Collector, mark: collector_mod.Mark) void {
+        const seq = self.launch_seq;
+        const link = self.mcp orelse {
+            c.mcpFailed(mark.workload, "an mcp mark, but the launch has no MCP link (not an mcp page, or not a Crane build)") catch {};
+            return;
+        };
+        self.mcp_users += 1;
+        self.mutex.unlock(self.io);
+        const result = link.call(mark.tool, mark.arguments, mark.ops);
+        self.mutex.lockUncancelable(self.io);
+        self.mcp_users -= 1;
+        if (self.launch_seq != seq or self.collector != c) return;
+        result catch |err| {
+            const why = if (err == error.ToolFailed)
+                std.fmt.allocPrint(c.arena, "{s}: {t}: {s}", .{ mark.tool, err, link.detail() }) catch return
+            else
+                std.fmt.allocPrint(c.arena, "{s}: {t}", .{ mark.tool, err }) catch return;
+            c.mcpFailed(mark.workload, why) catch {};
+        };
     }
 
     fn sampler(self: *Live, every_ms: u32) void {
@@ -499,6 +546,92 @@ pub const PressureLink = struct {
         self.open.store(false, .release);
     }
 };
+
+/// An `mcp` page's link to a Crane build's MCP server (GitHub #557): the
+/// port the launch put its listener on and the bearer token the runner
+/// handed it in CRANE_MCP_TOKEN. Each call is one stateless request
+/// (mcp.zig); the calls of a mark come one after another, as the page posts
+/// them. The token is written nowhere but each request's Authorization
+/// header.
+pub const McpLink = struct {
+    io: Io,
+    gpa: Allocator,
+    port: u16,
+    token: mcp.Token,
+    mutex: Io.Mutex = .init,
+    next_id: u32 = 1,
+    /// A call has reached the listener: from then on a refused connection
+    /// is an error, not a listener still starting.
+    reached: bool = false,
+    /// The launch is ending: no call starts after it.
+    ending: std.atomic.Value(bool) = .init(false),
+    /// The start of the last tool error's text (a refused argument, a page
+    /// it could not reach), for the failure the runner records: what the
+    /// tool said, never the token.
+    detail_buf: [160]u8 = undefined,
+    detail_len: usize = 0,
+
+    /// Each call's answer must hold at least this much text: a page's tool
+    /// answer that is empty is no measurement of the tool.
+    pub const min_answer = 1;
+
+    pub const CallError = error{ LaunchEnding, EmptyAnswer, BadToolName, BadArguments, ToolFailed };
+
+    /// The last tool error's text, as `call` kept it.
+    pub fn detail(self: *const McpLink) []const u8 {
+        return self.detail_buf[0..self.detail_len];
+    }
+
+    /// `tool` called `count` times with `arguments` (a JSON object's text);
+    /// the error that ended them.
+    pub fn call(self: *McpLink, tool: []const u8, arguments: []const u8, count: u64) !void {
+        if (!mcp.isToolName(tool)) return error.BadToolName;
+        if (!isJsonObject(self.gpa, arguments)) return error.BadArguments;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        var done: u64 = 0;
+        var refused: u32 = 0;
+        while (done < count) {
+            if (self.ending.load(.acquire)) return error.LaunchEnding;
+            var arena: std.heap.ArenaAllocator = .init(self.gpa);
+            defer arena.deinit();
+            const id = self.next_id;
+            self.next_id +%= 1;
+            const answer = mcp.callTool(arena.allocator(), self.io, self.port, &self.token, id, tool, arguments) catch |err| {
+                // The crane starts its MCP listener before it opens the
+                // page (tools/crane.zig serveDaemon), so the first mark
+                // finds it listening; a few seconds of retries cover a
+                // loaded host, until the first call gets through.
+                if (!self.reached and err == error.ConnectionRefused and refused < 50) {
+                    refused += 1;
+                    Io.sleep(self.io, .fromMilliseconds(100), .awake) catch {};
+                    continue;
+                }
+                return err;
+            };
+            self.reached = true;
+            if (answer.tool_error) {
+                self.detail_len = @min(answer.text.len, self.detail_buf.len);
+                @memcpy(self.detail_buf[0..self.detail_len], answer.text[0..self.detail_len]);
+                return error.ToolFailed;
+            }
+            if (answer.text.len < min_answer) return error.EmptyAnswer;
+            done += 1;
+        }
+    }
+
+    /// The launch's end, before its processes end: no call starts after
+    /// it, and one in progress ends with the crane's connection.
+    pub fn beginStop(self: *McpLink) void {
+        self.ending.store(true, .release);
+    }
+};
+
+fn isJsonObject(gpa: Allocator, text: []const u8) bool {
+    const parsed = std.json.parseFromSlice(std.json.Value, gpa, text, .{}) catch return false;
+    defer parsed.deinit();
+    return parsed.value == .object;
+}
 
 /// One engine process the runner started.
 const Process = struct {
@@ -762,6 +895,14 @@ pub const Runner = struct {
         var log_file = try self.out.createFile(self.io, try std.fmt.allocPrint(arena, "logs/{s}.{d}.{d}.log", .{ label, page_index, run_index }), .{});
         defer log_file.close(self.io);
 
+        // An `mcp` page drives the engine's MCP server, which only a Crane
+        // build serves: every other engine's workloads are unsupported, and
+        // it is not launched.
+        if (page.mcp and !engines.mcpServes(pin)) {
+            for (page.workloads) |w| collector.failed.put(collector.arena, w, .{ .message = "an mcp page: only a Crane build serves the MCP its workloads call (GitHub #557)", .unsupported = true }) catch {};
+            try self.writeRecords(try collector.finish(.done));
+            return .other;
+        }
         if (pin.name == .safari and n_instances > 1) {
             collector.failed.put(collector.arena, page.workloads[0], .{ .message = "safaridriver allows one session at a time: no second instance", .unsupported = true }) catch {};
             try self.writeRecords(try collector.finish(.done));
@@ -790,6 +931,14 @@ pub const Runner = struct {
         // no collected reading).
         const remote_debugging = remoteDebugging(self.config, pin);
         var pressure_link: PressureLink = .{ .io = self.io, .gpa = self.gpa, .port = 0 };
+        // An `mcp` page's link: its port and the bearer token handed to the
+        // crane in its environment, a new one per launch.
+        var mcp_link: McpLink = .{ .io = self.io, .gpa = self.gpa, .port = 0, .token = undefined };
+        if (page.mcp) {
+            mcp_link.port = try freePort(self.io);
+            mcp_link.token = try mcp.newToken(self.io);
+        }
+        defer std.crypto.secureZero(u8, &mcp_link.token);
 
         // The launch is live from here: marks and samples reach the collector.
         {
@@ -802,6 +951,7 @@ pub const Runner = struct {
             self.live.launch_seq += 1;
             self.live.notices = .{};
             self.live.pressure = null;
+            self.live.mcp = if (page.mcp) &mcp_link else null;
         }
         self.live.sampling.store(true, .release);
         const sampler = try std.Thread.spawn(.{}, Live.sampler, .{ &self.live, self.config.sample_ms });
@@ -816,19 +966,21 @@ pub const Runner = struct {
             self.live.collector = null;
             self.live.selector_count = 0;
             self.live.pressure = null;
+            self.live.mcp = null;
             self.live.mutex.unlock(self.io);
             // The protocol sessions first (Safari closes its window), then
             // the processes, then the driver threads (whose reads the ended
             // processes have closed).
             for (&drivers) |*d| if (d.*) |*dr| dr.beginStop();
             pressure_link.beginStop();
+            mcp_link.beginStop();
             for (processes[0..started]) |*p| p.end();
             for (&drivers) |*d| if (d.*) |*dr| dr.join();
             // A mark still using the link has returned (the shutdown above);
             // then it is closed, before this frame - the link's - ends.
             while (true) {
                 self.live.mutex.lockUncancelable(self.io);
-                const users = self.live.pressure_users;
+                const users = self.live.pressure_users + self.live.mcp_users;
                 self.live.mutex.unlock(self.io);
                 if (users == 0) break;
                 Io.sleep(self.io, .fromMilliseconds(5), .awake) catch {};
@@ -886,6 +1038,7 @@ pub const Runner = struct {
             const l = try engines.launchWith(arena, launched, url, profile, protocol_port, .{
                 .collect = page.kind == .retained or (self.config.collected and page.kind == .timed),
                 .remote_debugging = remote_debugging,
+                .mcp_port = if (k == 0) mcp_link.port else 0,
             });
             if (remote_debugging and k == 0) {
                 pressure_link.port = protocol_port;
@@ -897,6 +1050,10 @@ pub const Runner = struct {
 
             var env = try self.config.environ.clone(arena);
             for (l.env) |kv| try env.put(kv[0], kv[1]);
+            // The MCP listener's bearer token, in the environment alone: the
+            // crane then prints only where it came from ("MCP bearer token:
+            // from CRANE_MCP_TOKEN"), so it reaches no log.
+            if (k == 0 and mcp_link.port != 0) try env.put(mcp.token_variable, &mcp_link.token);
 
             processes[started] = .{ .child = undefined, .pid = 0, .io = self.io };
             const launched_abs = proc.absoluteNow();
@@ -1947,6 +2104,7 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} },
         .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} },
         .{ .page = "memory/instance.html", .kind = .instances, .instances = 4, .settle_ms = 3000, .workloads = &.{"memory.instances"} },
+        .{ .page = "workloads/dump.html", .kind = .timed, .mcp = true, .workloads = &.{"dump.markdown-docs"} },
     };
     for (pages, 0..) |page, page_index| for ([_]Pass{ .default, .memory, .pressure }) |pass| for (0..3) |run| for (0..2) |instance| {
         var names: [2]LaunchNames = undefined;
@@ -1957,7 +2115,9 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
             urls[i] = try passUrl(a, 8123, page, names[i].instance_token, 10, 3, 200, 500, pass);
             var launched = pin;
             launched.binary = names[i].binary;
-            launches[i] = try engines.launchWith(a, launched, urls[i], names[i].profile, 0, .{ .remote_debugging = pass == .pressure });
+            // An mcp page's listener, on each launch's own port (a free one).
+            const mcp_port: u16 = if (page.mcp) @intCast(9444 + 1000 * i) else 0;
+            launches[i] = try engines.launchWith(a, launched, urls[i], names[i].profile, 0, .{ .remote_debugging = pass == .pressure, .mcp_port = mcp_port });
             // The role's name is nowhere the engine can read it.
             try testing.expect(std.mem.indexOf(u8, urls[i], "crane") == null);
             try testing.expect(std.mem.indexOf(u8, names[i].profile, "crane") == null);
@@ -1965,7 +2125,7 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         try testing.expectEqual(urls[0].len, urls[1].len);
         try testing.expectEqual(names[0].profile.len, names[1].profile.len);
         try testing.expectEqual(launches[0].argv.len, launches[1].argv.len);
-        for (launches[0].argv, launches[1].argv) |x, y| if (!std.mem.startsWith(u8, x, "--remote-debugging-port=")) try testing.expectEqual(x.len, y.len);
+        for (launches[0].argv, launches[1].argv) |x, y| if (!std.mem.startsWith(u8, x, "--remote-debugging-port=") and !std.mem.startsWith(u8, x, "--mcp-port=")) try testing.expectEqual(x.len, y.len);
         try testing.expectEqual(launches[0].cwd.?.len, launches[1].cwd.?.len);
         try testing.expectEqual(launches[0].env.len, launches[1].env.len);
     };
@@ -2043,4 +2203,29 @@ test "--skip: an engine left out of a page by name; its workloads there recorded
         try testing.expectEqual(@as(u32, 2), r.run);
         try journal.validate(r);
     }
+}
+
+test "an mcp link refuses a tool name that is not one and arguments that are no JSON object, before any request" {
+    var link: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = 1, .token = @splat('a') };
+    try testing.expectError(error.BadToolName, link.call("get_page_markdown\r\nX: y", "{}", 1));
+    try testing.expectError(error.BadArguments, link.call("get_page_markdown", "[1]", 1));
+    try testing.expectError(error.BadArguments, link.call("get_page_markdown", "{", 1));
+    // A launch that is ending starts no call.
+    link.beginStop();
+    try testing.expectError(error.LaunchEnding, link.call("get_page_markdown", "{}", 1));
+    // Zero calls is nothing to do.
+    var idle: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = 1, .token = @splat('a') };
+    try idle.call("get_page_markdown", "{}", 0);
+}
+
+test "an mcp link whose listener went away fails at once once it was reached; the error names the tool, never the token" {
+    const port = try freePort(testing.io);
+    var link: McpLink = .{ .io = testing.io, .gpa = testing.allocator, .port = port, .token = @splat('t'), .reached = true };
+    const err = link.call("get_page_markdown", "{}", 3);
+    try testing.expectError(error.ConnectionRefused, err);
+    // What the runner records for it (Live.onMcp).
+    const why = try std.fmt.allocPrint(testing.allocator, "{s}: {t}", .{ "get_page_markdown", error.ConnectionRefused });
+    defer testing.allocator.free(why);
+    try testing.expectEqualStrings("get_page_markdown: ConnectionRefused", why);
+    try testing.expect(std.mem.indexOf(u8, why, &link.token) == null);
 }
