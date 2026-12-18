@@ -4675,6 +4675,40 @@ pub extern fn v8_RegExpCreateCheck(isolate: *Isolate, matcher: ?*PatternMatcher,
 pub extern fn v8_RegExpBuiltinExecCaptures(isolate: *Isolate, matcher: ?*PatternMatcher, pattern: [*]const u16, pattern_len: c_int, ignore_case: bool, input: [*]const u16, input_len: c_int, out: *?[*]u8, out_len: *usize) c_int;
 // ---- end lane: regexop ----
 
+// ---- lane: orb1 ----
+/// engine.parseTextAsScript: ECMAScript ParseText(`source`, Script), the
+/// source `source_len` bytes of UTF-8 (WTF-8), in `matcher`'s utility context
+/// (a new context for the call when null). 1 a Parse Node; 0 a list of errors
+/// (a SyntaxError, discarded); -2 no context or string could be made; -3 the
+/// isolate is terminating. A native step.
+pub extern fn v8_ParseTextAsScript(isolate: *Isolate, matcher: ?*PatternMatcher, source: [*]const u8, source_len: c_int) c_int;
+
+/// engine.scriptStream*: one streaming parse (v8_wrapper.cpp
+/// CraneScriptStream), OWNED: v8_ScriptStream_Delete, once its parse stopped
+/// and its thread is joined - or it never ran.
+pub const ScriptStream = opaque {};
+/// A streaming parse in `isolate` (entered). `status`: 1 made; -1 busy (the
+/// process's four slots are held); -2 out of memory.
+pub extern fn v8_ScriptStream_New(isolate: *Isolate, status: *c_int) ?*ScriptStream;
+/// The parse, start to stop, on its own thread - never the agent's.
+pub extern fn v8_ScriptStream_Run(stream: *ScriptStream) void;
+/// More text, copied. 1 queued (or dropped: the input ended); -2 out of memory.
+pub extern fn v8_ScriptStream_Push(stream: *ScriptStream, data: [*]const u8, len: usize) c_int;
+/// The input's end after what was queued; `drop_queued`: at once, the text V8
+/// has not taken dropped (a cancel).
+pub extern fn v8_ScriptStream_EndInput(stream: *ScriptStream, drop_queued: bool) void;
+/// 0 parsing; 1 rejected; 2 ended.
+pub extern fn v8_ScriptStream_State(stream: *ScriptStream) c_int;
+/// Whether the parse stopped, waiting up to `ms` for it.
+pub extern fn v8_ScriptStream_WaitReturned(stream: *ScriptStream, ms: u32) bool;
+/// Once ended: 1 a Script; 0 a list of errors; -2 no context or string; -3
+/// the isolate is terminating. A native step.
+pub extern fn v8_ScriptStream_Finish(isolate: *Isolate, matcher: ?*PatternMatcher, stream: *ScriptStream, source: [*]const u8, source_len: c_int) c_int;
+pub extern fn v8_ScriptStream_Delete(stream: *ScriptStream) void;
+/// The process's slots held (tests).
+pub extern fn v8_ScriptStream_SlotsInUse() c_int;
+// ---- end lane: orb1 ----
+
 // ---- lane: wasmweb1 (WebAssembly Web API 2: compileStreaming, instantiateStreaming) ----
 
 /// One compilation V8 handed the embedder (v8_wrapper.cpp
@@ -4847,3 +4881,37 @@ pub extern fn v8_ObservableArrayDescriptor_Size() usize;
 /// is set.
 pub extern fn v8_ObservableArray_DefineProperty(info: *const FunctionCallbackInfo, key_kind: c_int, own_fields: bool, out: *ObservableArrayDescriptor) c_int;
 // ---- end lane: oarray2 ----
+
+// ---- lane: docfast1 ----
+// Cached Window accessors and Document named shadows (GitHub #556, #559;
+// v8_wrapper.cpp's lane docfast1 block).
+
+/// v8_Object_SetAccessorPropertyChecked with a getter V8 never calls for a
+/// property read (FunctionTemplate::NewWithCache): the holder's private
+/// `cache_key` answers it, and must be set before any script runs.
+pub extern fn v8_Object_SetCachedAccessorPropertyChecked(
+    object: *Object,
+    context: *Context,
+    name: *String,
+    getter: FunctionCallback,
+    setter: ?FunctionCallback,
+    getter_accepts_any_receiver: bool,
+    setter_accepts_any_receiver: bool,
+    attributes: c_int,
+    cache_key: [*]const u8,
+    cache_key_len: c_int,
+) bool;
+/// Whether `context`'s global proxy is attached to `context`'s own global
+/// object: false once a navigation handed it on, or detached it.
+pub extern fn v8_Context_GlobalIsAttached(context: *Context) bool;
+/// The private `key` of `context`'s global object set to `value` (BORROWED),
+/// or to undefined for null: what a cached Window accessor answers. 1 set; 0
+/// nothing set, the global proxy not being attached to `context`'s global
+/// (v8_Context_GlobalIsAttached); -1 failed.
+pub extern fn v8_Context_SetGlobalPrivate(context: *Context, key: [*]const u8, key_len: c_int, value: ?*Value) c_int;
+/// `wrapper`'s own named shadow `name` (ASCII) made to agree with `present`:
+/// 1 changed, 0 nothing to do, -1 failed.
+pub extern fn v8_Object_SyncNamedShadow(wrapper: *Object, name: [*]const u8, name_len: c_int, present: bool, getter: AccessorNameGetterCallback) c_int;
+/// A stale named shadow's read: the holder's prototype chain's value of `name`.
+pub extern fn v8_PropertyCallbackInfo_ReturnPrototypeChainValue(info: *const PropertyCallbackInfo, name: [*]const u8, name_len: c_int) void;
+// ---- end lane: docfast1 ----

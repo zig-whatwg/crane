@@ -34,8 +34,10 @@ const NetworkRequest = network.NetworkRequest;
 const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const BodyPipe = @import("../internal/body_pipe.zig").BodyPipe;
+const Body = @import("../internal/body.zig").Body;
 const main_fetch = @import("main_fetch.zig");
 const http_fetch = @import("http_fetch.zig");
+const orb = @import("orb.zig");
 const scheme_fetch = @import("scheme_fetch.zig");
 const service_worker_fetch = @import("../internal/service_worker_fetch.zig");
 const document_resources = @import("../internal/document_resources.zig");
@@ -100,6 +102,11 @@ pub const FetchOptions = struct {
     /// may hold it (devtools worker_fetch_observer.zig; lane cdpworker1
     /// F3c2a). Null: the Browser's observer alone, on its own thread.
     agent_observer: ?*const ?network.observer.Observer = null,
+    /// The agent's engine's ParseText(sourceText, Script), for HTTP fetch
+    /// step 4.4's opaque-response-safelist check (orb.zig): a blocking
+    /// fetch's agent's (a worker's importScripts). Null: none - the check's
+    /// fallback.
+    script_parser: ?orb.ScriptParser = null,
 };
 
 pub const FetchJob = struct {
@@ -181,6 +188,34 @@ pub const FetchJob = struct {
     cache_wait_progress_ms: ?i64 = null,
     /// A bound passed: the job asks the network from here, waiting no more.
     cache_wait_given_up: bool = false,
+    /// The agent's engine's ParseText(sourceText, Script), for HTTP fetch
+    /// step 4.4's opaque-response-safelist check (orb.ScriptParser):
+    /// AsyncFetch gives its AgentFetches' (AgentFetches.script_parser), a
+    /// blocking fetch its caller's (FetchOptions.script_parser). Null: none,
+    /// the check's fallback.
+    script_parser: ?orb.ScriptParser = null,
+    /// HTTP fetch step 4.4's response, while the opaque-response-safelist
+    /// check waits for its body still arriving (the `.opaque_response`
+    /// step), and what it waits for: `.first_bytes` or `.whole_body`. OWNED.
+    orb_response: ?*InternalResponse = null,
+    orb_need: orb.Next = .first_bytes,
+    /// The first bytes' answer, when the bytes so far settled every
+    /// signature before orb.first_bytes_limit of them came
+    /// (orb.checkFirstBytesPrefix), and how many bytes that check last saw.
+    orb_prefix_answer: ?orb.Next = null,
+    orb_prefix_seen: usize = 0,
+    /// The check's step 15 (orb.WholeBody): the body taken from the
+    /// response's pipe as it arrives, so the transfer never waits on a
+    /// reader that does not read (body_pipe.zig's high-water mark), decoded
+    /// and parsed as it comes; past orb.whole_body_cap, blocked unread.
+    orb_whole: ?orb.WholeBody = null,
+    /// The check ran out of memory while the driver asked: its resume says so.
+    orb_out_of_memory: bool = false,
+    /// The HTTP cache's store of the response step 4.4 decides about, held
+    /// until its answer (cache/transaction.zig `AfterNetwork.hold`; [ruling
+    /// orb1-3]): committed when the check let it through, dropped when it
+    /// blocked it or the job went first.
+    held_store: ?cache_transaction.Transaction = null,
     /// Set once the job is `.done`.
     response: ?*InternalResponse = null,
     /// Main fetch step 23's response, owned until its full body is checked.
@@ -292,6 +327,12 @@ pub const FetchJob = struct {
         /// Main fetch step 23 needs the whole response body. Resume with
         /// resumeBody once its pipe has ended (finished or failed).
         body,
+        /// HTTP fetch step 4.4: the opaque-response-safelist check reads the
+        /// response's body still arriving - its first 8096 bytes, or for its
+        /// step 15 all of it (orb.zig). Ask `opaqueResponseReady` - which
+        /// takes what step 15 reads as it comes - and resume with
+        /// `resumeOpaqueResponse` once it is.
+        opaque_response,
         /// HTTP fetch step 4 sends a request whose stream body is still
         /// arriving through its pipe (fetch()'s body handed on as it came,
         /// for a service worker that then fell back - or never handled it).
@@ -426,6 +467,7 @@ pub const FetchJob = struct {
             .controller = controller,
             .params = undefined,
             .agent_observer = options.agent_observer,
+            .script_parser = options.script_parser,
         };
         self.params = FetchParams.init(allocator, request, controller, &self.timing_info) catch {
             self.timing_info.deinit();
@@ -450,6 +492,12 @@ pub const FetchJob = struct {
         if (self.early_answer) |a| a.deinit(allocator);
         if (self.network_request) |request| http_fetch.freeNetworkRequest(allocator, request);
         if (self.cache_transaction) |*transaction| transaction.deinit();
+        // The opaque-response-safelist check never answered: its response
+        // is not stored, and its body goes - stopping its transfer.
+        self.releaseHeldStore(false);
+        if (self.orb_response) |response| response.deinit();
+        // Its parse, if one runs, is released (engine.scriptStreamRelease).
+        if (self.orb_whole) |*whole| whole.deinit();
         // Waiting for another fetch's response: the hold goes, the writer
         // is untouched.
         if (self.cache_wait) |record| record.release();
@@ -858,7 +906,7 @@ pub const FetchJob = struct {
         const response = http_fetch.httpNetworkFetchFinish(allocator, self.params, &network_response, self.network_start_time, null) catch |err| {
             return self.httpFetchFailed(err);
         };
-        return self.httpNetworkOrCacheFetchReturned(try self.cacheAfterNetwork(if (transaction) |*t| t else null, &request, response));
+        return self.httpNetworkOrCacheFetchReturned(try self.cacheAfterNetwork(&transaction, &request, response));
     }
 
     /// Carry on from the network's answer to the request the last `.network`
@@ -889,18 +937,37 @@ pub const FetchJob = struct {
         const response = http_fetch.httpNetworkFetchFinish(allocator, self.params, &network_response, self.network_start_time, body) catch |err| {
             return self.httpFetchFailed(err);
         };
-        return self.httpNetworkOrCacheFetchReturned(try self.cacheAfterNetwork(if (transaction) |*t| t else null, &request, response));
+        return self.httpNetworkOrCacheFetchReturned(try self.cacheAfterNetwork(&transaction, &request, response));
     }
 
     /// HTTP-network-or-cache fetch steps 11.3-11.5 for `response`,
     /// forwardResponse to `sent`: invalidation, a 304's stored response, the
-    /// store - `response` itself without a transaction.
-    fn cacheAfterNetwork(self: *FetchJob, transaction: ?*cache_transaction.Transaction, sent: *const NetworkRequest, response: *InternalResponse) FetchError!*InternalResponse {
-        const t = transaction orelse return response;
-        return t.afterNetwork(self.allocator, self.request, .{ .added = sent.headers }, response, cache_transaction.clockNow()) catch {
+    /// store - `response` itself without a transaction. The store of a
+    /// response HTTP fetch step 4.4 may block is held for its answer: the
+    /// transaction moves to the job (`held_store`), out of `transaction`.
+    fn cacheAfterNetwork(self: *FetchJob, transaction: *?cache_transaction.Transaction, sent: *const NetworkRequest, response: *InternalResponse) FetchError!*InternalResponse {
+        const t = if (transaction.*) |*t| t else return response;
+        const handed = t.afterNetworkWith(self.allocator, self.request, .{ .added = sent.headers }, response, cache_transaction.clockNow(), .{
+            .hold = http_fetch.safelistCheckMayApply(self.request),
+        }) catch {
             response.deinit();
             return FetchError.OutOfMemory;
         };
+        if (t.isHolding()) {
+            self.releaseHeldStore(true);
+            self.held_store = t.*;
+            transaction.* = null;
+        }
+        return handed;
+    }
+
+    /// The held store's answer: published (`keep`) or dropped. Nothing held:
+    /// nothing to do.
+    fn releaseHeldStore(self: *FetchJob, keep: bool) void {
+        var held = self.held_store orelse return;
+        self.held_store = null;
+        if (keep) held.commit();
+        held.deinit();
     }
 
     /// The result, once the job is `.done`. Called once.
@@ -1459,6 +1526,9 @@ pub const FetchJob = struct {
 
     /// HTTP fetch, from what the end of HTTP-network-or-cache fetch decided.
     fn networkOrCacheFinished(self: *FetchJob, finished: http_fetch.HttpNetworkFinish) FetchError!Step {
+        // A response HTTP fetch step 4.4 will not see - a challenge prompted
+        // for, a request sent again - is stored as it would have been.
+        if (finished != .response) self.releaseHeldStore(true);
         const response = switch (finished) {
             .response => |r| r,
             .prompt => |prompt| {
@@ -1511,9 +1581,204 @@ pub const FetchJob = struct {
         if (isRedirectStatus(response.status) and self.request.redirect_mode == .follow) {
             if (self.observer()) |o| if (o.redirect_received) |on_redirect| on_redirect(o.context, self.request, response);
         }
-        const next = http_fetch.httpFetchFinish(self.allocator, self.params, .{}, response) catch |err| {
+        // Step 4.4: the opaque-response-safelist check - which may read the
+        // body still arriving first (`.opaque_response`).
+        const check = http_fetch.safelistCheckFor(self.allocator, self.request, response, self.script_parser) catch |err| {
+            response.deinit();
+            self.releaseHeldStore(false);
             return self.httpFetchFailed(err);
         };
+        switch (check) {
+            .allowed, .blocked => return self.safelistAnswered(response, check == .allowed),
+            .first_bytes, .whole_body => {
+                // A request with integrity metadata gets a network error for
+                // an opaque response at main fetch step 23 whatever the
+                // check answers - its body cannot be checked for integrity
+                // - so waiting for that body would only delay it: answered
+                // as blocked now. The same outcome either way (a network
+                // error, nothing stored), and the transfer stops at the
+                // headers, as it did before the check existed.
+                if (self.request.integrity_metadata.len != 0) return self.safelistAnswered(response, false);
+                self.orb_response = response;
+                self.orb_need = .first_bytes;
+                if (check == .whole_body) self.beginWholeBody(response) catch {
+                    self.orb_response = null;
+                    response.deinit();
+                    self.releaseHeldStore(false);
+                    return FetchError.OutOfMemory;
+                };
+                return .opaque_response;
+            },
+        }
+    }
+
+    /// The `.opaque_response` step: whether the check can go on. For its
+    /// first bytes: the body ended or brought orb.first_bytes_limit bytes, or
+    /// the bytes so far settle every signature (orb.checkFirstBytesPrefix) -
+    /// step 15 then starts here, with no turn of the driver's own. For step
+    /// 15: its answer is known (orb.WholeBody: the body taken from the pipe
+    /// as it comes, and parsed as it comes when the engine streams). A body
+    /// that trickles forever is answered as soon as its bytes allow
+    /// ([rulings orb1-17, orb1-18]; web-platform-tests/wpt#66863). The driver
+    /// asks once a turn.
+    pub fn opaqueResponseReady(self: *FetchJob) bool {
+        const response = self.orb_response orelse return true;
+        if (self.orb_need == .first_bytes) {
+            const pipe = arrivingPipe(response) orelse return true;
+            if (pipe.state != .open or pipe.buffered.items.len >= orb.first_bytes_limit) return true;
+            const have = pipe.buffered.items;
+            if (have.len == self.orb_prefix_seen) return false;
+            self.orb_prefix_seen = have.len;
+            const said = orb.checkFirstBytesPrefix(self.allocator, self.request, response, have) catch return self.orbOutOfMemory();
+            const next = said orelse return false;
+            if (next != .whole_body and next != .first_bytes) {
+                self.orb_prefix_answer = next;
+                return true;
+            }
+            self.beginWholeBody(response) catch return self.orbOutOfMemory();
+        }
+        return self.wholeBodyReady(arrivingPipe(response));
+    }
+
+    fn orbOutOfMemory(self: *FetchJob) bool {
+        self.orb_out_of_memory = true;
+        return true;
+    }
+
+    /// Step 15 from here: its body is read from the pipe's first byte - or,
+    /// for a body that is all there, at once.
+    fn beginWholeBody(self: *FetchJob, response: *const InternalResponse) Allocator.Error!void {
+        var whole = try orb.WholeBody.init(self.allocator, self.request, response, self.script_parser);
+        errdefer whole.deinit();
+        if (arrivingPipe(response) == null) {
+            if (response.body) |b| try whole.feed(b.getBytes());
+            try whole.endOfBody();
+        }
+        self.orb_whole = whole;
+        self.orb_need = .whole_body;
+    }
+
+    /// Step 15's wait: the pipe's bytes taken into the check, and whether
+    /// its answer is known.
+    fn wholeBodyReady(self: *FetchJob, arriving: ?*BodyPipe) bool {
+        const whole = if (self.orb_whole) |*w| w else return true;
+        if (arriving) |pipe| {
+            if (pipe.hasBytes()) {
+                const bytes = pipe.take() catch return self.orbOutOfMemory();
+                defer self.allocator.free(bytes);
+                whole.feed(bytes) catch return self.orbOutOfMemory();
+            }
+            switch (pipe.state) {
+                .open => {},
+                .closed => whole.endOfBody() catch return self.orbOutOfMemory(),
+                .errored => whole.failed(),
+            }
+        }
+        return (whole.answer() catch return self.orbOutOfMemory()) != null;
+    }
+
+    /// Carry on from the `.opaque_response` step: the check's next phase
+    /// with what the body brought - its answer, or `.opaque_response` again
+    /// for the whole body (step 15).
+    pub fn resumeOpaqueResponse(self: *FetchJob) FetchError!Step {
+        const allocator = self.allocator;
+        const response = self.orb_response orelse return FetchError.NetworkError; // nothing waited
+        self.orb_response = null;
+        if (self.orb_out_of_memory) return self.orbFailed(response);
+        const pipe = arrivingPipe(response);
+        switch (self.orb_need) {
+            .first_bytes => {
+                // "Obtain a copy of the first bytes of response": the
+                // response's own reader has taken nothing yet, so its pipe
+                // holds every byte from the first - a clone's view, read
+                // without disturbing it. A body that failed before
+                // orb.first_bytes_limit bytes is failure; one that ended,
+                // what it brought. The bytes so far may have answered
+                // already (`opaqueResponseReady`).
+                const next = if (self.orb_prefix_answer) |known| known else blk: {
+                    const bytes: ?[]const u8 = if (pipe) |p| have: {
+                        const have = p.buffered.items;
+                        if (have.len >= orb.first_bytes_limit) break :have have[0..orb.first_bytes_limit];
+                        break :have if (p.state == .errored) null else have;
+                    } else if (response.body) |b| b.getBytes()[0..@min(b.getBytes().len, orb.first_bytes_limit)] else "";
+                    break :blk orb.checkFirstBytes(allocator, self.request, response, bytes) catch return self.orbFailed(response);
+                };
+                self.orb_prefix_answer = null;
+                switch (next) {
+                    .allowed, .blocked => return self.safelistAnswered(response, next == .allowed),
+                    .first_bytes, .whole_body => {
+                        // Step 15: the whole body, taken from here on.
+                        self.orb_response = response;
+                        self.beginWholeBody(response) catch {
+                            self.orb_response = null;
+                            return self.orbFailed(response);
+                        };
+                        if (self.opaqueResponseReady()) return self.resumeOpaqueResponse();
+                        return .opaque_response;
+                    },
+                }
+            },
+            .allowed, .blocked, .whole_body => {
+                const whole = if (self.orb_whole) |*w| w else {
+                    // A body that came whole: checked at once.
+                    const body: []const u8 = if (response.body) |b| b.getBytes() else "";
+                    const allowed = orb.checkWholeBody(allocator, self.request, response, if (body.len > orb.whole_body_cap) null else body, self.script_parser) catch return self.orbFailed(response);
+                    return self.safelistAnswered(response, allowed);
+                };
+                const allowed = (whole.answer() catch return self.orbFailed(response)) orelse {
+                    // Asked before its answer: it waits on.
+                    self.orb_response = response;
+                    return .opaque_response;
+                };
+                // Step 15's steps 1-5: the response's body is the bytes it
+                // brought ("set response's body to the body of the result of
+                // safely extracting bytes") - all of them, as an allowed
+                // answer comes only at the body's end.
+                if (allowed and pipe != null) {
+                    const whole_body = Body.fromBytes(allocator, whole.bytes()) catch return self.orbFailed(response);
+                    if (response.body) |old| old.deinit();
+                    response.body = whole_body;
+                }
+                whole.deinit();
+                self.orb_whole = null;
+                return self.safelistAnswered(response, allowed);
+            },
+        }
+    }
+
+    /// The check could not finish (out of memory): `response` goes, nothing
+    /// is stored, and the fetch fails.
+    fn orbFailed(self: *FetchJob, response: *InternalResponse) FetchError!Step {
+        response.deinit();
+        if (self.orb_whole) |*whole| whole.deinit();
+        self.orb_whole = null;
+        self.releaseHeldStore(false);
+        return FetchError.OutOfMemory;
+    }
+
+    /// The pipe `response`'s body arrives through, if any.
+    fn arrivingPipe(response: *const InternalResponse) ?*BodyPipe {
+        const body = response.body orelse return null;
+        return body.pipe;
+    }
+
+    /// HTTP fetch from step 4.4's answer for `response` (taken): the held
+    /// store committed and the rest of HTTP fetch (steps 4.5-6), or dropped
+    /// and the response blocked (http_fetch.safelistBlocked).
+    fn safelistAnswered(self: *FetchJob, response: *InternalResponse, allowed: bool) FetchError!Step {
+        self.releaseHeldStore(allowed);
+        const next = (if (allowed)
+            http_fetch.httpFetchFinish(self.allocator, self.params, .{}, response)
+        else
+            http_fetch.safelistBlocked(self.allocator, self.params, response)) catch |err| {
+            return self.httpFetchFailed(err);
+        };
+        return self.httpFetchReturned(next);
+    }
+
+    /// HTTP fetch's response, a redirect to follow, or a navigation's manual
+    /// redirect.
+    fn httpFetchReturned(self: *FetchJob, next: http_fetch.HttpFetchNext) FetchError!Step {
         switch (next) {
             .response => |r| return self.mainFetchFetched(r),
             .manual_redirect => |r| return self.manualRedirect(r),

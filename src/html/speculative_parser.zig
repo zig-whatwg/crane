@@ -117,6 +117,10 @@ pub const Found = struct {
     /// A classic script with an async or defer attribute (Blink's preload
     /// scanner's kLazyLoad, fetch.internal.load_priority).
     async_or_defer: bool = false,
+    /// A classic script's charset attribute (prepare step 23's encoding
+    /// label), or null: what its request's no-cors JavaScript fallback
+    /// encoding comes from, as the element's own request's does.
+    charset: ?[]const u8 = null,
 };
 
 /// Where the scanner reports what it found.
@@ -483,6 +487,7 @@ pub const Scanner = struct {
         f.nonce = nonceOf(tag, true);
         f.fetch_priority = priority(attr(tag, "fetchpriority"));
         f.initiator_type = .script;
+        if (!module) f.charset = attr(tag, "charset");
         const deferred = attr(tag, "async") != null or attr(tag, "defer") != null;
         f.async_or_defer = !module and deferred;
         // Blink CreatePreloadRequest: a module, async or defer script blocks

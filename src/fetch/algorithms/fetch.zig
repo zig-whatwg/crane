@@ -61,6 +61,10 @@ pub fn fetch(
         // can_wait_for_http_cache) - this thread may be the one bringing
         // it - so the network, should it come.
         .http_cache => step = try job.abandonHttpCache(),
+        // HTTP fetch step 4.4 reading a body still arriving: never here,
+        // where every response comes with its body whole (`resumeNetwork`),
+        // and the check runs through at once.
+        .opaque_response => step = try job.resumeOpaqueResponse(),
         .done => return job.takeResult(),
         .network => |needed| step = try job.resumeNetwork(sendObserved(allocator, job, needed)),
         // HTTP-network-or-cache fetch's prompt: the Browser's fetch observer

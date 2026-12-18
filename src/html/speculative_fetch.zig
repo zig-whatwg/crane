@@ -48,6 +48,7 @@ const fetch = @import("fetch");
 const csp = @import("csp");
 const speculative_parser = @import("speculative_parser.zig");
 const script_request = @import("script_request.zig");
+const script_encodings = @import("html_core").parser.encoding_sniffing;
 const AsyncFetch = fetch.algorithms.AsyncFetch;
 const Scanner = speculative_parser.Scanner;
 const Found = speculative_parser.Found;
@@ -200,6 +201,14 @@ pub const Speculation = struct {
         var request_owned = true;
         defer if (request_owned) request.deinit();
         try buildRequest(request, found);
+        // whatwg/html#12914: a classic script's request carries prepare step
+        // 23's encoding as its no-cors JavaScript fallback encoding - what
+        // Fetch's opaque-response-safelist check decodes a body naming none
+        // with - as the element's own request does (script_execution.zig).
+        // The element consumes this response: decoded otherwise, a
+        // cross-origin script in a legacy encoding would be blocked here and
+        // run when fetched by the element.
+        if (found.kind == .classic_script) request.no_cors_javascript_fallback_encoding = classicScriptEncoding(found.charset, document);
         try script_request.populateRequestFromClient(request, document.ctx);
         // The element's own fetch reports what it violates.
         request.csp_violation_reporter = null;
@@ -301,6 +310,16 @@ fn buildRequest(request: *fetch.internal.InternalRequest, found: *const Found) !
             request.render_blocking = found.render_blocking;
         },
     }
+}
+
+/// HTML "prepare the script element" step 23's encoding, from the scanned
+/// charset attribute: its encoding, else the document's (as
+/// script_execution.zig's classicScriptEncoding reads it).
+fn classicScriptEncoding(charset: ?[]const u8, document: *runtime.Instance) script_encodings.Encoding {
+    if (charset) |label| if (script_encodings.lookup(label)) |encoding| return encoding;
+    var name = interfaces.Document.get_characterSet(document) catch return script_encodings.utf_8;
+    defer name.deinit(document.ctx.allocator);
+    return script_encodings.lookup(name.asSlice()) orelse script_encodings.utf_8;
 }
 
 fn setUpScriptRequest(request: *fetch.internal.InternalRequest, found: *const Found, parser_inserted: bool) !void {

@@ -374,6 +374,19 @@ pub fn detachWindowRealm(realm: Context) void {
     protocol_realms.detachWindowRealm(realm);
 }
 
+/// engine.windowDocumentChanged: the cached `document` of each of the
+/// Window's realms points at its new Document (protocol_realms).
+pub fn windowDocumentChanged(window: *engine.Instance) Error!void {
+    return protocol_realms.windowDocumentChanged(window);
+}
+
+/// engine.documentNamedPropertyChanged: Document's binding keeps the named
+/// shadow of a name its prototype chain has on each wrapper of `document`
+/// (interface.zig, `shadows_as_own_properties`).
+pub fn documentNamedPropertyChanged(document: *engine.Instance, property_name: []const u8) Error!void {
+    return @import("interface_bindings.zig").Document.syncNamedShadow(document, property_name);
+}
+
 pub fn createWorkerRealm(agent: *Agent, options: *const engine.WorkerRealmOptions) Error!engine.WorkerRealm {
     return worker_realm.createWorkerRealm(agent, options.*) catch |err| protocolError(err);
 }
@@ -792,6 +805,7 @@ pub const releaseWeakHold = protocol_weak_holds.releaseWeakHold;
 // ============================================================================
 
 const protocol_values = @import("protocol_values.zig");
+const protocol_script_stream = @import("protocol_script_stream.zig");
 pub const getProperty = protocol_values.getProperty;
 pub const setProperty = protocol_values.setProperty;
 pub const defineOwnProperty = protocol_values.defineOwnProperty;
@@ -868,6 +882,13 @@ pub const serializeJsonToBytes = protocol_values.serializeJsonToBytes;
 pub const matchesPatternAttribute = protocol_values.matchesPatternAttribute;
 pub const regExpCreateCheck = protocol_values.regExpCreateCheck;
 pub const regExpBuiltinExecCaptures = protocol_values.regExpBuiltinExecCaptures;
+pub const parseTextAsScript = protocol_values.parseTextAsScript;
+pub const scriptStreamBegin = protocol_script_stream.scriptStreamBegin;
+pub const scriptStreamPush = protocol_script_stream.scriptStreamPush;
+pub const scriptStreamEnd = protocol_script_stream.scriptStreamEnd;
+pub const scriptStreamState = protocol_script_stream.scriptStreamState;
+pub const scriptStreamFinish = protocol_script_stream.scriptStreamFinish;
+pub const scriptStreamRelease = protocol_script_stream.scriptStreamRelease;
 
 // ============================================================================
 // 4.6 WebIDL: ECMAScript to IDL
@@ -1654,6 +1675,10 @@ pub fn diagnosticCounters(allocator: Allocator) Error![]engine.Counter {
         .{ .name = "object_globals_from.FunctionTemplate_GetPrototypeObject", .value = ffi.v8_Debug_ObjSrc(4) },
         .{ .name = "object_globals_from.ObjectTemplate_NewInstance", .value = ffi.v8_Debug_ObjSrc(5) },
         .{ .name = "live_agents", .value = @intCast(protocol_agents.liveAgentCount()) },
+        // Lane docfast1 (GitHub #556, #559): Debug builds' counts of the calls
+        // the global's and a Document's read paths make into the binding.
+        .{ .name = "document_named_interceptor_gets", .value = @intCast(protocol_agents.readPathCountsOfCurrent().document_named_interceptor_gets) },
+        .{ .name = "window_cached_getter_calls", .value = @intCast(protocol_agents.readPathCountsOfCurrent().window_cached_getter_calls) },
         .{ .name = "cpp_heap_used_bytes", .value = if (ffi.v8_Isolate_GetCurrent()) |isolate| @intCast(ffi.v8_Isolate_CppHeapUsedBytes(isolate)) else 0 },
         .{ .name = "flag_writes", .value = ffi.v8_Platform_FlagWrites() },
         // [memory_limit] The process's cage budget (cage_budget.zig; GH

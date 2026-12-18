@@ -109,6 +109,12 @@ pub fn requestFor(instance: *runtime.Instance, url: []const u8, destination: fet
     requests.createPotentialCorsRequest(request, destination, cors);
     // Track processing step 10.1 sets the same-origin fallback flag.
     if (destination == .track and cors == .no_cors) request.mode = .same_origin;
+    // whatwg/html#12914 (with whatwg/fetch#1755): a media element's first
+    // request for a resource has the no-cors media request state "initial"
+    // - what the opaque-response-safelist check reads (fetch.algorithms.orb,
+    // steps 8 and 10). Crane's media element makes no range requests after
+    // it, so none is "subsequent" (GH #576).
+    if (destination == .audio or destination == .video) request.no_cors_media_request_state = .initial;
     request.initiator_type = switch (destination) {
         .audio => .audio,
         .video => .video,

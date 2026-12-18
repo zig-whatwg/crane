@@ -13,6 +13,7 @@ const body_mod = @import("body.zig");
 const origins = @import("origins.zig");
 const cookiestore = @import("cookiestore");
 const csp = @import("csp");
+const encoding = @import("encoding");
 
 /// Where a request's CSP violations go (CSP §5.5): its client's global.
 pub const CspViolationReporter = csp.violation_events.Reporter;
@@ -125,6 +126,9 @@ pub const Initiator = enum {
     prerender,
     xslt,
 };
+
+/// Fetch "no-cors media request state" (whatwg/fetch#1755).
+pub const NoCorsMediaRequestState = enum { none, initial, subsequent };
 
 /// Request destination.
 /// Spec: https://fetch.spec.whatwg.org/#concept-request-destination
@@ -618,6 +622,19 @@ pub const InternalRequest = struct {
 
     /// Initiator
     initiator: Initiator = .empty,
+
+    /// Fetch "no-cors media request state" (whatwg/fetch#1755, for the
+    /// opaque-response-safelist check only, algorithms/orb.zig): HTML sets
+    /// "initial" for the first request a media element makes for a resource
+    /// and "subsequent" for the range requests that follow.
+    no_cors_media_request_state: NoCorsMediaRequestState = .none,
+
+    /// Fetch "no-cors JavaScript fallback encoding" (whatwg/fetch#1755, for
+    /// the opaque-response-safelist check only): the encoding its step 15
+    /// decodes a body with when the response names none - HTML gives a
+    /// classic script's (its charset attribute's, or its document's). A
+    /// static table entry; UTF-8 unless set.
+    no_cors_javascript_fallback_encoding: *const encoding.Encoding = encoding.UTF_8,
 
     /// Destination type
     destination: Destination = .empty,
@@ -1259,6 +1276,8 @@ pub const InternalRequest = struct {
             .initiator_type = self.initiator_type,
             .service_workers_mode = self.service_workers_mode,
             .initiator = self.initiator,
+            .no_cors_media_request_state = self.no_cors_media_request_state,
+            .no_cors_javascript_fallback_encoding = self.no_cors_javascript_fallback_encoding,
             .destination = self.destination,
             .priority = self.priority,
             .internal_priority = self.internal_priority,

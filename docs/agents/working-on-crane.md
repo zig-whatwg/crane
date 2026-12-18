@@ -181,6 +181,27 @@ merge_gate never counts a run of these kinds from a train.
 
 **Measure it.** Count macOS gate jobs per merge and red trains. If red trains pass 15%, stay at pairs and fix the flakes first (the research's rule).
 
+### The red in every merge report (the user, 2026-12-17, GH #594)
+
+The user approved this at 9:20 AM ET on 2026-12-17. "Failing test first" was a claim in a merge report, which the integrator checked by reading the logs. On 2026-12-16 and 17 two lanes' red logs came from dirty trees, and only a reading caught them: one commit was made while crane-remote copied the tree, and one edit was never committed. merge_gate now checks the red itself (tools/AGENTS.md, merge_gate's paragraph, has the rule in full).
+
+- **Which branches need a red.** A branch needs one when its diff changes code that `tools/merge_gate_red_paths.txt` names: src/, tools/ (but not its data files), the WPT runner's modules, build.zig, build.zig.zon, include/ and examples/. Docs, test files and gate data never need a red. A test-only branch needs none, because its tests are the change.
+- **What counts as a red.** It is a crane-remote log, copied whole into evidence/, that meets all of these:
+  - its header says `tree <sha> clean`;
+  - it ran at a commit that is an ancestor of the tip, holds the new test and lacks the fix;
+  - its output names the failing test, either as `error: '<name>' failed:` or, for a flake, as verify mode's `VERIFY FAIL <name>: batched a/b ..., alone c/d` (the failures in the repeat runs).
+- **How to run one.** Run it from a detached worktree pinned at the red commit (`git worktree add --detach <dir> <commit>`). Never run it from a worktree you go on editing. A queued job copies the tree when it is placed, so an edit made while it waits ends up in the run. A DIRTY red is refused with "re-run it clean at <commit>". A red at a commit that already holds the whole fix is refused too, because the test failed with the fix in. So is a red from an earlier batch: once that batch has merged, its commit reached main through a merge, and its test passes because of that batch's own fix. A red run at a commit of main's own, such as a flake shown on main before the branch, still counts.
+- **The same test must pass at the tip, by name.** The launcher prints a passing test's name only in verify mode (`VERIFY PASS <name>`). Otherwise the pass must come from a batch line of the test's suite, at a tree that stands for the tip. That line must select the test, with no filter or a `-Dtest-filter` that matches its name, and every selected test must pass with none skipped. The tip's whole `zig build test` gate does this when its suite skipped nothing, and so does a green run filtered to the test.
+- **What the merge report shows.** merge_gate's PASS block quotes each red it accepted: the failing line, with its commit, and the passing line. Paste those lines into the merge report and the merge message.
+- **When to ask main for `red-waived` instead.** The ruling's line is `<id>\tred-waived\t<why>\t<tree>`. Ask for it when no test can fail before the change:
+  - a pure refactor with no behaviour change;
+  - a performance-only change with no behaviour to fail (its cost pair is its proof);
+  - coverage that already exists (name the test that pins the behaviour);
+  - a deletion.
+
+  The ruling must say why, and it binds to the tree main ruled it for, as every waiver does.
+- **A main merge without the policy.** If the branch's merge base predates `tools/merge_gate_red_paths.txt`, merge_gate notes that and reads no red rule. Merge current main into the branch, as you do before reporting anyway, and the rule applies.
+
 ### The release note on every merge (the user, 2026-12-17, GH #589)
 
 The nightly's notes read in categories ("### New", "### Breaking", "### Performance", "### Correctness", "### Fixes", "### Issues closed"), and nobody rewrites them by hand: they are the merge commits' own trailers, which the integrator writes at merge time, in the commit's body, as public text (the format and the rules: [docs/releasing.md](../releasing.md), "The release notes").
