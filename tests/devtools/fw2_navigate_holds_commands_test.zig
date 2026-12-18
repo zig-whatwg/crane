@@ -408,7 +408,7 @@ test "a session's held commands are dropped, unanswered, when it detaches" {
     try testing.expectEqual(@as(usize, 0), try setup.inFlight());
 }
 
-test "a command sent while its tab navigates is dropped by its session's detach, even when the Browser's thread reaches both after the navigation's response (GH #613)" {
+test "a command sent while its tab navigates is dropped by its session's detach, even when the navigation ends before the Browser's thread reaches either (GH #613)" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     var setup = try Setup.start(gpa.allocator());
@@ -418,16 +418,23 @@ test "a command sent while its tab navigates is dropped by its session's detach,
     defer gpa.allocator().free(session);
     const r = setup.rec();
     try setup.navigate(session, "/page.html");
+    var url_buffer: [96]u8 = undefined;
+    const page_url = try gpa.allocator().dupe(u8, try setup.site.url(&url_buffer, "/page.html"));
+    defer gpa.allocator().free(page_url);
 
     _ = try setup.stringResult(try setup.sendEvaluate(session, "localStorage.clear() || 'cleared'"));
-    _ = try setup.sendNavigate(session, "/gated.html");
+    // A navigation that ends with its response (a 204: no document), so its
+    // end comes at the task boundary that takes the response.
+    _ = try setup.sendNavigate(session, "/gated-204");
     try setup.site.awaitArrived(1);
     // The Browser's thread is held while the command and the detach come,
-    // and goes on only once the navigation's response is in: it takes the
-    // response, and commits, before it reaches either message. Both came
-    // while the navigation was in flight: the command is held, and the
-    // detach drops it (Chrome decides both on its UI thread, in the order
-    // they came, before DidFinishNavigation).
+    // and goes on only once the navigation's response is in: the task
+    // boundary takes the response, and the navigation ends, before the
+    // thread reaches either message. Both came while the navigation was in
+    // flight: the command is held, and the detach drops it - Chrome decides
+    // both on its UI thread, in the order they came, before
+    // DidFinishNavigation. (GH #613's run met the same order with a commit:
+    // a starved thread took the response first.)
     var blocker: Blocker = .{ .until_navigation_news = true };
     defer blocker.abandon.store(true, .release);
     try blocker.hold(&setup);
@@ -444,8 +451,7 @@ test "a command sent while its tab navigates is dropped by its session's detach,
     // The order the test is about did happen: the response was waiting when
     // the thread went on.
     try testing.expect(blocker.news_seen.load(.acquire));
-    var url_buffer: [96]u8 = undefined;
-    try testing.expectEqualStrings(try setup.site.url(&url_buffer, "/gated.html"), href);
+    try testing.expectEqualStrings(page_url, href);
     try testing.expectEqualStrings("none", try setup.stringResult(try setup.sendEvaluate(second, "localStorage.getItem('ran') || 'none'")));
     try testing.expectEqual(@as(?usize, null), r.responseIndex(held));
     try testing.expectEqual(@as(usize, 0), try setup.inFlight());
