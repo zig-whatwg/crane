@@ -739,11 +739,16 @@ pub const HasCache = struct {
     /// times larger at each growth and freed at the outermost close: nothing
     /// is kept between extents. A table of its own, not std's HashMap: on an
     /// extent where every evaluation misses (250 cards, each title asking
-    /// its own card) std's growth and probing cost 790 instructions a miss,
+    /// its own card) std's growth and probing cost 781 instructions a miss,
     /// against a walk of the card's twelve elements (lane has1's qsanth
     /// micro case, branch stacks on linux-2).
-    inline_slots: [inline_capacity]Slot = @splat(.{}),
+    /// Which slots hold an entry is a bitmap beside them (`used`): a grown
+    /// table zeroes one bit a slot, not its 32 bytes (zeroing them cost the
+    /// all-miss case about 22,000 instructions of memset a query).
+    inline_slots: [inline_capacity]Slot = undefined,
+    inline_used: [1]u64 = .{0},
     heap_slots: []Slot = &.{},
+    heap_used: []u64 = &.{},
     count: u32 = 0,
     /// The DOM tree version and style generation of the read its entries
     /// were made for (`forRead`).
@@ -811,17 +816,48 @@ pub const HasCache = struct {
         }
     };
 
-    /// One entry of the table: empty while `anchor` is null. 32 bytes.
+    /// One entry of the table. 32 bytes.
     const Slot = struct {
-        anchor: ?*const NodeBase = null,
-        list: ?*const SelectorList = null,
-        scope: ?*const NodeBase = null,
-        flags: u8 = 0,
-        value: u8 = 0,
+        anchor: *const NodeBase,
+        list: *const SelectorList,
+        scope: *const NodeBase,
+        flags: u8,
+        value: u8,
+
+        fn of(key: Key, value: Value) Slot {
+            return .{ .anchor = key.anchor, .list = key.list, .scope = key.scope, .flags = @bitCast(key.flags), .value = @bitCast(value) };
+        }
 
         fn holds(self: *const Slot, key: Key) bool {
             return self.anchor == key.anchor and self.list == key.list and self.scope == key.scope and
                 self.flags == @as(u8, @bitCast(key.flags));
+        }
+
+        fn key(self: *const Slot) Key {
+            return .{ .anchor = self.anchor, .list = self.list, .scope = self.scope, .flags = @bitCast(self.flags) };
+        }
+    };
+
+    /// The slots and their occupancy bits (a power-of-two count of slots).
+    const Table = struct {
+        slots: []Slot,
+        used: []u64,
+
+        fn isUsed(self: Table, i: usize) bool {
+            return (self.used[i >> 6] >> @intCast(i & 63)) & 1 != 0;
+        }
+
+        fn mark(self: Table, i: usize) void {
+            self.used[i >> 6] |= @as(u64, 1) << @intCast(i & 63);
+        }
+
+        /// `key` into the first empty slot of its probe (`key` is not there).
+        fn place(self: Table, key: Key, value: Value) void {
+            const mask = self.slots.len - 1;
+            var i = home(key, self.slots.len);
+            while (self.isUsed(i)) i = (i + 1) & mask;
+            self.slots[i] = .of(key, value);
+            self.mark(i);
         }
     };
 
@@ -853,10 +889,14 @@ pub const HasCache = struct {
     /// Every entry gone, and the heap table's memory.
     fn drop(self: *HasCache) void {
         if (self.heap_slots.len != 0) {
-            if (self.allocator) |allocator| allocator.free(self.heap_slots);
+            if (self.allocator) |allocator| {
+                allocator.free(self.heap_slots);
+                allocator.free(self.heap_used);
+            }
             self.heap_slots = &.{};
+            self.heap_used = &.{};
         }
-        if (self.count != 0) @memset(&self.inline_slots, .{});
+        self.inline_used = .{0};
         self.count = 0;
     }
 
@@ -876,8 +916,9 @@ pub const HasCache = struct {
         return self;
     }
 
-    fn table(self: *HasCache) []Slot {
-        return if (self.heap_slots.len != 0) self.heap_slots else &self.inline_slots;
+    fn table(self: *HasCache) Table {
+        if (self.heap_slots.len != 0) return .{ .slots = self.heap_slots, .used = self.heap_used };
+        return .{ .slots = &self.inline_slots, .used = &self.inline_used };
     }
 
     /// Where `key` starts its probe in a table of `len` slots (a power of
@@ -894,13 +935,12 @@ pub const HasCache = struct {
     /// The kept result of `key`'s walk in this extent, or the slot to keep
     /// it in (`fill`).
     pub fn find(self: *HasCache, key: Key) Found {
-        const slots = self.table();
-        const mask = slots.len - 1;
-        var i = home(key, slots.len);
+        const t = self.table();
+        const mask = t.slots.len - 1;
+        var i = home(key, t.slots.len);
         while (true) : (i = (i + 1) & mask) {
-            const slot = &slots[i];
-            if (slot.anchor == null) return .{ .free = i };
-            if (slot.holds(key)) return .{ .hit = @bitCast(slot.value) };
+            if (!t.isUsed(i)) return .{ .free = i };
+            if (t.slots[i].holds(key)) return .{ .hit = @bitCast(t.slots[i].value) };
         }
     }
 
@@ -916,11 +956,13 @@ pub const HasCache = struct {
     /// Out of memory to grow, it is not kept: the next match walks the
     /// argument again.
     pub fn fill(self: *HasCache, free: usize, key: Key, value: Value) void {
-        if ((self.count + 1) * 2 > self.table().len) {
+        const t = self.table();
+        if ((self.count + 1) * 2 > t.slots.len) {
             self.grow() catch return;
-            place(self.table(), key, value);
+            self.table().place(key, value);
         } else {
-            self.table()[free] = slotOf(key, value);
+            t.slots[free] = .of(key, value);
+            t.mark(free);
         }
         self.count += 1;
     }
@@ -929,44 +971,35 @@ pub const HasCache = struct {
     pub fn put(self: *HasCache, key: Key, value: Value) void {
         switch (self.find(key)) {
             .hit => {
-                const slots = self.table();
-                const mask = slots.len - 1;
-                var i = home(key, slots.len);
-                while (!slots[i].holds(key)) i = (i + 1) & mask;
-                slots[i].value = @bitCast(value);
+                const t = self.table();
+                const mask = t.slots.len - 1;
+                var i = home(key, t.slots.len);
+                while (!t.slots[i].holds(key)) i = (i + 1) & mask;
+                t.slots[i].value = @bitCast(value);
             },
             .free => |free| self.fill(free, key, value),
         }
-    }
-
-    fn slotOf(key: Key, value: Value) Slot {
-        return .{ .anchor = key.anchor, .list = key.list, .scope = key.scope, .flags = @bitCast(key.flags), .value = @bitCast(value) };
-    }
-
-    /// `key` into the first empty slot of its probe (`key` is not there).
-    fn place(slots: []Slot, key: Key, value: Value) void {
-        const mask = slots.len - 1;
-        var i = home(key, slots.len);
-        while (slots[i].anchor != null) i = (i + 1) & mask;
-        slots[i] = slotOf(key, value);
     }
 
     /// A table four times as large, the entries moved into it.
     fn grow(self: *HasCache) error{OutOfMemory}!void {
         const allocator = self.allocator orelse return error.OutOfMemory;
         const old = self.table();
-        const bigger = try allocator.alloc(Slot, old.len * 4);
-        // Every slot empty (a null anchor is zero bytes): one fill of bytes,
-        // not a store per field.
-        @memset(std.mem.sliceAsBytes(bigger), 0);
-        for (old) |*slot| {
-            const anchor = slot.anchor orelse continue;
-            const list = slot.list orelse continue;
-            const scope = slot.scope orelse continue;
-            place(bigger, .{ .anchor = anchor, .list = list, .scope = scope, .flags = @bitCast(slot.flags) }, @bitCast(slot.value));
+        const len = old.slots.len * 4;
+        const slots = try allocator.alloc(Slot, len);
+        errdefer allocator.free(slots);
+        const used = try allocator.alloc(u64, len / 64);
+        @memset(used, 0);
+        const bigger: Table = .{ .slots = slots, .used = used };
+        for (old.slots, 0..) |*slot, i| {
+            if (old.isUsed(i)) bigger.place(slot.key(), @bitCast(slot.value));
         }
-        if (self.heap_slots.len != 0) allocator.free(self.heap_slots);
-        self.heap_slots = bigger;
+        if (self.heap_slots.len != 0) {
+            allocator.free(self.heap_slots);
+            allocator.free(self.heap_used);
+        }
+        self.heap_slots = slots;
+        self.heap_used = used;
     }
 };
 
