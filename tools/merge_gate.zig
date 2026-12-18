@@ -81,7 +81,9 @@
 //! crane-remote log on a CLEAN tree - a DIRTY one is refused, "re-run it
 //! clean at <commit>" - at a commit that is a proper ancestor of the tip and
 //! still lacks one of the branch's code changes (a red at a commit holding
-//! the whole fix failed with the fix in), in which a test fails by name:
+//! the whole fix failed with the fix in; one that reached main through a
+//! merge before the merge base is an earlier change's red, while main's own
+//! first-parent commit counts), in which a test fails by name:
 //! `error: '<name>' failed:` under its suite's launcher line, or verify
 //! mode's `VERIFY FAIL <name>: batched a/b ..., alone c/d` (a flake's red is
 //! its repeat count). That test must pass at the tip by name: a `VERIFY PASS
@@ -6151,6 +6153,16 @@ fn checkRed(ctx: *Context, ev: Evidence, lane_paths: []const []const u8, policy:
             const r = (try ctx.git.resolve(arena, run.tree)) orelse break :blk try std.fmt.allocPrint(arena, "names {s}, which is no commit here", .{run.tree[0..10]});
             if (mem.eql(u8, r, ctx.tip)) break :blk "it ran at the tip itself: a red runs at a commit before the fix";
             if (!try ctx.git.isAncestor(arena, r, ctx.tip)) break :blk try std.fmt.allocPrint(arena, "its commit {s} is not an ancestor of the tip: a red runs on the branch's own history", .{r[0..10]});
+            // On main's history: main's own commit (its first-parent line: a
+            // flake shown on main before the branch) counts; a commit that
+            // reached main through a merge is an earlier change's - a lane's
+            // earlier batch, whose test that batch's fix made pass. Its tip
+            // still differs from it in code, so the fix check alone would
+            // take it.
+            if (try ctx.git.isAncestor(arena, r, ctx.tip_base)) {
+                const line = (try ctx.git.run(arena, &.{ "rev-list", "--first-parent", ctx.tip_base })) orelse "";
+                if (mem.indexOf(u8, line, r) == null) break :blk try std.fmt.allocPrint(arena, "its commit {s} reached main through a merge before the branch's merge base {s}: an earlier change's red, whose test that change made pass - run the red at a commit of this change (or at the merge base, for a test main already had)", .{ r[0..10], ctx.tip_base[0..10] });
+            }
             const fix_path: ?[]const u8 = for (try ctx.git.names(arena, r, ctx.tip, null)) |p| {
                 if (code.contains(p)) break p;
             } else null;
@@ -11346,6 +11358,19 @@ test "the red: a red at a commit that already holds the fix, or not on the branc
     try g.put(ar, "rev-parse --verify --quiet " ++ sha_m ++ "^{commit}", sha_m);
     const e = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-elsewhere.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
     try testing.expect(reportHas(&e, "REFUSED red: red-elsewhere.log", "is not an ancestor of the tip"));
+
+    // On main's history before the merge base: an earlier change's red when
+    // it reached main through a merge (a lane's earlier batch, whose test
+    // its own fix made pass), a red of main's own when it is on main's
+    // first-parent line (a flake shown on main before the branch).
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ red_tip, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_n, "");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ red_tip, "src/xhr/internal/state_machine.zig\x00");
+    const earlier = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-earlier.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&earlier, "REFUSED red: red-earlier.log", "reached main through a merge"));
+    try g.put(ar, "rev-list --first-parent " ++ sha_n, sha_n ++ "\n" ++ sha_m ++ "\n");
+    const mains = try check(ar, g.git(), redOpts(), try redEvidence(ar, &.{ .{ .path = "red-main.log", .text = elsewhere }, .{ .path = "green-395.log", .text = fixture_green } }, ""), held_text, .{ .red = red_policy });
+    try testing.expect(reportHas(&mains, "OK red: red-main.log", "at 1111111111 (clean)"));
 }
 
 test "the red: a test gone from the tip, a green whose tree does not stand, a skipped test - none shows the pass" {
