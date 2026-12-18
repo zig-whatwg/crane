@@ -723,11 +723,14 @@ test "orb1 safelist step 15 streaming: an engine with no streaming parse parses 
     defer streamer.deinit();
     var check = try orb.WholeBody.init(allocator, case.request, case.response, streamer.hook());
     defer check.deinit();
-    try check.feed(&dots_2k);
+    try check.feed("var a = 1;");
+    try testing.expectEqual(@as(?bool, null), try check.answer());
+    try check.feed(" f(a);");
     try testing.expectEqual(@as(?bool, null), try check.answer());
     try check.endOfBody();
     try testing.expectEqual(@as(?bool, true), try check.answer());
     try testing.expectEqual(@as(usize, 1), streamer.whole_parses);
+    try testing.expectEqual(@as(usize, 0), streamer.begun);
 }
 
 test "orb1 safelist step 15 streaming: past the cap the body is blocked and its stream released; a body that fails is blocked" {

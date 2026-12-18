@@ -23,23 +23,25 @@ pub const AgentFetches = fetch.algorithms.AgentFetches;
 pub fn of(realm: runtime.Context) ?*AgentFetches {
     const host: *AgentHost = @import("agent_hosts.zig").of(realm) orelse return null;
     // The agent's engine is the parser of Fetch's opaque-response-safelist
-    // check (fetch.algorithms.orb, its step 15; engine.parseTextAsScript),
-    // which fetch cannot import: given the first time a realm reaches its
-    // agent's fetches, on the agent's thread, and read by each fetch as it
-    // starts. Every fetch of the agent runs while the agent does.
+    // check (fetch.algorithms.orb, its step 15; engine.parseTextAsScript and
+    // engine.scriptStream*), which fetch cannot import: given the first time
+    // a realm reaches its agent's fetches, on the agent's thread, and read by
+    // each fetch as it starts. Every fetch of the agent runs while the agent
+    // does.
     if (host.fetches.script_parser == null) if (parse_steps.get()) |steps| if (agentOf(realm)) |agent| {
-        host.fetches.script_parser = .{ .context = agent, .parse = steps };
+        host.fetches.script_parser = .{ .context = agent, .steps = steps };
     };
     return &host.fetches;
 }
 
-/// The steps that parse `source_text` with `agent`'s engine -
-/// engine.parseTextAsScript, its agent given as the context: installed once,
-/// at process start, by the process that links an engine
-/// (browser/process.zig), so that this module never names the operation
-/// itself - a binary that runs no engine (an engine-less test's) links none.
-/// None installed: no parser, Fetch's check's stated fallback.
-pub const ParseSteps = *const fn (agent: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool;
+/// The steps that parse a source text with an agent's engine -
+/// engine.parseTextAsScript and the streaming engine.scriptStream*, the
+/// agent given as their context: installed once, at process start, by the
+/// process that links an engine (browser/process.zig), so that this module
+/// never names the operations itself - a binary that runs no engine (an
+/// engine-less test's) links none. None installed: no parser, Fetch's
+/// check's stated fallback.
+pub const ParseSteps = *const fetch.algorithms.orb.ScriptSteps;
 
 // process-wide: immutable engine parse steps installed at process start, identical for every Browser and thread
 var parse_steps: Hook(?ParseSteps) = .init(null);
@@ -53,6 +55,13 @@ pub fn installParseSteps(steps: ParseSteps) void {
 /// (Fetch's check never falls back there).
 pub fn hasParseSteps() bool {
     return parse_steps.get() != null;
+}
+
+/// Whether the installed parse steps stream (a body is parsed as it
+/// arrives, so one that never ends is still answered).
+pub fn hasStreamingParseSteps() bool {
+    const steps = parse_steps.get() orelse return false;
+    return steps.streaming != null;
 }
 
 /// The agent of `realm` - a ShadowRealm's, its principal realm's agent's.

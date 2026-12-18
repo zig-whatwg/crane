@@ -214,12 +214,55 @@ fn installHooks() void {
     // Fetch's opaque-response-safelist check parses with the agent's engine
     // (fetch.algorithms.orb, step 15): src/dom hands it to each agent's
     // fetches and never names the operation itself.
-    @import("dom").agent_fetches.installParseSteps(&parseTextAsScript);
+    @import("dom").agent_fetches.installParseSteps(&script_steps);
 }
 
-/// engine.parseTextAsScript for `agent` (dom.agent_fetches.ParseSteps).
+/// The engine's parse for Fetch's check (dom.agent_fetches.ParseSteps):
+/// engine.parseTextAsScript, and engine.scriptStream* for a body still
+/// arriving ([rulings orb1-17, orb1-18]); the context is the agent.
+const script_steps: @import("fetch").algorithms.orb.ScriptSteps = .{
+    .parse = parseTextAsScript,
+    .streaming = .{
+        .begin = scriptStreamBegin,
+        .push = scriptStreamPush,
+        .end = scriptStreamEnd,
+        .state = scriptStreamState,
+        .finish = scriptStreamFinish,
+        .release = scriptStreamRelease,
+    },
+};
+
+/// engine.parseTextAsScript for `agent`.
 fn parseTextAsScript(agent: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
     return engine.parseTextAsScript(@ptrCast(agent), source_text);
+}
+
+fn scriptStreamBegin(agent: *anyopaque) error{ NotSupported, Busy, OutOfMemory }!*anyopaque {
+    return @ptrCast(try engine.scriptStreamBegin(@ptrCast(agent)));
+}
+
+fn scriptStreamPush(_: *anyopaque, stream: *anyopaque, utf8: []const u8) error{OutOfMemory}!void {
+    return engine.scriptStreamPush(@ptrCast(stream), utf8);
+}
+
+fn scriptStreamEnd(_: *anyopaque, stream: *anyopaque) void {
+    engine.scriptStreamEnd(@ptrCast(stream));
+}
+
+fn scriptStreamState(_: *anyopaque, stream: *anyopaque) @import("fetch").algorithms.orb.StreamState {
+    return switch (engine.scriptStreamState(@ptrCast(stream))) {
+        .parsing => .parsing,
+        .rejected => .rejected,
+        .ended => .ended,
+    };
+}
+
+fn scriptStreamFinish(agent: *anyopaque, stream: *anyopaque, source_text: []const u8) error{OutOfMemory}!bool {
+    return engine.scriptStreamFinish(@ptrCast(agent), @ptrCast(stream), source_text);
+}
+
+fn scriptStreamRelease(agent: *anyopaque, stream: *anyopaque) void {
+    engine.scriptStreamRelease(@ptrCast(agent), @ptrCast(stream));
 }
 
 /// Whether Fetch's opaque-response-safelist check has the engine as its
@@ -227,6 +270,12 @@ fn parseTextAsScript(agent: *anyopaque, source_text: []const u8) error{ NotSuppo
 /// no-parser fallback in a Browser that ships (tests/browser pins it).
 pub fn hasOpaqueResponseParser() bool {
     return @import("dom").agent_fetches.hasParseSteps();
+}
+
+/// Whether that parser streams: a body parsed as it arrives, so the check
+/// answers one that never ends ([ruling orb1-17]; tests/browser pins it).
+pub fn hasStreamingOpaqueResponseParser() bool {
+    return @import("dom").agent_fetches.hasStreamingParseSteps();
 }
 
 /// The engine, started with the snapshot of the first candidate it takes

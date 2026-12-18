@@ -78,15 +78,56 @@ pub const Next = enum {
 };
 
 /// ECMAScript ParseText(sourceText, Script) for step 15.11, answered by the
-/// engine of the agent whose fetch this is (engine.parseTextAsScript, which
-/// src/fetch cannot import: the agent's owner gives each of its fetches one -
-/// AgentFetches.script_parser, FetchOptions.script_parser).
+/// engine of the agent whose fetch this is (engine.parseTextAsScript and
+/// engine.scriptStream*, which src/fetch cannot import: the agent's owner
+/// gives each of its fetches one - AgentFetches.script_parser,
+/// FetchOptions.script_parser). `context` is the agent; every step runs on
+/// its thread.
 pub const ScriptParser = struct {
     context: *anyopaque,
+    steps: *const ScriptSteps,
+};
+
+pub const ScriptSteps = struct {
     /// `source_text` (UTF-8) parses as a Script: true for a Parse Node, false
     /// for a list of errors. error.NotSupported: the engine cannot say.
     parse: *const fn (context: *anyopaque, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool,
+    /// The same parse on a text that arrives in pieces (`WholeBody`); null:
+    /// the engine has none, and the whole text is parsed at its end.
+    streaming: ?Streaming = null,
 };
+
+/// A streaming parse's state (engine.ScriptStreamState).
+pub const StreamState = enum {
+    /// It waits for more text, or is still parsing what it has.
+    parsing,
+    /// It stopped before the text's end: a list of errors, which the whole
+    /// text has too - final.
+    rejected,
+    /// It read the end: `finish` answers.
+    ended,
+};
+
+/// engine.scriptStreamBegin, Push, End, State, Finish and Release; `stream`
+/// is the engine's ScriptStream, OWNED from `begin` until `release`.
+pub const Streaming = struct {
+    /// A new parse. Busy: the process runs as many as it allows - ask again
+    /// later. NotSupported: the engine has no streaming parse.
+    begin: *const fn (context: *anyopaque) error{ NotSupported, Busy, OutOfMemory }!*anyopaque,
+    /// More text (UTF-8, whole code points), copied.
+    push: *const fn (context: *anyopaque, stream: *anyopaque, utf8: []const u8) error{OutOfMemory}!void,
+    /// The text's end.
+    end: *const fn (context: *anyopaque, stream: *anyopaque) void,
+    state: *const fn (context: *anyopaque, stream: *anyopaque) StreamState,
+    /// Once `.ended`: whether `source_text` - every byte pushed - is a Script.
+    finish: *const fn (context: *anyopaque, stream: *anyopaque, source_text: []const u8) error{OutOfMemory}!bool,
+    /// Done with it, in any state; never blocks.
+    release: *const fn (context: *anyopaque, stream: *anyopaque) void,
+};
+
+/// The most text one push hands a streaming parse: a parse cancelled
+/// mid-body has at most this much left to read before it stops.
+pub const stream_chunk_limit: usize = 64 * 1024;
 
 /// What "extract a MIME type" and "determine nosniff" give for a response.
 const Head = struct {
@@ -161,11 +202,47 @@ pub fn checkHead(allocator: Allocator, request: *const InternalRequest, response
 pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, response: *const InternalResponse, bytes: ?[]const u8) Allocator.Error!Next {
     // 7. If bytes is failure, then return false.
     const first = bytes orelse return .blocked;
+    return (try firstBytesSteps(allocator, request, response, first, false)).?;
+}
+
+/// Steps 7-14 on `prefix`, the bytes of a body still arriving - fewer than
+/// `first_bytes_limit`: what the first bytes will answer, once every
+/// signature the steps sniff is settled by `prefix` (MIME Sniffing's prefix
+/// twins: a match is final at once, no match once no further byte can make
+/// one); null while one is not. A body that trickles - one that never ends
+/// (web-platform-tests/wpt#66863, fetch/api/abort/general.any.js's endless
+/// dots) - is decided as soon as its bytes allow, not after 8096 of them
+/// ([rulings orb1-17, orb1-18]).
+pub fn checkFirstBytesPrefix(allocator: Allocator, request: *const InternalRequest, response: *const InternalResponse, prefix: []const u8) Allocator.Error!?Next {
+    if (prefix.len >= first_bytes_limit) return try checkFirstBytes(allocator, request, response, prefix[0..first_bytes_limit]);
+    return firstBytesSteps(allocator, request, response, prefix, true);
+}
+
+const Sniff = enum { match, no_match, need_more };
+
+fn sniffOf(said: mimesniff.pattern_matching.PrefixMatch) Sniff {
+    return switch (said) {
+        .match => .match,
+        .no_match => .no_match,
+        .need_more => .need_more,
+    };
+}
+
+fn sniffExactly(found: bool) Sniff {
+    return if (found) .match else .no_match;
+}
+
+/// Steps 8-14 over `first`: the whole first bytes, or with `open` a prefix of
+/// them (null: more bytes decide).
+fn firstBytesSteps(allocator: Allocator, request: *const InternalRequest, response: *const InternalResponse, first: []const u8, open: bool) Allocator.Error!?Next {
+    const sniffing = mimesniff.pattern_matching;
     // 8. If the audio or video type pattern matching algorithm given bytes
     //    does not return undefined, then: (Today's MIME Sniffing signatures:
     //    whatwg/mimesniff#219's FLAC, Matroska, ADTS, MPEG-TS and HLS ones,
     //    which this step relies on, are GH #577.)
-    if (mimesniff.pattern_matching.matchAudioOrVideoTypePattern(first) != null) {
+    const media = if (open) sniffOf(sniffing.matchAudioOrVideoTypePatternPrefix(first, first_bytes_limit)) else sniffExactly(sniffing.matchAudioOrVideoTypePattern(first) != null);
+    if (media == .need_more) return null;
+    if (media == .match) {
         // 1. If request's no-cors media request state is "initial", then:
         if (request.no_cors_media_request_state == .initial) {
             // 1. If response's status is not 200 or 206, then return false.
@@ -191,7 +268,10 @@ pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, re
     //    Chromium drops step 14 and allows every image/* (orb_impl.cc); WebKit
     //    has no ORB. Image CDNs serve AVIF across origins on real pages.
     //    Reported: https://github.com/annevk/orb/issues/3#issuecomment-7815600501
-    if (mimesniff.pattern_matching.matchImageTypePattern(first) != null or isAvifOrJxl(first)) return .allowed;
+    const image = if (open) sniffOf(sniffing.matchImageTypePatternPrefix(first, first_bytes_limit)) else sniffExactly(sniffing.matchImageTypePattern(first) != null);
+    const avif_or_jxl = if (open) avifOrJxlPrefix(first) else sniffExactly(isAvifOrJxl(first));
+    if (image == .match or avif_or_jxl == .match) return .allowed;
+    if (image == .need_more or avif_or_jxl == .need_more) return null;
     //    STATED DEVIATION ([ruling orb1-13], docs/deviations.md): a "font"
     //    request whose bytes MIME Sniffing's font type pattern matching
     //    algorithm recognises (TrueType, OpenType, a TrueType collection,
@@ -205,7 +285,11 @@ pub fn checkFirstBytes(allocator: Allocator, request: *const InternalRequest, re
     //    its ORB never sees it; WebKit has no ORB. preload/
     //    preload-font-crossorigin.html, subresource-integrity-font.html and
     //    preload-resource-match.https.html expect the load both give.
-    if (request.destination == .font and mimesniff.pattern_matching.matchFontTypePattern(first) != null) return .allowed;
+    if (request.destination == .font) {
+        const font = if (open) sniffOf(sniffing.matchFontTypePatternPrefix(first, first_bytes_limit)) else sniffExactly(sniffing.matchFontTypePattern(first) != null);
+        if (font == .match) return .allowed;
+        if (font == .need_more) return null;
+    }
     // 10. If request's no-cors media request state is not "none", then return
     //     false.
     if (request.no_cors_media_request_state != .none) return .blocked;
@@ -234,18 +318,28 @@ pub fn checkWholeBody(allocator: Allocator, request: *const InternalRequest, res
     // 6. If responseBodyBytes is failure, then return false.
     // 7. Assert: responseBodyBytes is a byte sequence.
     const bytes = body orelse return false;
-    // 8. Let potentialMIMETypeForEncoding be the result of extracting a MIME
-    //    type given response's header list.
-    var potential = mime.extractMimeType(allocator, &response.header_list) catch return error.OutOfMemory;
-    defer if (potential) |*m| m.deinit();
-    // 9. Let encoding be the result of legacy extract an encoding given
-    //    potentialMIMETypeForEncoding and request's no-cors JavaScript
-    //    fallback encoding.
-    const chosen = legacyExtractAnEncoding(if (potential) |*m| m else null, request.no_cors_javascript_fallback_encoding);
+    // 8-9. potentialMIMETypeForEncoding, and the encoding.
+    const chosen = try stepFifteenEncoding(allocator, request, response);
     // 10. Let sourceText be the result of decoding responseBodyBytes given
     //     encoding.
     const source_text = try decode(allocator, bytes, chosen);
     defer allocator.free(source_text);
+    return answerSourceText(allocator, source_text, parser);
+}
+
+/// Step 15's steps 8-9: "Let potentialMIMETypeForEncoding be the result of
+/// extracting a MIME type given response's header list", and "Let encoding
+/// be the result of legacy extract an encoding given
+/// potentialMIMETypeForEncoding and request's no-cors JavaScript fallback
+/// encoding".
+fn stepFifteenEncoding(allocator: Allocator, request: *const InternalRequest, response: *const InternalResponse) Allocator.Error!*const encoding.Encoding {
+    var potential = mime.extractMimeType(allocator, &response.header_list) catch return error.OutOfMemory;
+    defer if (potential) |*m| m.deinit();
+    return legacyExtractAnEncoding(if (potential) |*m| m else null, request.no_cors_javascript_fallback_encoding);
+}
+
+/// Step 15's steps 11-13 over the whole sourceText, parsed at once.
+fn answerSourceText(allocator: Allocator, source_text: []const u8, parser: ?ScriptParser) Allocator.Error!bool {
     // 11. If ParseText(sourceText, Script) is a list of errors, then return
     //     false.
     //     STATED DEVIATION ([ruling orb1-1]): with no parser - an engine
@@ -254,7 +348,7 @@ pub fn checkWholeBody(allocator: Allocator, request: *const InternalRequest, res
     //     always is (orb_impl.cc HandleEndOfSniffableResponseBody); a
     //     fallback only, never the V8 build's path.
     const p = parser orelse return true;
-    const parses = p.parse(p.context, source_text) catch |err| switch (err) {
+    const parses = p.steps.parse(p.context, source_text) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.NotSupported => return true,
     };
@@ -286,6 +380,215 @@ pub fn checkWhole(allocator: Allocator, request: *const InternalRequest, respons
     return checkWholeBody(allocator, request, response, if (bytes.len > whole_body_cap) null else bytes, parser);
 }
 
+/// Step 15 - "determine if response is JavaScript and not JSON" - over a body
+/// that is still arriving: `feed` it the bytes as they come, `endOfBody` or
+/// `failed` at its end, and ask `answer` (once a turn) until it is known.
+/// The answer is `checkWholeBody`'s for the same body; with a streaming parse
+/// (ScriptSteps.streaming) it comes as early as the text allows - a syntax
+/// error as soon as the parser reaches it, the body's end never needed
+/// ([rulings orb1-17, orb1-18]). The whole-body read the PR's steps 1-5 make
+/// never answers a body that never ends: fetch/api/abort/general.any.js's
+/// endless no-cors dots hang there in Firefox, whose JSValidator parses at
+/// the end (https://github.com/web-platform-tests/wpt/issues/66863; Crane's
+/// note on the PR:
+/// https://github.com/whatwg/fetch/pull/1755#issuecomment-7824812435).
+///
+/// The text is decoded as it comes - the same text `decode` makes of the
+/// whole body - and handed to the parse in pieces of at most
+/// `stream_chunk_limit` bytes. Past the process's bound on streaming parses
+/// (Busy) the text waits and is handed over when a parse is free; with none
+/// by the body's end, or with no streaming parse at all, the whole text is
+/// parsed then, as `checkWholeBody` does. Past `whole_body_cap` bytes the
+/// body is blocked unparsed (stated at the cap).
+pub const WholeBody = struct {
+    allocator: Allocator,
+    parser: ?ScriptParser,
+    /// Every byte so far ("set response's body to the body of the result of
+    /// safely extracting bytes" - the body the response goes on with).
+    raw: std.ArrayListUnmanaged(u8) = .empty,
+    /// Step 15.10's sourceText so far (UTF-8).
+    text: std.ArrayListUnmanaged(u8) = .empty,
+    /// The encoding (steps 8-9), until a byte order mark replaces it.
+    chosen: *const encoding.Encoding,
+    /// Made once BOM sniffing has its bytes.
+    decoder: ?encoding.Decoder = null,
+    /// Bytes of `raw` the decoder has taken.
+    decoded: usize = 0,
+    pending_high: ?u16 = null,
+    /// Bytes of `text` the parse has.
+    pushed: usize = 0,
+    stream: ?*anyopaque = null,
+    /// The engine has no streaming parse.
+    no_stream: bool = false,
+    end_sent: bool = false,
+    ended: bool = false,
+    body_failed: bool = false,
+    over_cap: bool = false,
+    result: ?bool = null,
+
+    pub fn init(allocator: Allocator, request: *const InternalRequest, response: *const InternalResponse, parser: ?ScriptParser) Allocator.Error!WholeBody {
+        return .{ .allocator = allocator, .parser = parser, .chosen = try stepFifteenEncoding(allocator, request, response) };
+    }
+
+    pub fn deinit(self: *WholeBody) void {
+        self.releaseStream();
+        self.raw.deinit(self.allocator);
+        self.text.deinit(self.allocator);
+    }
+
+    /// The body's bytes so far: all of it once it ended.
+    pub fn bytes(self: *const WholeBody) []const u8 {
+        return self.raw.items;
+    }
+
+    /// The body's next bytes.
+    pub fn feed(self: *WholeBody, chunk: []const u8) Allocator.Error!void {
+        if (self.result != null or self.over_cap or chunk.len == 0) return;
+        if (self.raw.items.len + chunk.len > whole_body_cap) {
+            // Past the cap the check needs no more: it blocks.
+            self.over_cap = true;
+            return;
+        }
+        try self.raw.appendSlice(self.allocator, chunk);
+        try self.decodeMore(false);
+    }
+
+    /// The body ended: what it brought is all of it.
+    pub fn endOfBody(self: *WholeBody) Allocator.Error!void {
+        if (self.ended) return;
+        self.ended = true;
+        if (self.result == null and !self.over_cap) try self.decodeMore(true);
+    }
+
+    /// The body errored: steps 3 and 6, failure - blocked.
+    pub fn failed(self: *WholeBody) void {
+        self.body_failed = true;
+    }
+
+    /// The answer - true is allowed - once known; null while the text so far
+    /// leaves it open. Asks the parse; never blocks.
+    pub fn answer(self: *WholeBody) Allocator.Error!?bool {
+        if (self.result) |known| return known;
+        // 6. If responseBodyBytes is failure, then return false.
+        if (self.body_failed or self.over_cap) return self.settle(false);
+        if (self.streaming()) |s| {
+            const p = self.parser.?;
+            if (self.stream == null and !self.no_stream) {
+                if (s.begin(p.context)) |stream| {
+                    self.stream = stream;
+                } else |err| switch (err) {
+                    // The process runs as many parses as it allows: the
+                    // text waits for one.
+                    error.Busy => {},
+                    error.NotSupported => self.no_stream = true,
+                    error.OutOfMemory => return error.OutOfMemory,
+                }
+            }
+            if (self.stream) |stream| {
+                try self.pushText(s, p.context, stream);
+                if (self.ended and !self.end_sent) {
+                    s.end(p.context, stream);
+                    self.end_sent = true;
+                }
+                switch (s.state(p.context, stream)) {
+                    .parsing => return null,
+                    // 11. ParseText is a list of errors - found before the
+                    //     text's end, the same list the whole text gives.
+                    .rejected => return self.settle(false),
+                    .ended => {
+                        // 11. On the whole text, which the parse has read.
+                        if (!try s.finish(p.context, stream, self.text.items)) return self.settle(false);
+                        // 12. If sourceText is a valid JSON text, then return
+                        //     false. 13. Return true.
+                        return self.settle(!try isValidJsonText(self.allocator, self.text.items));
+                    },
+                }
+            }
+        }
+        // No streaming parse: the whole text, at the body's end.
+        if (!self.ended) return null;
+        return self.settle(try answerSourceText(self.allocator, self.text.items, self.parser));
+    }
+
+    fn streaming(self: *const WholeBody) ?Streaming {
+        const p = self.parser orelse return null;
+        return p.steps.streaming;
+    }
+
+    fn settle(self: *WholeBody, allowed: bool) bool {
+        self.result = allowed;
+        self.releaseStream();
+        // The text has served; the bytes stay for the response's body.
+        self.text.clearAndFree(self.allocator);
+        return allowed;
+    }
+
+    fn releaseStream(self: *WholeBody) void {
+        const stream = self.stream orelse return;
+        self.stream = null;
+        const s = self.streaming().?;
+        s.release(self.parser.?.context, stream);
+    }
+
+    /// The text the parse has not had, in pieces of at most
+    /// `stream_chunk_limit` bytes, each whole code points.
+    fn pushText(self: *WholeBody, s: Streaming, context: *anyopaque, stream: *anyopaque) Allocator.Error!void {
+        const text = self.text.items;
+        while (self.pushed < text.len) {
+            var end = @min(text.len, self.pushed + stream_chunk_limit);
+            // Back to the start of a code point (UTF-8 continuation bytes are
+            // 10xxxxxx).
+            while (end < text.len and end > self.pushed and text[end] & 0xC0 == 0x80) end -= 1;
+            try s.push(context, stream, text[self.pushed..end]);
+            self.pushed = end;
+        }
+    }
+
+    /// Step 15.10, "decode", on the bytes so far: BOM sniffing once it has
+    /// its bytes (or the body ended), then the decoder, its state carried from
+    /// one piece to the next - the text `decode` makes of the whole body.
+    fn decodeMore(self: *WholeBody, last: bool) Allocator.Error!void {
+        const raw = self.raw.items;
+        if (self.decoder == null) {
+            // BOM sniffing reads 3 bytes: wait for them while the bytes so
+            // far could still start a byte order mark.
+            if (!last and couldStartBom(raw)) return;
+            if (encoding.bom.sniff(raw)) |found| {
+                self.chosen = switch (found) {
+                    .utf8 => encoding.UTF_8,
+                    .utf16be => &encoding.encoding.UTF_16BE,
+                    .utf16le => &encoding.encoding.UTF_16LE,
+                };
+                self.decoded = encoding.bom.length(found);
+            }
+            self.decoder = self.chosen.newDecoder();
+        }
+        var units: [4096]u16 = undefined;
+        while (true) {
+            const result = self.decoder.?.decodeReplacement(raw[self.decoded..], &units, last);
+            self.decoded += result.bytes_consumed;
+            try appendUtf16(self.allocator, &self.text, units[0..result.code_units_written], &self.pending_high);
+            switch (result.status) {
+                .output_full => continue,
+                .input_empty, .malformed => break,
+            }
+        }
+        if (last and self.pending_high != null) {
+            self.pending_high = null;
+            try self.text.appendSlice(self.allocator, "\u{FFFD}");
+        }
+    }
+};
+
+/// Whether `bytes` - fewer than BOM sniffing reads - could still start a byte
+/// order mark.
+fn couldStartBom(bytes: []const u8) bool {
+    if (bytes.len >= 3) return false;
+    if (std.mem.startsWith(u8, "\xEF\xBB\xBF", bytes)) return true;
+    if (bytes.len < 2 and (std.mem.startsWith(u8, "\xFE\xFF", bytes) or std.mem.startsWith(u8, "\xFF\xFE", bytes))) return true;
+    return false;
+}
+
 /// Gecko's AVIF and JPEG XL image signatures (image/imgLoader.cpp
 /// GetMimeTypeFromContent, reproduced): an ISO BMFF `ftyp` box whose major
 /// brand or one of its compatible brands is "avif" or "avis" (its
@@ -305,6 +608,25 @@ fn isAvifOrJxl(bytes: []const u8) bool {
         if (isAvifBrand(bytes[at..][0..4])) return true;
     }
     return false;
+}
+
+/// `isAvifOrJxl` on a prefix of the first bytes (see MIME Sniffing's prefix
+/// twins): a match is final; no match once no further byte can make one.
+fn avifOrJxlPrefix(prefix: []const u8) Sniff {
+    if (isAvifOrJxl(prefix)) return .match;
+    const codestream = "\xff\x0a";
+    const container = "\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a";
+    // A signature the bytes so far still start.
+    if (std.mem.startsWith(u8, codestream, prefix[0..@min(prefix.len, codestream.len)])) return .need_more;
+    if (std.mem.startsWith(u8, container, prefix[0..@min(prefix.len, container.len)])) return .need_more;
+    // The ftyp box: its size, "ftyp", and - once the box is whole - its
+    // brands, which isAvifOrJxl found none of.
+    if (prefix.len < 4) return .need_more;
+    const box_size = std.mem.readInt(u32, prefix[0..4], .big);
+    if (box_size < 16 or box_size % 4 != 0 or box_size > first_bytes_limit) return .no_match;
+    if (prefix.len >= 8 and !std.mem.eql(u8, prefix[4..8], "ftyp")) return .no_match;
+    if (prefix.len >= box_size) return .no_match;
+    return .need_more;
 }
 
 fn isAvifBrand(brand: []const u8) bool {

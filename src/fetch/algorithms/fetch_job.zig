@@ -199,12 +199,18 @@ pub const FetchJob = struct {
     /// step), and what it waits for: `.first_bytes` or `.whole_body`. OWNED.
     orb_response: ?*InternalResponse = null,
     orb_need: orb.Next = .first_bytes,
-    /// The check's step 15 reads the whole body: taken from the response's
-    /// pipe as it arrives, so the transfer never waits on a reader that
-    /// does not read (body_pipe.zig's high-water mark), up to
-    /// orb.whole_body_cap and a byte - past it, the body is blocked unread.
-    orb_body: std.ArrayListUnmanaged(u8) = .empty,
-    orb_body_over_cap: bool = false,
+    /// The first bytes' answer, when the bytes so far settled every
+    /// signature before orb.first_bytes_limit of them came
+    /// (orb.checkFirstBytesPrefix), and how many bytes that check last saw.
+    orb_prefix_answer: ?orb.Next = null,
+    orb_prefix_seen: usize = 0,
+    /// The check's step 15 (orb.WholeBody): the body taken from the
+    /// response's pipe as it arrives, so the transfer never waits on a
+    /// reader that does not read (body_pipe.zig's high-water mark), decoded
+    /// and parsed as it comes; past orb.whole_body_cap, blocked unread.
+    orb_whole: ?orb.WholeBody = null,
+    /// The check ran out of memory while the driver asked: its resume says so.
+    orb_out_of_memory: bool = false,
     /// The HTTP cache's store of the response step 4.4 decides about, held
     /// until its answer (cache/transaction.zig `AfterNetwork.hold`; [ruling
     /// orb1-3]): committed when the check let it through, dropped when it
@@ -490,7 +496,8 @@ pub const FetchJob = struct {
         // is not stored, and its body goes - stopping its transfer.
         self.releaseHeldStore(false);
         if (self.orb_response) |response| response.deinit();
-        self.orb_body.deinit(allocator);
+        // Its parse, if one runs, is released (engine.scriptStreamRelease).
+        if (self.orb_whole) |*whole| whole.deinit();
         // Waiting for another fetch's response: the hold goes, the writer
         // is untouched.
         if (self.cache_wait) |record| record.release();
@@ -1593,37 +1600,81 @@ pub const FetchJob = struct {
                 // headers, as it did before the check existed.
                 if (self.request.integrity_metadata.len != 0) return self.safelistAnswered(response, false);
                 self.orb_response = response;
-                self.orb_need = check;
+                self.orb_need = .first_bytes;
+                if (check == .whole_body) self.beginWholeBody(response) catch {
+                    self.orb_response = null;
+                    response.deinit();
+                    self.releaseHeldStore(false);
+                    return FetchError.OutOfMemory;
+                };
                 return .opaque_response;
             },
         }
     }
 
-    /// The `.opaque_response` step: whether the check can go on - the body
-    /// has ended, or brought what the check reads (its first
-    /// orb.first_bytes_limit bytes; for step 15 all of it, or more than
-    /// orb.whole_body_cap). Step 15's body is taken from the pipe here, as
-    /// it comes. The driver asks once a turn.
+    /// The `.opaque_response` step: whether the check can go on. For its
+    /// first bytes: the body ended or brought orb.first_bytes_limit bytes, or
+    /// the bytes so far settle every signature (orb.checkFirstBytesPrefix) -
+    /// step 15 then starts here, with no turn of the driver's own. For step
+    /// 15: its answer is known (orb.WholeBody: the body taken from the pipe
+    /// as it comes, and parsed as it comes when the engine streams). A body
+    /// that trickles forever is answered as soon as its bytes allow
+    /// ([rulings orb1-17, orb1-18]; web-platform-tests/wpt#66863). The driver
+    /// asks once a turn.
     pub fn opaqueResponseReady(self: *FetchJob) bool {
         const response = self.orb_response orelse return true;
-        const pipe = arrivingPipe(response) orelse return true;
-        switch (self.orb_need) {
-            .whole_body => {
-                if (pipe.hasBytes()) {
-                    const bytes = pipe.take() catch return true;
-                    defer self.allocator.free(bytes);
-                    // Past the cap the check needs no more: it blocks.
-                    if (self.orb_body.items.len + bytes.len > orb.whole_body_cap) {
-                        self.orb_body.clearAndFree(self.allocator);
-                        self.orb_body_over_cap = true;
-                        return true;
-                    }
-                    self.orb_body.appendSlice(self.allocator, bytes) catch return true;
-                }
-                return pipe.state != .open;
-            },
-            else => return pipe.state != .open or pipe.buffered.items.len >= orb.first_bytes_limit,
+        if (self.orb_need == .first_bytes) {
+            const pipe = arrivingPipe(response) orelse return true;
+            if (pipe.state != .open or pipe.buffered.items.len >= orb.first_bytes_limit) return true;
+            const have = pipe.buffered.items;
+            if (have.len == self.orb_prefix_seen) return false;
+            self.orb_prefix_seen = have.len;
+            const said = orb.checkFirstBytesPrefix(self.allocator, self.request, response, have) catch return self.orbOutOfMemory();
+            const next = said orelse return false;
+            if (next != .whole_body and next != .first_bytes) {
+                self.orb_prefix_answer = next;
+                return true;
+            }
+            self.beginWholeBody(response) catch return self.orbOutOfMemory();
         }
+        return self.wholeBodyReady(arrivingPipe(response));
+    }
+
+    fn orbOutOfMemory(self: *FetchJob) bool {
+        self.orb_out_of_memory = true;
+        return true;
+    }
+
+    /// Step 15 from here: its body is read from the pipe's first byte - or,
+    /// for a body that is all there, at once.
+    fn beginWholeBody(self: *FetchJob, response: *const InternalResponse) Allocator.Error!void {
+        var whole = try orb.WholeBody.init(self.allocator, self.request, response, self.script_parser);
+        errdefer whole.deinit();
+        if (arrivingPipe(response) == null) {
+            if (response.body) |b| try whole.feed(b.getBytes());
+            try whole.endOfBody();
+        }
+        self.orb_whole = whole;
+        self.orb_need = .whole_body;
+    }
+
+    /// Step 15's wait: the pipe's bytes taken into the check, and whether
+    /// its answer is known.
+    fn wholeBodyReady(self: *FetchJob, arriving: ?*BodyPipe) bool {
+        const whole = if (self.orb_whole) |*w| w else return true;
+        if (arriving) |pipe| {
+            if (pipe.hasBytes()) {
+                const bytes = pipe.take() catch return self.orbOutOfMemory();
+                defer self.allocator.free(bytes);
+                whole.feed(bytes) catch return self.orbOutOfMemory();
+            }
+            switch (pipe.state) {
+                .open => {},
+                .closed => whole.endOfBody() catch return self.orbOutOfMemory(),
+                .errored => whole.failed(),
+            }
+        }
+        return (whole.answer() catch return self.orbOutOfMemory()) != null;
     }
 
     /// Carry on from the `.opaque_response` step: the check's next phase
@@ -1633,6 +1684,7 @@ pub const FetchJob = struct {
         const allocator = self.allocator;
         const response = self.orb_response orelse return FetchError.NetworkError; // nothing waited
         self.orb_response = null;
+        if (self.orb_out_of_memory) return self.orbFailed(response);
         const pipe = arrivingPipe(response);
         switch (self.orb_need) {
             .first_bytes => {
@@ -1641,53 +1693,67 @@ pub const FetchJob = struct {
                 // holds every byte from the first - a clone's view, read
                 // without disturbing it. A body that failed before
                 // orb.first_bytes_limit bytes is failure; one that ended,
-                // what it brought.
-                const bytes: ?[]const u8 = if (pipe) |p| blk: {
-                    const have = p.buffered.items;
-                    if (have.len >= orb.first_bytes_limit) break :blk have[0..orb.first_bytes_limit];
-                    break :blk if (p.state == .errored) null else have;
-                } else if (response.body) |b| b.getBytes()[0..@min(b.getBytes().len, orb.first_bytes_limit)] else "";
-                const next = orb.checkFirstBytes(allocator, self.request, response, bytes) catch {
-                    response.deinit();
-                    self.releaseHeldStore(false);
-                    return FetchError.OutOfMemory;
+                // what it brought. The bytes so far may have answered
+                // already (`opaqueResponseReady`).
+                const next = if (self.orb_prefix_answer) |known| known else blk: {
+                    const bytes: ?[]const u8 = if (pipe) |p| have: {
+                        const have = p.buffered.items;
+                        if (have.len >= orb.first_bytes_limit) break :have have[0..orb.first_bytes_limit];
+                        break :have if (p.state == .errored) null else have;
+                    } else if (response.body) |b| b.getBytes()[0..@min(b.getBytes().len, orb.first_bytes_limit)] else "";
+                    break :blk orb.checkFirstBytes(allocator, self.request, response, bytes) catch return self.orbFailed(response);
                 };
+                self.orb_prefix_answer = null;
                 switch (next) {
                     .allowed, .blocked => return self.safelistAnswered(response, next == .allowed),
                     .first_bytes, .whole_body => {
                         // Step 15: the whole body, taken from here on.
                         self.orb_response = response;
-                        self.orb_need = .whole_body;
+                        self.beginWholeBody(response) catch {
+                            self.orb_response = null;
+                            return self.orbFailed(response);
+                        };
                         if (self.opaqueResponseReady()) return self.resumeOpaqueResponse();
                         return .opaque_response;
                     },
                 }
             },
             .allowed, .blocked, .whole_body => {
-                // Step 15, its steps 1-5: "fully read" the body; it is then
-                // the bytes it brought ("set response's body to the body of
-                // the result of safely extracting bytes"), or failure.
-                const failed = self.orb_body_over_cap or (pipe != null and pipe.?.state == .errored);
-                const body: ?[]const u8 = if (failed) null else if (pipe != null) self.orb_body.items else if (response.body) |b| b.getBytes() else "";
-                const allowed = orb.checkWholeBody(allocator, self.request, response, body, self.script_parser) catch {
-                    response.deinit();
-                    self.releaseHeldStore(false);
-                    return FetchError.OutOfMemory;
+                const whole = if (self.orb_whole) |*w| w else {
+                    // A body that came whole: checked at once.
+                    const body: []const u8 = if (response.body) |b| b.getBytes() else "";
+                    const allowed = orb.checkWholeBody(allocator, self.request, response, if (body.len > orb.whole_body_cap) null else body, self.script_parser) catch return self.orbFailed(response);
+                    return self.safelistAnswered(response, allowed);
                 };
+                const allowed = (whole.answer() catch return self.orbFailed(response)) orelse {
+                    // Asked before its answer: it waits on.
+                    self.orb_response = response;
+                    return .opaque_response;
+                };
+                // Step 15's steps 1-5: the response's body is the bytes it
+                // brought ("set response's body to the body of the result of
+                // safely extracting bytes") - all of them, as an allowed
+                // answer comes only at the body's end.
                 if (allowed and pipe != null) {
-                    const whole = Body.fromBytes(allocator, self.orb_body.items) catch {
-                        response.deinit();
-                        self.releaseHeldStore(false);
-                        return FetchError.OutOfMemory;
-                    };
+                    const whole_body = Body.fromBytes(allocator, whole.bytes()) catch return self.orbFailed(response);
                     if (response.body) |old| old.deinit();
-                    response.body = whole;
+                    response.body = whole_body;
                 }
-                self.orb_body.clearAndFree(allocator);
-                self.orb_body_over_cap = false;
+                whole.deinit();
+                self.orb_whole = null;
                 return self.safelistAnswered(response, allowed);
             },
         }
+    }
+
+    /// The check could not finish (out of memory): `response` goes, nothing
+    /// is stored, and the fetch fails.
+    fn orbFailed(self: *FetchJob, response: *InternalResponse) FetchError!Step {
+        response.deinit();
+        if (self.orb_whole) |*whole| whole.deinit();
+        self.orb_whole = null;
+        self.releaseHeldStore(false);
+        return FetchError.OutOfMemory;
     }
 
     /// The pipe `response`'s body arrives through, if any.
