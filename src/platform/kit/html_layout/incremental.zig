@@ -115,14 +115,14 @@ const Pass = struct {
             .text => try self.textChanged(report.node),
             .tree => try self.childrenChanged(report.node),
             // A child inserted AND removed in this batch (a move, or out and
-            // back): its parent's children, read as they are now - the
-            // positions its reports name are gone by the read.
-            .inserted, .removed => if (self.movedInBatch(report.child))
+            // back): its insertion reads its new parent's children as they
+            // are now - the position its report names may be gone by the read.
+            // A removal never reads a position (the box kept says where).
+            .inserted => if (self.movedInBatch(report.child))
                 try self.childrenChanged(report.node)
-            else if (report.reason == .inserted)
-                try self.inserted(report.node, report.child)
             else
-                try self.removed(report.node, report.child),
+                try self.inserted(report.node, report.child),
+            .removed => try self.removed(report.node, report.child),
             .style => try self.recheck(report.node),
             .attribute => try self.attributeChanged(report.node),
             .inherited => try self.inheritedChanged(report.node),
