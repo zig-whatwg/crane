@@ -1289,7 +1289,7 @@ fn naturalSizeChanged(instance: *runtime.Instance) void {
     } else {
         const browser = @import("html").platform_state.of(instance.ctx) orelse return;
         const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
-        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(instance), .attribute);
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(instance), .attribute, .none);
     }
 }
 

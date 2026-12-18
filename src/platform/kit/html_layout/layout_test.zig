@@ -358,7 +358,7 @@ test "a read lays out again only when the source's revision moved; discardLayout
     try testing.expectEqual(@as(f64, 20), (try f.rect(div)).height);
     // A change no revision sees, reported: laid out again.
     f.tree.at(div).style.height = LayoutLength.fixed(30);
-    f.layout.invalidate(TestTree.document, .{ .id = div }, .style);
+    f.layout.invalidate(TestTree.document, .{ .id = div }, .style, .none);
     try testing.expectEqual(@as(f64, 30), (try f.rect(div)).height);
     f.layout.discard(TestTree.document);
     try testing.expectEqual(@as(u32, 0), f.layout.documents.count());

@@ -832,7 +832,7 @@ test "every built-in platform lays out through the source it is handed: the HTML
     try testing.expect(platform.adapter.isRendered(browser, document, root));
     try testing.expect(!platform.adapter.isRendered(browser, document, .{ .id = 3 }));
     try testing.expect((try platform.adapter.renderedText(browser, document, root, allocator)) == null);
-    platform.adapter.invalidateLayout(browser, document, root, .attribute);
+    platform.adapter.invalidateLayout(browser, document, root, .attribute, .none);
     // The document's end: its layout goes; a later read lays out afresh.
     platform.adapter.discardLayout(browser, document);
     try testing.expect(platform.adapter.layoutBox(browser, document, root) != null);
