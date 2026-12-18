@@ -1593,7 +1593,8 @@ pub inline fn notifyMemoryPressure(agent: *Agent, level: MemoryPressure) void {
 /// Callable from ANY thread: a time limit has to come from outside the agent's
 /// thread while that thread is in script. When no script is running, the next
 /// one to start in the agent is aborted at once. Every host step that was
-/// running script sees it end abruptly (an error path, never a value); the
+/// running script sees it end abruptly (an error path, never a value: the
+/// operation that ran the script answers error.ScriptAborted); the
 /// agent runs no script again until `resumeScripts`, or until the abort has
 /// unwound past the outermost script on its own.
 pub inline fn abortRunningScript(agent: *Agent) void {
@@ -1629,7 +1630,8 @@ pub inline fn resumeScripts(agent: *Agent) void {
 /// now is aborted (HTML 8.1.4.5, without an exception) - a microtask
 /// checkpoint with it - and no script, callback, microtask or engine task
 /// of the agent runs again: `resumeScripts` never undoes it, and every
-/// later entry into the agent's script fails as an aborted one does. The same end as an agent
+/// later entry into the agent's script fails as an aborted one does
+/// (error.ScriptAborted). The same end as an agent
 /// whose script reached its memory limit [memory_limit], without
 /// `HostHooks.scriptExceededMemoryLimit`: the host asked. The agent itself
 /// stays until `destroyAgent`, which still runs none of its script.
@@ -2374,6 +2376,12 @@ pub inline fn inspectorStackTrace(agent: *Agent, max_frames: u32, allocator: std
 /// cleaned up after. `host_defined` is the host's classic script (the
 /// referrer an `import()` from it names), BORROWED for as long as the script
 /// can run - pending `import()`s included; null for none.
+///
+/// A script the host's abort ended (HTML 8.1.4.5: "abort the script without
+/// an exception") is not reported: ScriptAborted, as is every classic-script
+/// operation's, a killed agent's refusal included (GitHub #612). V8 and
+/// Blink report no termination either (Isolate::ReportPendingMessages;
+/// v8_initializer.cc MessageHandlerInMainThread).
 pub inline fn runClassicScript(realm: Context, source: ScriptSource, url: []const u8, host_defined: ?*anyopaque, reporter: Reporter) Error!void {
     runtime.native_holds.assertNone(realm.agent, "runClassicScript");
     return impl.runClassicScript(realm, source, url, host_defined, reporter);
@@ -2672,7 +2680,10 @@ pub inline fn linkModule(realm: Context, record: *ModuleRecord, resolve: Resolve
     return impl.linkModule(realm, record, resolve, data);
 }
 
-/// Evaluate().
+/// Evaluate(). An evaluation the host's abort ended (HTML 8.1.4.5) is
+/// ScriptAborted - never `.rejected`, which the host reports (HTML "run a
+/// module script" step 8): the abort ends the script "without an exception"
+/// (GitHub #612).
 pub inline fn evaluateModule(realm: Context, record: *ModuleRecord) Error!ModuleEvaluation {
     comptime gate(.module_scripts, "evaluateModule");
     runtime.native_holds.assertNone(realm.agent, "evaluateModule");
@@ -2723,6 +2734,13 @@ pub inline fn releaseModuleRecord(record: *ModuleRecord) void {
 /// invoke step 8 skips such a listener; Blink (IsCallbackFunctionRunnable) and
 /// Gecko (CallbackObject::CallSetup) refuse every such callback.
 ///
+/// A call the host's abort ended (HTML 8.1.4.5: abortRunningScript,
+/// abortInterruptedScript, killAgent, the memory limit) - in the call, in
+/// its return value's conversion, or before it, a killed agent refusing it -
+/// is ScriptAborted: nothing thrown, nothing reported under "report", and
+/// the caller treats it as the abort it is, never as a failure (Error;
+/// GitHub #612). The typed invocations below answer the same.
+///
 /// `identifier` is the callback type's identifier ("FrameRequestCallback",
 /// "TimerHandler:setTimeout", ...) - what Long Animation Frames reports as
 /// the invoker (HostHooks.recordTimingInfoForUserCallback), static for the
@@ -2759,8 +2777,9 @@ pub inline fn invokeCallbackFunction(realm: Context, identifier: []const u8, cal
 /// second, independent keep is safe: each owner releases only its own.
 ///
 /// A callback of a Window whose associated Document is not fully active is
-/// not run, as for invokeCallbackFunction: OperationFailed. `identifier` as
-/// for invokeCallbackFunction.
+/// not run, as for invokeCallbackFunction: OperationFailed; one the host's
+/// abort ended, or its killed agent refused, is ScriptAborted, as there.
+/// `identifier` as for invokeCallbackFunction.
 pub inline fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const CallbackFunction, args: []const JSValue) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "constructCallbackFunction");
     return impl.constructCallbackFunction(realm, identifier, callback, args);
@@ -2770,8 +2789,10 @@ pub inline fn constructCallbackFunction(realm: Context, identifier: []const u8, 
 /// called as a function, or through its `operation`. `realm` and the
 /// incumbent as for invokeCallbackFunction; `callback` is BORROWED. A
 /// callback of a Window whose associated Document is not fully active is not
-/// run, as for invokeCallbackFunction: OperationFailed. `identifier` is the
-/// callback interface's identifier ("NodeFilter", ...), as for
+/// run, as for invokeCallbackFunction: OperationFailed; a call the host's
+/// abort ended - its Get of the operation included - or its killed agent
+/// refused is ScriptAborted, as there. `identifier` is the callback
+/// interface's identifier ("NodeFilter", ...), as for
 /// invokeCallbackFunction.
 pub inline fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const CallbackInterface, operation: []const u8, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "callUserObjectOperation");

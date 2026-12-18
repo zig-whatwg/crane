@@ -418,6 +418,14 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 /// destroyWindowRealm detached - with OperationFailed, nothing called, thrown
 /// or reported, as the V8 adapter does (engine_protocol.zig
 /// invokeCallbackFunction; tests/v8/page_realm_operations_test.zig pins it).
+/// TODO (once linked, with [script_abort] and [agent_kill]): a call the
+/// host's abort ended answers error.ScriptAborted, never OperationFailed and
+/// never a throw (engine.Error; GitHub #612). The adapter asks the abort
+/// itself - JSContextGroupSetExecutionTimeLimit's callback returns true -
+/// so it knows the call JSObjectCallAsFunction then ends is its abort's,
+/// not a script's throw; WebKit's own bindings ask vm.isTerminationException
+/// (JSDOMExceptionHandling.cpp reportException), which the public C API does
+/// not expose. A killed agent's callback is refused with ScriptAborted too.
 // TODO(refcount step 7, docs/engine-protocol.md "Deferred teardown"): when
 // this adapter binds platform objects and invokes callbacks, it counts every
 // binding entry and every native-to-script callback invocation on the agent's
