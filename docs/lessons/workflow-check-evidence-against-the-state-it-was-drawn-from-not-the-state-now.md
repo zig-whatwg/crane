@@ -5,7 +5,7 @@
 
 **Why**: merge_gate checked the A/B's list against the 1-in-4 sample of the worklist at the lane's current tip. That sample is taken by line number, so every line main inserted after the A/B shifted it, and an A/B that had run exactly what it was asked was refused. It also required every file main added later, including Crane tests in areas the lane never touches, which their own lanes' A/Bs had already gated. On the cost side, it read one window per pair. A pair split over two windows, or a memory window at an earlier tip that main had already ruled still stands, could not be read at all.
 
-**What Happened** (lane mgpair1, GitHub #582 and #600, 2026-12-18): in one week four lanes needed hand rulings or reruns for this:
+**What Happened** (lane mgpair1, GitHub #582 and #600, 2026-12-18): in one week five lanes needed hand rulings or reruns for this:
 - bin1 re-ran a 3,532-file A/B for the shifted sample;
 - clk574, bfh1 and geo6 needed per-file or whole-A/B `ab-waived` rulings for Crane tests main added after their A/Bs;
 - geo6's pair, split over the geometry pages and the rest, needed `cost-waived only`;
