@@ -3168,7 +3168,7 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             continue;
         }
         if (kind == .@"evidence-stands" and EvidenceStands.parse(key) == null) {
-            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>", .{n}));
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>[\\t<kinds: ab, native, smoke, cost-instructions, cost-memory, comma-separated>]", .{n}));
             continue;
         }
         if (kind == .@"ab-base" and AbBaseKey.parse(key) == null) {
@@ -3225,16 +3225,62 @@ pub const EvidenceStands = struct {
     path: []const u8,
     tree: []const u8,
     reason: []const u8,
+    /// The kinds of evidence it covers (GitHub #602): the optional column
+    /// after the reason. Null: every kind, as before the column.
+    kinds: ?EvidenceKinds = null,
 
     pub fn parse(key: []const u8) ?EvidenceStands {
         var it = mem.splitScalar(u8, key, '\t');
         const path = it.next() orelse return null;
         const tree = it.next() orelse return null;
-        const reason = mem.trim(u8, it.rest(), " ");
+        var rest = it.rest();
+        var kinds: ?EvidenceKinds = null;
+        if (mem.lastIndexOfScalar(u8, rest, '\t')) |t| {
+            kinds = parseEvidenceKinds(rest[t + 1 ..]) orelse return null;
+            rest = rest[0..t];
+        }
+        const reason = mem.trim(u8, rest, " ");
         if (path.len == 0 or tree.len == 0 or reason.len == 0) return null;
-        return .{ .path = path, .tree = tree, .reason = reason };
+        return .{ .path = path, .tree = tree, .reason = reason, .kinds = kinds };
     }
 };
+
+/// The kinds of evidence an `evidence-stands` ruling may name (lane mgtool3,
+/// GitHub #602): the A/B (with its bug-finding gate and WPT verify), the
+/// native gates (`zig build test`, test-browser, the wpt-runner build,
+/// test-verify, check-cross-links), the release smoke, and each half of a
+/// cost pair - its instruction (or a Mac pair's time) verdict and its memory
+/// pass. A refactor on a per-call path may leave the A/B and the memory
+/// window standing but not the instruction pair ([ruling clk574-10]).
+pub const EvidenceKind = enum { ab, native, smoke, @"cost-instructions", @"cost-memory" };
+pub const EvidenceKinds = std.EnumSet(EvidenceKind);
+
+/// A kinds column: kinds by name, comma-separated, at least one; null when a
+/// name is no kind.
+pub fn parseEvidenceKinds(text: []const u8) ?EvidenceKinds {
+    var set: EvidenceKinds = .empty;
+    var it = mem.splitScalar(u8, text, ',');
+    while (it.next()) |raw| {
+        const name = mem.trim(u8, raw, " ");
+        set.insert(std.meta.stringToEnum(EvidenceKind, name) orelse return null);
+    }
+    if (set.count() == 0) return null;
+    return set;
+}
+
+/// A set of kinds as a person reads it: `ab, cost-memory`.
+fn kindsText(arena: Allocator, set: EvidenceKinds) ![]const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var copy = set;
+    var it = copy.iterator();
+    while (it.next()) |k| try names.append(arena, @tagName(k));
+    return mem.join(arena, ", ", names.items);
+}
+
+/// The kind a native gate's run is.
+fn nativeEvidenceKind(kind: NativeKind) EvidenceKind {
+    return if (kind == .smoke) .smoke else .native;
+}
 
 /// An `ab-base` ruling's key ([ruling abfast1-8]): an A/B whose base is not
 /// its tip's merge base with main stands when main rules that main's later
@@ -4069,7 +4115,7 @@ pub const Context = struct {
             if (t.problem) |p| return .{ .problem = try std.fmt.allocPrint(c.arena, "at the train tree {s} ({s}): {s}", .{ short, t.file, p }), .how = "" };
             return .{ .problem = null, .how = t.how };
         }
-        return c.standing(it.tree, reachOf(it.kind));
+        return c.standing(it.tree, reachOf(it.kind), .initOne(nativeEvidenceKind(it.kind)));
     }
 
     /// Whether a smoke run from the console store stands for the tip (lane
@@ -4178,8 +4224,10 @@ pub const Context = struct {
     }
 
     /// Whether evidence at `tree` (any abbreviation git resolves) stands
-    /// for the tip, for a kind of evidence with `reach`.
-    pub fn standing(c: *Context, tree_text: []const u8, reach: Reach) !Standing {
+    /// for the tip, for a kind of evidence with `reach`; `kinds` are what the
+    /// evidence is, which an `evidence-stands` ruling with a kinds column
+    /// must cover (GitHub #602).
+    pub fn standing(c: *Context, tree_text: []const u8, reach: Reach, kinds: EvidenceKinds) !Standing {
         const tree = (try c.git.resolve(c.arena, tree_text)) orelse return .{ .problem = try std.fmt.allocPrint(c.arena, "names {s}, which is no commit here", .{tree_text}), .how = "" };
         if (mem.eql(u8, tree, c.tip)) return .{ .problem = null, .how = "the tip itself" };
         const diff = try c.git.names(c.arena, tree, c.tip, null);
@@ -4195,9 +4243,12 @@ pub const Context = struct {
                 // A file the lane changes, changed again after the evidence:
                 // it stands only by main's `evidence-stands` ruling for this
                 // file at this tree ([ruling tools2-1]).
-                switch (try c.evidenceStands(p, tree)) {
+                switch (try c.evidenceStands(p, tree, kinds)) {
                     .stands => |by| {
-                        try stood.print(c.arena, "; {s} stands by [ruling {s}]: {s}", .{ p, by.id, by.reason });
+                        if (by.kinds) |k|
+                            try stood.print(c.arena, "; {s} stands by [ruling {s}] for {s}: {s}", .{ p, by.id, try kindsText(c.arena, k), by.reason })
+                        else
+                            try stood.print(c.arena, "; {s} stands by [ruling {s}]: {s}", .{ p, by.id, by.reason });
                         continue;
                     },
                     .none => {},
@@ -4353,10 +4404,10 @@ pub const Context = struct {
 
     /// Whether a waiver ruled for `tree_text` stands for what it waives
     /// (`WaiverFor`): `binds` says how, `not` why not.
-    fn waiverBinds(c: *Context, tree_text: []const u8, want: WaiverFor) !union(enum) { binds: []const u8, not: []const u8 } {
+    fn waiverBinds(c: *Context, tree_text: []const u8, want: WaiverFor, kinds: EvidenceKinds) !union(enum) { binds: []const u8, not: []const u8 } {
         switch (want) {
             .tip => |reach| {
-                const st = try c.standing(tree_text, reach);
+                const st = try c.standing(tree_text, reach, kinds);
                 if (st.problem) |p| return .{ .not = p };
                 return .{ .binds = st.how };
             },
@@ -4372,8 +4423,9 @@ pub const Context = struct {
     const Stands = union(enum) {
         /// No `evidence-stands` ruling names the file.
         none,
-        /// Main's ruling lets the file stand for evidence at this tree.
-        stands: struct { id: []const u8, reason: []const u8 },
+        /// Main's ruling lets the file stand for evidence at this tree (for
+        /// `kinds` only, when it names them).
+        stands: struct { id: []const u8, reason: []const u8, kinds: ?EvidenceKinds = null },
         /// A ruling names the file but not for this evidence: why.
         refused: []const u8,
     };
@@ -4383,7 +4435,9 @@ pub const Context = struct {
     /// must name this file and a tree git resolves to `tree`, and main's (or
     /// the user's) held-files line must carry its id. Never a test file or a
     /// gate data file (`checkEvidenceStandsRulings` refuses such a ruling).
-    fn evidenceStands(c: *Context, path: []const u8, tree: []const u8) !Stands {
+    /// A ruling with a kinds column covers only evidence whose every kind in
+    /// `kinds` it names (GitHub #602); one without covers every kind.
+    fn evidenceStands(c: *Context, path: []const u8, tree: []const u8, kinds: EvidenceKinds) !Stands {
         var other: ?[]const u8 = null;
         for (c.rulings) |*r| {
             if (r.kind != .@"evidence-stands") continue;
@@ -4398,13 +4452,15 @@ pub const Context = struct {
                 if (other == null) other = try std.fmt.allocPrint(c.arena, "[ruling {s}] lets {s} stand for evidence at {s} only", .{ r.id, path, named[0..@min(named.len, 10)] });
                 continue;
             }
+            // mgtool3 red: the kinds are read, not yet held to.
+            _ = kinds;
             var buf: [256]u8 = undefined;
             if (rulingSource(c.held, r.id, &buf) == null) {
                 if (other == null) other = try std.fmt.allocPrint(c.arena, "ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
                 continue;
             }
             r.used = true;
-            return .{ .stands = .{ .id = r.id, .reason = key.reason } };
+            return .{ .stands = .{ .id = r.id, .reason = key.reason, .kinds = key.kinds } };
         }
         if (other) |why| return .{ .refused = why };
         return .none;
@@ -4646,6 +4702,18 @@ fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8,
 /// `cost *` its window's.
 pub const WaiverFor = union(enum) { tip: Reach, evidence: []const u8 };
 
+/// The kinds of evidence a waiver stands in for (GitHub #602): its tree
+/// must stand as that evidence would. `ab-waived` the A/B; `cost-waived
+/// memory` the memory pass and every other `cost-waived` the instruction
+/// side; anything else every kind, as before the kinds.
+fn waiverKinds(kind: RulingKind, key: []const u8) EvidenceKinds {
+    return switch (kind) {
+        .@"ab-waived" => .initOne(.ab),
+        .@"cost-waived" => if (mem.eql(u8, key, "memory")) .initOne(.@"cost-memory") else .initOne(.@"cost-instructions"),
+        else => .full,
+    };
+}
+
 /// What a search for a waiver found (`waiverFind`).
 pub const WaiverHit = union(enum) {
     /// No line of that kind and key.
@@ -4674,7 +4742,7 @@ fn waiverFind(ctx: *Context, kind: RulingKind, key: ?[]const u8, want: WaiverFor
             return .{ .refused = .{ .ruling = r, .why = try std.fmt.allocPrint(arena, "rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.line_no, r.id }), .unheld = true } };
         const trees: []const []const u8 = if (r.tree) |t| try arena.dupe([]const u8, &.{t}) else try ctx.heldCommits(r.id);
         if (trees.len == 0) try why.print(arena, "; rulings.txt:{d} names no tree, and main's [ruling {s}] line names no commit", .{ r.line_no, r.id });
-        for (trees) |t| switch (try ctx.waiverBinds(t, want)) {
+        for (trees) |t| switch (try ctx.waiverBinds(t, want, waiverKinds(kind, r.key))) {
             .binds => |how| return .{ .binds = .{ .ruling = r, .tree = t, .how = how, .src = mem.trim(u8, src, " ") } },
             .not => |p| try why.print(arena, "; rulings.txt:{d} for {s}: {s}", .{ r.line_no, t, p }),
         };
@@ -5654,7 +5722,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                     if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: its arguments lack {s}", .{ it.file, w });
                     continue;
                 }
-                const st = try ctx.standing(it.tree, reachOf(it.kind));
+                const st = try ctx.standing(it.tree, reachOf(it.kind), .initOne(.native));
                 if (st.problem) |p| {
                     if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                     continue;
@@ -5716,7 +5784,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (!run.hasStep("ab") or !run.hasStep("bug")) break :blk "its steps do not include both ab and bug";
             if (!run.compare.reconciled()) break :blk try std.fmt.allocPrint(arena, "NOT RECONCILED: the block declares {?d} files and {?d} subtests that changed, {s} lists {d} and {d} (a cut log head? give ab-compare.txt)", .{ run.compare.declared_files, run.compare.declared_subs, run.compare_file, run.compare.files.len, run.compare.subs.len });
             if (run.bug.gate == null or run.bug.differences == null or run.bug.build_compare == null) break :blk try std.fmt.allocPrint(arena, "{s} lacks wpt_build_compare's `bug-finding gate:`, `differences:` or `build compare:` line", .{run.bug_file});
-            const st = try ctx.standing(run.compare.tip, .runner);
+            const st = try ctx.standing(run.compare.tip, .runner, .initOne(.ab));
             if (st.problem) |p| break :blk p;
             // An A/B made before the map is held to the rules it was made under.
             if (!try abPredatesMap(arena, git, run)) {
@@ -5733,7 +5801,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         break;
     }
     if (ab_ok) |run| {
-        const st = try ctx.standing(run.compare.tip, .runner);
+        const st = try ctx.standing(run.compare.tip, .runner, .initOne(.ab));
         try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
         try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
@@ -5908,6 +5976,16 @@ const CostWant = enum {
     instructions,
     memory,
 
+    /// The kind of evidence such a window is to an `evidence-stands` ruling
+    /// (GitHub #602). A Mac pair's own memory pass is checked as the memory
+    /// half apart (`checkCostRows`).
+    fn evidenceKind(want: CostWant) EvidenceKind {
+        return switch (want) {
+            .full, .instructions => .@"cost-instructions",
+            .memory => .@"cost-memory",
+        };
+    }
+
     fn takes(want: CostWant, run: CostRun) bool {
         return switch (want) {
             .full => !run.instructions_verdict and run.default_pass,
@@ -5925,11 +6003,11 @@ fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evi
 
 /// Why a cost window does not stand as a pair (or a pair's part) for the
 /// tip, or null when it does.
-fn costRunProblem(arena: Allocator, ctx: *Context, git: Git, opts: Options, run: CostRun) !?[]const u8 {
+fn costRunProblem(arena: Allocator, ctx: *Context, git: Git, opts: Options, run: CostRun, kind: EvidenceKind) !?[]const u8 {
     if (run.verdict == null) return "no VERDICT line";
     if (run.tip.len == 0) return "no WINDOW file naming the tip";
     if (run.exit) |e| if (e > 1) return try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
-    const st = try ctx.standing(run.tip, .build);
+    const st = try ctx.standing(run.tip, .build, .initOne(kind));
     if (st.problem) |p| {
         // A pair on the cost base of the day that a later merge of
         // main voided: say so, so main can rule on it at once.
@@ -5982,7 +6060,7 @@ fn findCostGroup(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     var groups: std.ArrayList(Building) = .empty;
     for (ev.costs) |run| {
         if (!want.takes(run)) continue;
-        if (try costRunProblem(arena, ctx, git, opts, run)) |w| {
+        if (try costRunProblem(arena, ctx, git, opts, run, want.evidenceKind())) |w| {
             if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.dir, w });
             continue;
         }
@@ -6061,10 +6139,20 @@ fn checkGroupRows(arena: Allocator, ctx: *Context, need: CostNeed, g: CostGroup,
         try report.refused("cost: the {d} " ++ what ++ "s' rows do not cover {d} workload(s) the diff needs: {s} ({s}: a window over them, or a `cost-waived only` ruling)", .{ g.runs.len, gone.len, try someOf(arena, gone, 12), try g.dirs(arena) });
 }
 
+/// Whether every window of `g` stands for the tip as evidence of `kind`
+/// (GitHub #602: a Mac pair that stands for its instruction verdict by an
+/// `evidence-stands` ruling naming only that kind does not stand for its
+/// memory pass).
+fn groupStandsFor(ctx: *Context, g: CostGroup, kind: EvidenceKind) !bool {
+    // mgtool3 red: not yet read.
+    _ = .{ ctx, g, kind };
+    return true;
+}
+
 /// The window found, what its base is to its tip, and its verdict line,
 /// quoted.
 fn reportCostRun(arena: Allocator, ctx: *Context, run: CostRun, why: []const u8, report: *Report) !void {
-    const st = try ctx.standing(run.tip, .build);
+    const st = try ctx.standing(run.tip, .build, .initOne(.@"cost-instructions"));
     try report.ok("cost pair ({s}): {s}, tip {s} base {s}, {s}", .{ why, run.dir, run.tip, run.base, st.how });
     switch (try costBase(arena, ctx, run)) {
         .before => |ended| try report.ok("cost pair base: {s}: before the cost-base check: the window ended {s}, before its cut-over {s} ([ruling costbase1-2]): its base is read as it was, not checked", .{ run.base, try stampText(arena, ended), try stampText(arena, cost_base_check_from) }),
@@ -6339,7 +6427,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
     // or an earlier one (GitHub #582).
     var memory: ?CostGroup = null;
     if (need.memory) |m| {
-        if (pair.allMemory()) {
+        if (pair.allMemory() and try groupStandsFor(ctx, pair, .@"cost-memory")) {
             try report.ok("cost: the memory pass ran, as {s} needs", .{m});
         } else {
             const found_m = try findCostGroup(arena, ctx, git, opts, ev, .memory);
@@ -6348,7 +6436,7 @@ fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: E
                 const host = mg.runs[0].host;
                 var where: []const u8 = "";
                 if (!mem.eql(u8, mg.tip, pair.tip)) {
-                    const st = try ctx.standing(mg.tip, .build);
+                    const st = try ctx.standing(mg.tip, .build, .initOne(.@"cost-memory"));
                     where = try std.fmt.allocPrint(arena, " at {s}, instructions at {s}: the memory windows stand for the tip - {s}", .{ mg.tip[0..10], pair.tip[0..10], st.how });
                 }
                 try report.ok("cost: the memory pass ran, as {s} needs - the split pair: instructions on {s}, memory on {s} ({s}){s}", .{ m, pair.runs[0].host, host, try mg.dirs(arena), where });
@@ -6470,7 +6558,7 @@ fn findGreen(ctx: *Context, ev: Evidence, f: FailingTest) !union(enum) { green: 
             }
         }
         const line = shown orelse continue;
-        const st = try ctx.standing(g.tree, .suites);
+        const st = try ctx.standing(g.tree, .suites, .initOne(.native));
         if (st.problem) |p| {
             if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s} shows it passing, {s}", .{ g.file, p });
             continue;
@@ -9849,6 +9937,110 @@ test "the check: a ruled FLAKY clears in an `&&`-chained gate, and the steps the
     printProblems(&r3);
     try testing.expectEqual(@as(u32, 0), r3.problems);
     try testing.expect(reportHas(&r3, "OK zig build test-browser on linux", "gate-linux-rest.log"));
+}
+
+// ---------------------------------------------------------------------------
+// An evidence-stands ruling names the kinds of evidence it covers (lane
+// mgtool3, GitHub #602).
+
+test "rulings: an `evidence-stands` line may end in a kinds column; a line without it covers every kind (GitHub #602)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const r = try parseRulings(ar, "x-1\tevidence-stands\tsrc/a.zig\tabc1234\ta pure refactor\tab, cost-memory\n" ++
+        "x-2\tevidence-stands\tsrc/a.zig\tabc1234\ta pure refactor\n" ++
+        "x-3\tevidence-stands\tsrc/a.zig\tabc1234\ta pure refactor\tcost\n" ++
+        "x-4\tevidence-stands\tsrc/a.zig\tabc1234\ta pure refactor\t\n" ++
+        "x-5\tevidence-stands\tsrc/a.zig\tabc1234\tab,native,smoke,cost-instructions,cost-memory\n", &bad);
+    // x-5's last column is its reason: a line needs a reason before its kinds.
+    try testing.expectEqual(@as(usize, 3), r.len);
+    const one = EvidenceStands.parse(r[0].key).?;
+    try testing.expectEqualStrings("a pure refactor", one.reason);
+    try testing.expect(one.kinds.?.contains(.ab) and one.kinds.?.contains(.@"cost-memory"));
+    try testing.expectEqual(@as(usize, 2), one.kinds.?.count());
+    try testing.expect(EvidenceStands.parse(r[1].key).?.kinds == null);
+    try testing.expect(EvidenceStands.parse(r[2].key).?.kinds == null);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:3: evidence-stands wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "cost-instructions, cost-memory") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:4: evidence-stands wants") != null);
+}
+
+test "the check: an `evidence-stands` ruling that names the A/B, the native gates, the smoke and the memory window lets those stand and refuses the instruction window at the same tree (clk574-10's case, GitHub #602)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " main", "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_a ++ " " ++ sha_b, "");
+    // The lane changed src/dom/a.zig after its evidence at sha_a: a refactor
+    // on a per-call path (clk574's hasPendingWork split).
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .linux_verdicts = .accepted };
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const held2 = held_text ++ "- 11:00 AM ET main: [ruling lane1-2] evidence-stands: src/dom/a.zig at aaaaaaaaaa for the A/B, the gates, the smoke and the memory window; NOT the instruction pair (a per-call path)\n";
+    const kinds_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta pure refactor on a per-call path\tab,native,smoke,cost-memory\n";
+    const at_a = comptime (linuxPart("cost-l", sha_a, "1111111111", need6, instr_within) ++ macMemoryPart("cost-m", sha_a, "1111111111", need6));
+
+    // 1. Only the windows at sha_a: the memory window stands, the instruction
+    // window does not, and the pair is missing, saying why.
+    const r1 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &at_a, rulings_text ++ kinds_line), held2, by_path);
+    try testing.expect(reportHas(&r1, "MISSING cost pair", "cost-l: at aaaaaaaaaa, which differs from the tip in src/dom/a.zig"));
+    try testing.expect(reportHas(&r1, "MISSING cost pair", "[ruling lane1-2] lets src/dom/a.zig stand at aaaaaaaaaa for ab, native, smoke, cost-memory only, not for cost-instructions"));
+    try testing.expect(reportHas(&r1, "OK A/B", "src/dom/a.zig stands by [ruling lane1-2] for ab, native, smoke, cost-memory"));
+    try testing.expect(reportHas(&r1, "OK zig build test on linux", "stands by [ruling lane1-2]"));
+    try testing.expectEqual(@as(u32, 1), r1.problems);
+
+    // 2. The instruction window re-run at the tip: the split pair stands -
+    // instructions at the tip, the memory window at sha_a by the ruling.
+    const rerun = comptime (at_a ++ linuxPart("cost-l2", sha_b, "2222222222", need6, instr_within));
+    const r2 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &rerun, rulings_text ++ kinds_line), held2, by_path);
+    printProblems(&r2);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost pair", "cost-l2, tip"));
+    try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "memory on chat3 (cost-m) at aaaaaaaaaa, instructions at bbbbbbbbbb"));
+    try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "stands by [ruling lane1-2] for ab, native, smoke, cost-memory"));
+
+    // 3. The same ruling without the kinds column keeps today's meaning: it
+    // lets the instruction window at sha_a stand too.
+    const all_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta pure refactor on a per-call path\n";
+    const r3 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &at_a, rulings_text ++ all_line), held2, by_path);
+    printProblems(&r3);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK cost pair", "cost-l, tip"));
+
+    // 4. A ruling for the instruction side only leaves the memory window
+    // refused, and the memory pass missing.
+    const instr_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta pure refactor on a per-call path\tab,native,smoke,cost-instructions\n";
+    const r4 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &at_a, rulings_text ++ instr_line), held2, by_path);
+    try testing.expect(reportHas(&r4, "OK cost pair", "cost-l, tip"));
+    try testing.expect(reportHas(&r4, "REFUSED cost: the memory pass is required", "not for cost-memory"));
+    try testing.expectEqual(@as(u32, 1), r4.problems);
+}
+
+test "the check: a Mac pair that stands for its instruction verdict by a ruling naming only that kind does not stand for its own memory pass (GitHub #602)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const held2 = held_text ++ "- 11:00 AM ET main: [ruling lane1-2] evidence-stands: src/dom/a.zig at aaaaaaaaaa\n";
+    const pair = targetedWindow(sha_a, "D M C", need6);
+    const instr_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta refactor\tab,native,smoke,cost-instructions\n";
+    const r1 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &pair, rulings_text ++ instr_line), held2, by_path);
+    try testing.expect(reportHas(&r1, "OK cost pair", "cost, tip"));
+    try testing.expect(reportHas(&r1, "REFUSED cost: the memory pass is required", "not for cost-memory"));
+    // Naming both halves, the pair's own memory pass counts.
+    const both_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\ta refactor\tab,native,smoke,cost-instructions,cost-memory\n";
+    const r2 = try check(ar, g.git(), opts, try evidenceWithCostRulings(ar, sha_a, &pair, rulings_text ++ both_line), held2, by_path);
+    printProblems(&r2);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost: the memory pass ran", "nodes"));
 }
 
 // ---------------------------------------------------------------------------
