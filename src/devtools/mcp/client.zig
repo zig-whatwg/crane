@@ -7,6 +7,7 @@
 //! network, dialogs) are current whenever a tool reads them.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const LocalLink = @import("../server.zig").LocalLink;
 const platform = @import("platform");
@@ -45,6 +46,20 @@ pub const Client = struct {
     link: *LocalLink,
     next_id: i64 = 1,
     sink: ?EventSink = null,
+    /// Debug builds: what the client did with the messages it took (GitHub
+    /// #618's tests read it).
+    counts: if (builtin.mode == .debug) Counts else void = if (builtin.mode == .debug) .{} else {},
+
+    pub const Counts = struct {
+        /// Bytes of messages parsed into std.json.Value.
+        parsed_bytes: usize = 0,
+        /// Answers kept as their text for the caller's own reader
+        /// (`callText`), and their bytes.
+        text_answers: usize = 0,
+        text_answer_bytes: usize = 0,
+        /// Of those, answers not in the id-first form, known by a parse.
+        text_fallbacks: usize = 0,
+    };
 
     pub const Error = error{ Timeout, Closed, OutOfMemory };
 
@@ -181,6 +196,7 @@ pub const Client = struct {
     /// that, else an event (to the sink) or a stray answer (dropped).
     fn take(self: *Client, text: []u8, want: ?i64) Error!?Response {
         defer self.allocator.free(text);
+        if (builtin.mode == .debug) self.counts.parsed_bytes += text.len;
         const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, text, .{}) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return null,
