@@ -407,10 +407,12 @@ pub fn displayHidden(node: *Instance) anyerror!bool {
     }
     var at: ?*Instance = node;
     while (at) |element| : (at = parent(element)) {
-        if (try style.computedStyle(element, null)) |computed| {
-            defer computed.release();
-            if (computed.style.display().box == .none) return true;
-        } else if (attribute(element, "hidden") != null) return true;
+        // The first node with a computed style answers for itself and its
+        // ancestors in one read: its ancestors are its flat-tree ancestors,
+        // each with a style (GitHub #597: a read per ancestor here was most
+        // of the accessibility tree's reads).
+        if (try style.displayNoneInFlatTree(element)) |hidden| return hidden;
+        if (attribute(element, "hidden") != null) return true;
     }
     return false;
 }
@@ -947,6 +949,12 @@ pub fn computedName(allocator: Allocator, node: *Instance, options: Options) ![]
     defer arena.deinit();
     var scope = node;
     while (parent(scope)) |ancestor| scope = ancestor;
+    // GitHub #597: the name's walk (its contents, its labels, their hidden
+    // checks) reads style through one reader.
+    var styles = style.TreeStyleReader.init(allocator);
+    defer styles.deinit();
+    const styles_scope = if (interfaces.Node.get_ownerDocument(node) catch null) |document| styles.open(document) else null;
+    defer if (styles_scope) |s| s.close();
     var names = try Names.init(arena.allocator(), scope, options);
     const value = try names.raw(node);
     return flatten(allocator, value);

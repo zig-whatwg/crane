@@ -163,13 +163,13 @@ pub const CookieStoreManager = struct {
         }
     }
 
-    pub fn call_subscribe(instance: *runtime.Instance, subscriptions: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_subscribe(instance: *runtime.Instance, subscriptions: []const CookieStoreGetOptions) anyerror!runtime.JSValue {
         if (comptime !implemented.call_subscribe) @compileError("CookieStoreManagerImpl declares no call_subscribe: CookieStoreManager.subscribe is not implemented");
 
         return try CookieStoreManagerImpl.call_subscribe(instance, subscriptions);
     }
 
-    pub fn call_unsubscribe(instance: *runtime.Instance, subscriptions: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_unsubscribe(instance: *runtime.Instance, subscriptions: []const CookieStoreGetOptions) anyerror!runtime.JSValue {
         if (comptime !implemented.call_unsubscribe) @compileError("CookieStoreManagerImpl declares no call_unsubscribe: CookieStoreManager.unsubscribe is not implemented");
 
         return try CookieStoreManagerImpl.call_unsubscribe(instance, subscriptions);
@@ -179,6 +179,13 @@ pub const CookieStoreManager = struct {
         if (comptime !implemented.call_getSubscriptions) @compileError("CookieStoreManagerImpl declares no call_getSubscriptions: CookieStoreManager.getSubscriptions is not implemented");
         return try CookieStoreManagerImpl.call_getSubscriptions(instance);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_subscribe", 0b1 },
+        .{ "call_unsubscribe", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

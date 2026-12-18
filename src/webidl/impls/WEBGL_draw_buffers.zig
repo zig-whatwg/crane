@@ -40,7 +40,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 }
 
 /// Operation: drawBuffersWEBGL
-pub fn call_drawBuffersWEBGL(instance: *runtime.Instance, buffers: runtime.JSValue) anyerror!void {
+pub fn call_drawBuffersWEBGL(instance: *runtime.Instance, buffers: []const typedefs.GLenum) anyerror!void {
     _ = instance;
     _ = buffers;
     return error.NotImplemented;

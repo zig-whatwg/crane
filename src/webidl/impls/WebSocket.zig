@@ -889,22 +889,21 @@ fn binaryPayload(
     data: []const u8,
 ) ?engine.Owned {
     const ctx = instance.ctx;
-    // The ArrayBuffer COPIES the bytes into a buffer the engine owns, so the
-    // pump's receive buffer does not have to outlive the call. Made in the
-    // socket's realm (the pump's task entered it).
-    const buffer = engine.createArrayBuffer(ctx, data) catch return null;
     switch (internal.binary_type) {
-        ._arraybuffer_ => return buffer,
+        // The ArrayBuffer COPIES the bytes into a buffer the engine owns, so
+        // the pump's receive buffer does not have to outlive the call. Made
+        // in the socket's realm (the pump's task entered it).
+        ._arraybuffer_ => return engine.createArrayBuffer(ctx, data) catch return null,
         ._blob_ => {
-            defer buffer.release();
             // Built through Blob's own constructor rather than by reaching into
-            // its impl: `new Blob([arrayBuffer])`, assembled here. The Blob
-            // copies the bytes into its BlobData.
-            const parts = engine.createSequenceOfValues(ctx, &.{buffer.value}) catch return null;
-            defer parts.release();
+            // its impl: `new Blob([bytes])`, its one part converted - a buffer
+            // source over the frame's bytes, which "process blob parts"
+            // copies into the Blob's BlobData (it only reads them).
+            var bytes: webidl.ArrayBuffer = .{ .data = @constCast(data), .detached = false };
+            const parts = [_]typedefs.BlobPart{.{ .buffer_source = .{ .array_buffer = &bytes } }};
             const blob = interfaces.Blob.call_constructor(
                 ctx,
-                webidl.Opt(runtime.JSValue).passed(parts.borrow()),
+                webidl.Opt([]const typedefs.BlobPart).passed(&parts),
                 webidl.Opt(dictionaries.BlobPropertyBag).notPassed(),
             ) catch return null;
             return .{ .value = runtime.JSValue.fromInstance(blob) };

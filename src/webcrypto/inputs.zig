@@ -6,23 +6,17 @@ const engine = @import("engine");
 const keys = @import("key.zig");
 const jwk = @import("jwk.zig");
 
-pub fn usages(realm: runtime.Context, value: runtime.JSValue) engine.Error!keys.Usages {
-    const Sequence = struct {
-        realm: runtime.Context,
-        result: keys.Usages = keys.Usages.empty,
-
-        fn each(data: ?*anyopaque, item: runtime.JSValue) engine.Error!void {
-            const self: *@This() = @ptrCast(@alignCast(data.?));
-            const text = try engine.convertToDOMString(self.realm, item, self.realm.allocator);
-            defer self.realm.allocator.free(text);
-            // Convert each enum before asking the iterator for its next item.
-            self.result.insert(std.meta.stringToEnum(keys.Usage, text) orelse return error.TypeError);
-        }
-    };
-    if (engine.typeOf(realm, value) != .object) return error.TypeError;
-    var sequence: Sequence = .{ .realm = realm };
-    if (!try engine.iterate(realm, value, Sequence.each, &sequence)) return error.TypeError;
-    return sequence.result;
+/// The usages of a `sequence<KeyUsage>` the binding converted, each element
+/// a KeyUsage enum value (WebIDL 3.2.21 and 3.2.19: an unknown string was the
+/// conversion's TypeError; GitHub #505). The KeyUsage values and the key's
+/// usages are one list (key.zig `Usage`), read by each value's IDL spelling.
+pub fn usages(list: anytype) keys.Usages {
+    var result: keys.Usages = .empty;
+    for (list) |usage| {
+        const spelling = @TypeOf(usage).idl_values[@backingInt(usage)];
+        if (std.meta.stringToEnum(keys.Usage, spelling)) |known| result.insert(known);
+    }
+    return result;
 }
 
 pub const Import = union(enum) {

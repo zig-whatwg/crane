@@ -1426,6 +1426,16 @@ pub fn collectGarbageNow(agent: *Agent) void {
     ffi.v8_Isolate_RequestGarbageCollection(entered.isolate);
 }
 
+/// `collectGarbageNow`'s collection with nothing of what it found dead run:
+/// for a collection asked for while a DOM algorithm is on the agent's stack,
+/// whose finalizers and trees the agent's queue owes to the outermost
+/// binding exit (DeferredTeardown.oweRequestedCollection; GitHub #505).
+pub fn collectGarbageOwing(agent: *Agent) void {
+    const entered = EnteredIsolate.of(agent);
+    defer entered.leave();
+    ffi.v8_Isolate_RequestGarbageCollectionOwing(entered.isolate);
+}
+
 /// HTML "perform a microtask checkpoint" for the agent's event loop, at its
 /// own points (a task's end, the parser's): every microtask queue of the
 /// agent - the isolate's default, then each window agent's
@@ -1947,6 +1957,14 @@ pub fn queueAgentMicrotask(realm: Context, steps: engine.RealmSteps, data: ?*any
 ///   the next turn (engine.deferTeardowns). What the teardown let go of is
 ///   V8's to collect at its next collection, as what a Blink finalizer lets
 ///   go of is.
+/// Inside a DOM algorithm (a getter a binding's conversion ran, a callback a
+/// native algorithm invoked), `.critical` collects and runs nothing it found
+/// dead: no finalizer - a frame below may hold the object - no checkpoint -
+/// HTML performs one only when the JavaScript execution context stack is
+/// empty (8.1.4.4 "clean up after running script", step 3) - and no
+/// teardown. The agent's queue owes them to the outermost binding exit, as
+/// a requested collection's (DeferredTeardown.oweRequestedCollection;
+/// GitHub #505).
 /// It was three LowMemoryNotifications with checkpoints between at
 /// `.critical` - at least six full collections for every page that ended -
 /// and ContextDisposedNotification at `.moderate`, which starts no collection.
@@ -1958,6 +1976,12 @@ pub fn notifyMemoryPressure(agent: *Agent, level: engine.MemoryPressure) void {
             // This collection takes the page a navigation left, too: what
             // that navigation owed is paid (navigation_collection.zig).
             _ = ffi.v8_Isolate_TakeNavigationCollectionOwed(entered.isolate);
+            if (deferredTeardownOf(entered.isolate)) |queue| {
+                if (queue.oweRequestedCollection()) {
+                    ffi.v8_Isolate_MemoryPressureNotificationOwing(entered.isolate, .critical);
+                    return;
+                }
+            }
             ffi.v8_Isolate_MemoryPressureNotification(entered.isolate, .critical);
             checkpointEveryQueue(entered.isolate);
             if (!teardownsHeld(entered.isolate)) {

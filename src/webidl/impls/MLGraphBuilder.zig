@@ -306,7 +306,7 @@ pub fn call_layerNormalization(instance: *runtime.Instance, input: *runtime.Inst
 }
 
 /// Operation: pad
-pub fn call_pad(instance: *runtime.Instance, input: *runtime.Instance, beginningPadding: runtime.JSValue, endingPadding: runtime.JSValue, options: webidl.Opt(dictionaries.MLPadOptions)) anyerror!*runtime.Instance {
+pub fn call_pad(instance: *runtime.Instance, input: *runtime.Instance, beginningPadding: []const u32, endingPadding: []const u32, options: webidl.Opt(dictionaries.MLPadOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = input;
     _ = beginningPadding;
@@ -493,7 +493,7 @@ pub fn call_equal(instance: *runtime.Instance, a: *runtime.Instance, b: *runtime
 }
 
 /// Operation: slice
-pub fn call_slice(instance: *runtime.Instance, input: *runtime.Instance, starts: runtime.JSValue, sizes: runtime.JSValue, options: webidl.Opt(dictionaries.MLSliceOptions)) anyerror!*runtime.Instance {
+pub fn call_slice(instance: *runtime.Instance, input: *runtime.Instance, starts: []const u32, sizes: []const u32, options: webidl.Opt(dictionaries.MLSliceOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = input;
     _ = starts;
@@ -565,7 +565,7 @@ pub fn call_tanh(instance: *runtime.Instance, input: *runtime.Instance, options:
 }
 
 /// Operation: reshape
-pub fn call_reshape(instance: *runtime.Instance, input: *runtime.Instance, newShape: runtime.JSValue, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
+pub fn call_reshape(instance: *runtime.Instance, input: *runtime.Instance, newShape: []const u32, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = input;
     _ = newShape;
@@ -590,7 +590,7 @@ pub fn call_reciprocal(instance: *runtime.Instance, input: *runtime.Instance, op
 }
 
 /// Operation: expand
-pub fn call_expand(instance: *runtime.Instance, input: *runtime.Instance, newShape: runtime.JSValue, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
+pub fn call_expand(instance: *runtime.Instance, input: *runtime.Instance, newShape: []const u32, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = input;
     _ = newShape;
@@ -759,7 +759,7 @@ pub fn call_lstm(instance: *runtime.Instance, input: *runtime.Instance, weight: 
 }
 
 /// Operation: concat
-pub fn call_concat(instance: *runtime.Instance, inputs: runtime.JSValue, axis: u32, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
+pub fn call_concat(instance: *runtime.Instance, inputs: []const *runtime.Instance, axis: u32, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = inputs;
     _ = axis;
@@ -881,7 +881,7 @@ pub fn call_sigmoid(instance: *runtime.Instance, input: *runtime.Instance, optio
 }
 
 /// Operation: tile
-pub fn call_tile(instance: *runtime.Instance, input: *runtime.Instance, repetitions: runtime.JSValue, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
+pub fn call_tile(instance: *runtime.Instance, input: *runtime.Instance, repetitions: []const u32, options: webidl.Opt(dictionaries.MLOperatorOptions)) anyerror!*runtime.Instance {
     _ = instance;
     _ = input;
     _ = repetitions;

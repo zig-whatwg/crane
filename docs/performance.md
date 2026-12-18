@@ -462,6 +462,45 @@ asks the runner to call the tool for it:
   - The dumps now read through `dom.style.engine.TreeStyleReader`. It resolves with the filter,
     prepares the per-read inputs once, and starts each read below the nearest ancestor it read.
 
+### The reader rows: the accessibility snapshot and innerText
+
+Lane treeread1 (GitHub #597) added two pages of whole-tree readers on the same documentation page,
+each row as a warm read of an unchanged page and as the first read after the root's class flips
+(`.restyled *`, which every element's style reads, as `dump.markdown-docs-restyled`):
+
+- **`workloads/snapshot.html`**, an `mcp` page: `a11y.snapshot-docs` (4 calls a run) and
+  `a11y.snapshot-docs-restyled` (1), Crane's MCP `take_snapshot`: the Accessibility domain's
+  `getFullAXTree`, then the nodes Puppeteer keeps, one line each.
+- **`workloads/inner-text-docs.html`**: `style.inner-text-docs` (4) and
+  `style.inner-text-docs-restyled` (1), `document.body.innerText`.
+
+What they found, measured as instructions of whole launches (`perf stat`, Linux): the accessibility
+tree's warm call cost 93-97% of its cold one on every page measured, so its cost was not the
+cascade. It read every element's style 61 times on the documentation page and 183 times on a
+21,000-element article, and each read checked the active sheets again and walked its lineage from
+the root. Two changes:
+
+- **Every walk reads through one `TreeStyleReader`**, opened on the document's style engine for the
+  walk's extent (`TreeStyleReader.open`), so a read from code the walk calls - the host's focus and
+  inert answers, AccName's hidden checks, a pseudo-element's style - goes through it too: the
+  active sheets checked once (445,154 checks to 2 on the documentation page), each read starting
+  below the nearest ancestor read, every resolution filtered.
+- **AccName's hidden check makes one read** (`displayNoneInFlatTree`): it read the style of every
+  ancestor of the node it checked, for every check, two thirds of the article's reads.
+
+Measured (Linux, `perf stat`, 7 launches each, cold / warm, M instructions, base to tip):
+
+| reader | documentation page (7,251 elements) | 40-deep page (2,045) | article (20,978) |
+|---|---|---|---|
+| `getFullAXTree` | 3,567/3,314 to 1,796/1,587 | 3,633/3,581 to 1,244/1,196 | 38,145/36,771 to 11,272/10,445 |
+| `take_snapshot` | 4,763/4,542 to 3,009/2,792 | 4,057/4,000 to 1,669/1,618 | 46,724/40,341 to 17,055/14,019 |
+| `innerText` | 328/133 to 256/77 | 120/76 to 60/16 | 551/517 to 249/217 |
+| `DOMSnapshot` | 1,087/546 to 848/434 | 780/528 to 539/407 | 3,933/2,304 to 2,463/1,654 |
+| `window.find` | 315/120 to 242/64 | 112/70 to 51/10 | 565/469 to 186/178 |
+
+Every answer was the same, base against tip, on the four local pages, and the accessibility tree
+also on three live ones (the frame ids, random per process, set aside).
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even

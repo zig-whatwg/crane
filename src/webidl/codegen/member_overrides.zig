@@ -49,7 +49,16 @@ const svg_typed_same_object = "Chrome, Firefox and Safari keep one reflecting ob
     "so specs/supplementary/svg-typed-same-object.idl restates the member with it";
 const svg_typed_file = "svg-typed-same-object.idl";
 
+/// console.table's `properties` (lane seq1, ruling seq1-2): a departure from
+/// the Console Standard, listed in docs/deviations.md.
+const console_table_any = "The Console Standard declares table(optional any tabularData, optional sequence<DOMString> properties); " ++
+    "Chrome (V8 src/builtins/builtins-console.cc), Firefox (dom/webidl/Console.webidl: any... data) and Safari " ++
+    "(JavaScriptCore runtime/ConsoleObject.cpp) all take the arguments as they are. Converted as a sequence, " ++
+    "console.table(rows, 5) would throw and console.table(rows, 'name') would read ['n','a','m','e'] in Crane alone, " ++
+    "so specs/supplementary/console-webcompat.idl restates properties as optional any (ruling seq1-2)";
+
 pub const table = [_]Override{
+    .{ .interface = "console", .member = "table", .file = "console-webcompat.idl", .reason = console_table_any },
     .{ .interface = "Document", .member = "execCommand", .file = "execcommand.idl", .reason = editing_exec_command },
     .{ .interface = "SVGFilterElement", .member = "filterUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
     .{ .interface = "SVGFilterElement", .member = "primitiveUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },

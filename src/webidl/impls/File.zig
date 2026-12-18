@@ -114,7 +114,7 @@ fn setRelativePath(instance: *runtime.Instance, path: []const u8) anyerror!void 
 /// Constructor implementation
 ///
 /// Spec: https://w3c.github.io/FileAPI/#file-constructor
-pub fn call_constructor(instance: *runtime.Instance, fileBits: runtime.JSValue, fileName: runtime.USVString, options: webidl.Opt(dictionaries.FilePropertyBag)) !void {
+pub fn call_constructor(instance: *runtime.Instance, fileBits: []const typedefs.BlobPart, fileName: runtime.USVString, options: webidl.Opt(dictionaries.FilePropertyBag)) !void {
     const ctx = instance.ctx;
     // Step 1: bytes, the result of processing blob parts given fileBits and
     // options.
@@ -132,7 +132,9 @@ pub fn call_constructor(instance: *runtime.Instance, fileBits: runtime.JSValue, 
     // https://wpt.fyi/results/mimesniff/mime-types/parsing.any.html?sha=cc74d2669f
     const mime_type: []const u8 = if (options.wasPassed() and options.value.base.type != null) options.value.base.type.?.asSlice() else "";
     // Step 1: process blob parts into a BlobData (retaining file-backed parts
-    // lazily without reading from disk).
+    // lazily without reading from disk). The binding converted fileBits
+    // before fileName and options; a buffer part's bytes are copied here,
+    // after both (dom.blob_parts).
     const blob_data = try dom.blob_parts.processToData(ctx, fileBits, endings, mime_type);
     errdefer blob_data.deinit();
     try dom.blob_bytes.setData(instance, blob_data);

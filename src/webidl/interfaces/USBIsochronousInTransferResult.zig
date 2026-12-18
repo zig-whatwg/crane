@@ -168,10 +168,14 @@ pub const USBIsochronousInTransferResult = struct {
 
     pub const constructor_required_arguments: usize = 1;
 
+    /// WebIDL sequence constructor arguments, converted in their place, never a
+    /// variadic (bit i = argument i).
+    pub const constructor_sequence_arguments: u32 = 0b1;
+
     /// WebIDL constructor
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
-    pub fn call_constructor(ctx: runtime.Context, packets: runtime.JSValue, data: webidl.Opt(?runtime.JSValue)) !*runtime.Instance {
+    pub fn call_constructor(ctx: runtime.Context, packets: []const *runtime.Instance, data: webidl.Opt(?runtime.JSValue)) !*runtime.Instance {
         if (comptime !implemented.call_constructor) @compileError("USBIsochronousInTransferResultImpl declares no call_constructor: USBIsochronousInTransferResult's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBIsochronousInTransferResultImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing

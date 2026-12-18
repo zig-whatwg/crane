@@ -75,41 +75,12 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
     runtime.arenaOf(instance).destroy(InternalState, internal);
 }
 
-/// WebIDL sequence conversion runs each union conversion before requesting
-/// the next iterator item. Earlier object items survive later script/GC.
-pub fn call_constructor(ctx: runtime.Context, members: runtime.JSValue) !*runtime.Instance {
-    const Collect = struct {
-        realm: runtime.Context,
-        values: std.ArrayList(typedefs.CSSUnparsedSegment) = .empty,
-        holds: std.ArrayList(engine.Owned) = .empty,
-
-        fn item(data: ?*anyopaque, value: runtime.JSValue) engine.Error!void {
-            const self: *@This() = @ptrCast(@alignCast(data.?));
-            const allocator = self.realm.allocator;
-            if (engine.convertToPlatformObject(self.realm, value)) |instance| {
-                if (instance.stateAs(interfaces.CSSVariableReferenceValue.State) != null) {
-                    try self.values.ensureUnusedCapacity(allocator, 1);
-                    try self.holds.ensureUnusedCapacity(allocator, 1);
-                    const held = try engine.retainValue(instance.ctx, .{ .instance = instance });
-                    self.holds.appendAssumeCapacity(held);
-                    self.values.appendAssumeCapacity(.{ .cssvariable_reference_value = instance });
-                    return;
-                }
-            }
-            const text = try engine.convertToUSVString(self.realm, value, allocator);
-            errdefer allocator.free(text);
-            try self.values.append(allocator, .{ .usvstring = text });
-        }
-    };
-    var collect: Collect = .{ .realm = ctx };
-    defer {
-        for (collect.values.items) |value| if (value == .usvstring) ctx.allocator.free(value.usvstring);
-        collect.values.deinit(ctx.allocator);
-        for (collect.holds.items) |held| held.release();
-        collect.holds.deinit(ctx.allocator);
-    }
-    if (!try engine.iterate(ctx, members, Collect.item, &collect)) return error.TypeError;
-    return interfaces.CSSUnparsedValue.initWith(ctx.allocator, ctx, .{ .unparsed_segments = collect.values.items });
+/// CSSUnparsedValue(members): the binding converted the
+/// sequence<CSSUnparsedSegment> - each union conversion before the next
+/// iterator step, each object item's wrapper kept until this returns (GitHub
+/// #505) - and the new value copies the segments.
+pub fn call_constructor(ctx: runtime.Context, members: []const typedefs.CSSUnparsedSegment) !*runtime.Instance {
+    return interfaces.CSSUnparsedValue.initWith(ctx.allocator, ctx, .{ .unparsed_segments = members });
 }
 
 pub fn get_length(instance: *runtime.Instance) anyerror!u32 {

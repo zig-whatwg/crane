@@ -168,7 +168,7 @@ pub const DigitalGoodsService = struct {
         return try DigitalGoodsServiceImpl.call_listPurchases(instance);
     }
 
-    pub fn call_getDetails(instance: *runtime.Instance, itemIds: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_getDetails(instance: *runtime.Instance, itemIds: []const runtime.DOMString) anyerror!runtime.JSValue {
         if (comptime !implemented.call_getDetails) @compileError("DigitalGoodsServiceImpl declares no call_getDetails: DigitalGoodsService.getDetails is not implemented");
 
         return try DigitalGoodsServiceImpl.call_getDetails(instance, itemIds);
@@ -184,6 +184,12 @@ pub const DigitalGoodsService = struct {
         if (comptime !implemented.call_listPurchaseHistory) @compileError("DigitalGoodsServiceImpl declares no call_listPurchaseHistory: DigitalGoodsService.listPurchaseHistory is not implemented");
         return try DigitalGoodsServiceImpl.call_listPurchaseHistory(instance);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_getDetails", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

@@ -751,34 +751,11 @@ pub fn add(cache_object: *runtime.Instance, handle: CacheHandle, request: Reques
     return addRequests(cache_object, handle, &.{request});
 }
 
-/// addAll(requests) (5.4.4), `requests` the script's sequence<RequestInfo>.
-pub fn addAll(cache_object: *runtime.Instance, handle: CacheHandle, requests: runtime.JSValue) !runtime.JSValue {
-    const realm = cache_object.ctx;
-    const allocator = realm.allocator;
-    const values = try engine.convertToSequence(realm, requests, allocator);
-    defer {
-        for (values) |v| v.release();
-        allocator.free(values);
-    }
-    const infos = try allocator.alloc(RequestInfo, values.len);
-    defer allocator.free(infos);
-    var strings: std.ArrayListUnmanaged([]u8) = .empty;
-    defer {
-        for (strings.items) |s| allocator.free(s);
-        strings.deinit(allocator);
-    }
-    for (values, infos) |value, *info| {
-        if (engine.convertToPlatformObject(realm, value.value)) |object| {
-            if (object.stateAs(interfaces.Request.State) != null) {
-                info.* = .{ .request = object };
-                continue;
-            }
-        }
-        const text = try engine.convertToUSVString(realm, value.value, allocator);
-        try strings.append(allocator, text);
-        info.* = .{ .usvstring = text };
-    }
-    return addRequests(cache_object, handle, infos);
+/// addAll(requests) (5.4.4), `requests` the script's sequence<RequestInfo>,
+/// which the binding converted - each a Request or a USVString - in its place
+/// in the argument list (GitHub #505).
+pub fn addAll(cache_object: *runtime.Instance, handle: CacheHandle, requests: []const RequestInfo) !runtime.JSValue {
+    return addRequests(cache_object, handle, requests);
 }
 
 fn addRequests(cache_object: *runtime.Instance, handle: CacheHandle, requests: []const RequestInfo) !runtime.JSValue {

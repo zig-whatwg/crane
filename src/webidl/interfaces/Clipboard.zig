@@ -191,7 +191,7 @@ pub const Clipboard = struct {
         return try ClipboardImpl.call_read(instance, formats);
     }
 
-    pub fn call_write(instance: *runtime.Instance, data: runtime.JSValue) anyerror!runtime.JSValue {
+    pub fn call_write(instance: *runtime.Instance, data: []const *runtime.Instance) anyerror!runtime.JSValue {
         if (comptime !implemented.call_write) @compileError("ClipboardImpl declares no call_write: Clipboard.write is not implemented");
 
         return try ClipboardImpl.call_write(instance, data);
@@ -202,6 +202,12 @@ pub const Clipboard = struct {
 
         return try ClipboardImpl.call_writeText(instance, data);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_write", 0b1 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

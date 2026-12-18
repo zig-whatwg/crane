@@ -257,7 +257,7 @@ pub const GPURenderPassEncoder = struct {
         return try GPURenderPassEncoderImpl.call_endOcclusionQuery(instance);
     }
 
-    pub fn call_executeBundles(instance: *runtime.Instance, bundles: runtime.JSValue) anyerror!void {
+    pub fn call_executeBundles(instance: *runtime.Instance, bundles: []const *runtime.Instance) anyerror!void {
         if (comptime !implemented.call_executeBundles) @compileError("GPURenderPassEncoderImpl declares no call_executeBundles: GPURenderPassEncoder.executeBundles is not implemented");
 
         return try GPURenderPassEncoderImpl.call_executeBundles(instance, bundles);
@@ -338,6 +338,13 @@ pub const GPURenderPassEncoder = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_setViewport", 0b111111 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_executeBundles", 0b1 },
+        .{ "call_setBindGroup", 0b100 },
     };
 
     /// WebIDL interface types: the interface each interface-typed argument

@@ -303,7 +303,7 @@ pub fn construct(info: *const v8.FunctionCallbackInfo, self: *const Constructor)
         // script (finalizer_safe_point.zig, "Inside a callback"). Script
         // the constructor itself ran - a dictionary getter, a callback - has
         // returned; a callback it invoked has ended.
-        const stamp: u32 = if (algorithm) |queue| queue.freshStamp() else 0;
+        const stamp: u32 = if (algorithm.queue) |queue| queue.freshStamp() else 0;
         receiver = cache.setConstructed(instance, this_obj, isolate, stamp) catch |err| {
             unbindReceiver(this_obj);
             // [wrap_tracking]: setInstance marked it wrapped; the receiver it
