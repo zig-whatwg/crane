@@ -401,6 +401,15 @@ pub fn call_clear(ctx: runtime.Context) anyerror!void {
 /// WHATWG Console Standard 1.1.7: "Fall back to just logging the argument if
 /// it can't be parsed as tabular" - no table is constructed yet, so the
 /// argument is logged (Logger("log", « tabularData »)).
+///
+/// `properties` is `optional any`, not the standard's `optional
+/// sequence<DOMString>` (a departure, golden rule 2; docs/deviations.md;
+/// specs/supplementary/console-webcompat.idl; ruling seq1-2): converted by
+/// the binding, `console.table(rows, 5)` would throw and
+/// `console.table(rows, "name")` would read ["n", "a", "m", "e"]. Chrome (V8's
+/// console builtins), Firefox (Console.webidl, `any... data`) and Safari
+/// (JavaScriptCore's ConsoleObject) all hand the inspector the value as
+/// script passed it, and so does Crane.
 pub fn call_table(ctx: runtime.Context, tabularData: webidl.Opt(runtime.JSValue), properties: webidl.Opt(runtime.JSValue)) anyerror!void {
     if (tabularData.wasPassed() and properties.wasPassed()) {
         toInspector(ctx, "table", &.{ tabularData.value, properties.value });

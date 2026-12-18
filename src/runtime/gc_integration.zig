@@ -454,7 +454,15 @@ pub const DeferredTeardown = struct {
         /// whatever its pacing (`finalizer_skip`; lane finpace1). Set by the
         /// adapter's collector callback with `finalizers`.
         batch: bool = false,
-        _: u2 = 0,
+        /// A collection asked for while a DOM algorithm was on the stack
+        /// (`oweRequestedCollection`: engine.requestGarbageCollection, a
+        /// critical memory-pressure notice) ran no finalizer there: the
+        /// outermost binding exit runs EVERY one that waits, not a slice and
+        /// whatever the pacing (`FinalizerSteps.run_all`), as the collection
+        /// would have before it returned at depth zero. Never set by the
+        /// adapter's collector callback.
+        whole: bool = false,
+        _: u1 = 0,
 
         /// `finalizers`, `fresh` and `batch`, as the bits of the queue's
         /// owed word an adapter's collector callback sets.
@@ -502,6 +510,13 @@ pub const DeferredTeardown = struct {
         /// here (as `run`) and the newest stamp it left waiting. `queue` is
         /// the queue asking: its `freshSerialOf` judges each one.
         run_fresh: *const fn (data: ?*anyopaque, queue: *const DeferredTeardown, innermost: u32, outermost: u32) Fresh,
+        /// Run EVERY finalizer that waits, and the node wrappers' releases,
+        /// under the rules of `run` - not beneath a running finalizer, not
+        /// while the returning binding's exception is pending - with no slice
+        /// and no pacing (`Owed.whole`). Answers whether none still waits.
+        /// Null: an adapter with no whole drain, whose owed finalizers run a
+        /// slice at a time as any collection's.
+        run_all: ?*const fn (data: ?*anyopaque) bool = null,
         data: ?*anyopaque,
 
         pub const Fresh = struct {
@@ -901,11 +916,19 @@ pub const DeferredTeardown = struct {
         return self.algorithm_depth != 0;
     }
 
-    /// A full collection asked for every item (requestGarbageCollection):
-    /// true when a DOM algorithm is on the stack, and the drain is owed to
-    /// the outermost binding exit instead - the caller then drains nothing.
-    pub fn oweDrainIfInAlgorithm(self: *DeferredTeardown) bool {
+    /// A full collection asked for while a DOM algorithm is on the agent's
+    /// stack (engine.requestGarbageCollection - TestUtils.gc() is itself a
+    /// binding entry - or a critical memory-pressure notice): the caller
+    /// collected and ran nothing of what it found dead, and everything it
+    /// would have run before returning at depth zero is owed to the
+    /// outermost binding exit instead - every finalizer that waits
+    /// (`Owed.whole`), then every queued tree (`Owed.drain`). A frame below
+    /// - the binding whose conversion ran the script that asked - may hold
+    /// an object the collection found dead (GitHub #505). False at depth
+    /// zero: the caller runs them itself, before it returns.
+    pub fn oweRequestedCollection(self: *DeferredTeardown) bool {
         if (self.algorithm_depth == 0) return false;
+        self.owed.whole = true;
         self.owed.drain = true;
         return true;
     }
@@ -916,11 +939,12 @@ pub const DeferredTeardown = struct {
         // The collector's finalizers first: what they let go of - a tree's
         // last reference, an object's native state - is what the frees below
         // free and what the report tells the engine about.
-        if (self.owed.finalizers) self.runFinalizers();
+        if (self.owed.finalizers or self.owed.whole) self.runFinalizers();
         const owed = self.owed;
-        // Finalizers that still wait stay owed, and so does a batch a
-        // collection queued while they ran.
-        self.owed = .{ .finalizers = owed.finalizers, .fresh = owed.fresh, .batch = owed.batch };
+        // Finalizers that still wait stay owed - a requested collection's
+        // whole drain too - and so does a batch a collection queued while
+        // they ran.
+        self.owed = .{ .finalizers = owed.finalizers, .fresh = owed.fresh, .batch = owed.batch, .whole = owed.whole };
         if (owed.drain) {
             self.drainAll();
         } else if (owed.relief) {
@@ -960,6 +984,25 @@ pub const DeferredTeardown = struct {
     /// more since (`Owed.batch`).
     fn runFinalizers(self: *DeferredTeardown) void {
         invariant.assert(self.algorithm_depth == 0, @src());
+        // A collection asked for inside a DOM algorithm (`Owed.whole`): every
+        // finalizer that waits, whatever the pacing - its caller would have
+        // run them all before returning at depth zero. Still owed whole when
+        // the adapter could not run them here (an exception pending, a
+        // finalizer on the stack).
+        if (self.owed.whole) {
+            self.owed.whole = false;
+            if (self.finalizer_steps) |steps| if (steps.run_all) |run_all| {
+                self.owed.finalizers = false;
+                self.owed.batch = false;
+                self.finalizer_skip = 0;
+                if (!run_all(steps.data)) {
+                    self.owed.finalizers = true;
+                    self.owed.whole = true;
+                }
+                return;
+            };
+            if (!self.owed.finalizers) return;
+        }
         if (self.finalizer_skip != 0 and !self.owed.batch) {
             self.finalizer_skip -= 1;
             return;

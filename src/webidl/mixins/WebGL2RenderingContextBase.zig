@@ -73,13 +73,13 @@ pub fn call_uniformMatrix4x3fv(instance: *runtime.Instance, location: ?*runtime.
     return try WebGL2RenderingContextBaseImpl.call_uniformMatrix4x3fv(instance, location, transpose, data, srcOffset, srcLength);
 }
 
-pub fn call_invalidateFramebuffer(instance: *runtime.Instance, target: GLenum, attachments: runtime.JSValue) anyerror!void {
+pub fn call_invalidateFramebuffer(instance: *runtime.Instance, target: GLenum, attachments: []const GLenum) anyerror!void {
     if (comptime !implemented.call_invalidateFramebuffer) @compileError("WebGL2RenderingContextBaseImpl declares no call_invalidateFramebuffer: WebGL2RenderingContextBase.invalidateFramebuffer is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_invalidateFramebuffer(instance, target, attachments);
 }
 
-pub fn call_transformFeedbackVaryings(instance: *runtime.Instance, program: *runtime.Instance, varyings: runtime.JSValue, bufferMode: GLenum) anyerror!void {
+pub fn call_transformFeedbackVaryings(instance: *runtime.Instance, program: *runtime.Instance, varyings: []const runtime.DOMString, bufferMode: GLenum) anyerror!void {
     if (comptime !implemented.call_transformFeedbackVaryings) @compileError("WebGL2RenderingContextBaseImpl declares no call_transformFeedbackVaryings: WebGL2RenderingContextBase.transformFeedbackVaryings is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_transformFeedbackVaryings(instance, program, varyings, bufferMode);
@@ -260,7 +260,7 @@ pub fn call_fenceSync(instance: *runtime.Instance, condition: GLenum, flags: GLb
     return try WebGL2RenderingContextBaseImpl.call_fenceSync(instance, condition, flags);
 }
 
-pub fn call_getActiveUniforms(instance: *runtime.Instance, program: *runtime.Instance, uniformIndices: runtime.JSValue, pname: GLenum) anyerror!runtime.JSValue {
+pub fn call_getActiveUniforms(instance: *runtime.Instance, program: *runtime.Instance, uniformIndices: []const GLuint, pname: GLenum) anyerror!runtime.JSValue {
     if (comptime !implemented.call_getActiveUniforms) @compileError("WebGL2RenderingContextBaseImpl declares no call_getActiveUniforms: WebGL2RenderingContextBase.getActiveUniforms is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_getActiveUniforms(instance, program, uniformIndices, pname);
@@ -350,7 +350,7 @@ pub fn call_endQuery(instance: *runtime.Instance, target: GLenum) anyerror!void 
     return try WebGL2RenderingContextBaseImpl.call_endQuery(instance, target);
 }
 
-pub fn call_invalidateSubFramebuffer(instance: *runtime.Instance, target: GLenum, attachments: runtime.JSValue, x: GLint, y: GLint, width: GLsizei, height: GLsizei) anyerror!void {
+pub fn call_invalidateSubFramebuffer(instance: *runtime.Instance, target: GLenum, attachments: []const GLenum, x: GLint, y: GLint, width: GLsizei, height: GLsizei) anyerror!void {
     if (comptime !implemented.call_invalidateSubFramebuffer) @compileError("WebGL2RenderingContextBaseImpl declares no call_invalidateSubFramebuffer: WebGL2RenderingContextBase.invalidateSubFramebuffer is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_invalidateSubFramebuffer(instance, target, attachments, x, y, width, height);
@@ -428,7 +428,7 @@ pub fn call_getSamplerParameter(instance: *runtime.Instance, sampler: *runtime.I
     return try WebGL2RenderingContextBaseImpl.call_getSamplerParameter(instance, sampler, pname);
 }
 
-pub fn call_drawBuffers(instance: *runtime.Instance, buffers: runtime.JSValue) anyerror!void {
+pub fn call_drawBuffers(instance: *runtime.Instance, buffers: []const GLenum) anyerror!void {
     if (comptime !implemented.call_drawBuffers) @compileError("WebGL2RenderingContextBaseImpl declares no call_drawBuffers: WebGL2RenderingContextBase.drawBuffers is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_drawBuffers(instance, buffers);
@@ -446,7 +446,7 @@ pub fn call_getTransformFeedbackVarying(instance: *runtime.Instance, program: *r
     return try WebGL2RenderingContextBaseImpl.call_getTransformFeedbackVarying(instance, program, index);
 }
 
-pub fn call_getUniformIndices(instance: *runtime.Instance, program: *runtime.Instance, uniformNames: runtime.JSValue) anyerror!?runtime.JSValue {
+pub fn call_getUniformIndices(instance: *runtime.Instance, program: *runtime.Instance, uniformNames: []const runtime.DOMString) anyerror!?runtime.JSValue {
     if (comptime !implemented.call_getUniformIndices) @compileError("WebGL2RenderingContextBaseImpl declares no call_getUniformIndices: WebGL2RenderingContextBase.getUniformIndices is not implemented");
 
     return try WebGL2RenderingContextBaseImpl.call_getUniformIndices(instance, program, uniformNames);
@@ -656,6 +656,17 @@ pub const overloads = .{
         .{ .function = "call_texSubImage3D__1", .implemented = @hasDecl(WebGL2RenderingContextBaseImpl, "call_texSubImage3D__1"), .args = &.{ .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{ (if (@hasDecl(@import("interfaces"), "ImageBitmap")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").ImageBitmap.State) } else .other), (if (@hasDecl(@import("interfaces"), "ImageData")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").ImageData.State) } else .other), (if (@hasDecl(@import("interfaces"), "HTMLImageElement")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").HTMLImageElement.State) } else .other), (if (@hasDecl(@import("interfaces"), "HTMLCanvasElement")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").HTMLCanvasElement.State) } else .other), (if (@hasDecl(@import("interfaces"), "HTMLVideoElement")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").HTMLVideoElement.State) } else .other), (if (@hasDecl(@import("interfaces"), "OffscreenCanvas")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").OffscreenCanvas.State) } else .other), (if (@hasDecl(@import("interfaces"), "VideoFrame")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").VideoFrame.State) } else .other) } } } },
         .{ .function = "call_texSubImage3D__2", .implemented = @hasDecl(WebGL2RenderingContextBaseImpl, "call_texSubImage3D__2"), .args = &.{ .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{.numeric} }, .{ .kinds = &.{ .{ .typed_array = "Int8Array" }, .{ .typed_array = "Int16Array" }, .{ .typed_array = "Int32Array" }, .{ .typed_array = "Uint8Array" }, .{ .typed_array = "Uint16Array" }, .{ .typed_array = "Uint32Array" }, .{ .typed_array = "Uint8ClampedArray" }, .{ .typed_array = "BigInt64Array" }, .{ .typed_array = "BigUint64Array" }, .{ .typed_array = "Float16Array" }, .{ .typed_array = "Float32Array" }, .{ .typed_array = "Float64Array" }, .data_view }, .nullable = true }, .{ .kinds = &.{.numeric}, .optionality = .optional } } },
     } },
+};
+
+/// WebIDL sequence arguments: the slice parameters that are one sequence
+/// argument, converted in their place, never a variadic (bit i = argument i).
+pub const sequence_arguments = .{
+    .{ "call_invalidateFramebuffer", 0b10 },
+    .{ "call_transformFeedbackVaryings", 0b10 },
+    .{ "call_getActiveUniforms", 0b10 },
+    .{ "call_invalidateSubFramebuffer", 0b10 },
+    .{ "call_drawBuffers", 0b1 },
+    .{ "call_getUniformIndices", 0b10 },
 };
 
 /// WebIDL interface types: the interface each interface-typed argument

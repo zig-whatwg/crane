@@ -89,7 +89,7 @@ pub fn invalidate(element: *runtime.Instance) void {
     } else {
         const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
         const browser = platform_state.of(document.ctx) orelse return;
-        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(element), .attribute);
+        platform.invalidateLayout(browser, dom.layout_source.nodeId(document), dom.layout_source.nodeId(element), .attribute, .none);
     }
 }
 

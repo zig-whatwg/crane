@@ -33,8 +33,9 @@ pub const Hooks = struct {
     environment_provider: ?@import("environment_variables.zig").Hooks = null,
     /// HTML's: a laid-out document's change, told to the platform's layout
     /// (protocol 6.9 invalidateLayout; dom.layout_source.changed; GitHub
-    /// #547).
-    layout_changed: ?*const fn (document: *runtime.Instance, node: *runtime.Instance, reason: @import("platform").InvalidationReason) void = null,
+    /// #547). `child`: the node an `.inserted` or `.removed` change names
+    /// (null for one that makes no box, and for every other reason; #584).
+    layout_changed: ?*const fn (document: *runtime.Instance, node: *runtime.Instance, reason: @import("platform").InvalidationReason, child: ?*runtime.Instance) void = null,
     /// Element: the slot its style state lives in (its state holds it).
     element_style_slot: ?*const fn (element: *runtime.Instance) ?*?*element_style.ElementStyle = null,
     /// Control owners remember their first style state without a lookup on
@@ -138,7 +139,7 @@ pub fn environmentProvider() ?@import("environment_variables.zig").Hooks {
 }
 
 /// What tells the platform's layout of a change (null: nothing installed).
-pub fn layoutChanged() ?*const fn (document: *runtime.Instance, node: *runtime.Instance, reason: @import("platform").InvalidationReason) void {
+pub fn layoutChanged() ?*const fn (document: *runtime.Instance, node: *runtime.Instance, reason: @import("platform").InvalidationReason, child: ?*runtime.Instance) void {
     return hooks.read().layout_changed;
 }
 

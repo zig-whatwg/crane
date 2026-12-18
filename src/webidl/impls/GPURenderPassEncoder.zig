@@ -70,7 +70,7 @@ pub fn call_end(instance: *runtime.Instance) anyerror!void {
 }
 
 /// Operation: executeBundles
-pub fn call_executeBundles(instance: *runtime.Instance, bundles: runtime.JSValue) anyerror!void {
+pub fn call_executeBundles(instance: *runtime.Instance, bundles: []const *runtime.Instance) anyerror!void {
     _ = instance;
     _ = bundles;
     return error.NotImplemented;

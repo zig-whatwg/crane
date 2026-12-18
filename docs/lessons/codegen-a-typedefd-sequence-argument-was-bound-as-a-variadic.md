@@ -1,6 +1,7 @@
 # Codegen: A typedef'd sequence argument was bound as a variadic
 
 **Date**: 2026-12-05
+**Status** (2026-12-18, GitHub #505): superseded. A sequence argument, direct or through a typedef, is now `[]const T`, which the binding converts in its place in the argument list; codegen's `sequence_arguments` and `constructor_sequence_arguments` tables tell the binding which slice parameters are sequences, so the variadic reading this lesson worked around no longer applies and the takeaway's "must reach it as a JSValue" no longer holds. The trap that remains is a slice parameter missing from those tables (tests/codegen/seq1_sequence_arguments_test.zig, clip1_typedef_sequence_argument_test.zig).
 **Lesson**: Codegen typed an operation argument of a typedef'd sequence (`write(ClipboardItems data)`, `typedef sequence<ClipboardItem> ClipboardItems`) as the typedef's Zig slice, and the V8 binding reads every slice parameter as a variadic, so every call rejected TypeError before the impl ran.
 
 **Why**: A direct `sequence<T>` argument is emitted as `runtime.JSValue` and converted by the impl (`engine.convertToSequenceOfPlatformObjects`, as AbortSignal.any does), precisely because `engines/v8/interface.zig` `isVariadicParam` takes any slice type (but `[]const u8` and a record) for `T...`. A typedef resolved past that rule to `typedefs.ClipboardItems = []const *runtime.Instance`. The return side had the same hole and was fixed on 2026-10-04 (typedef_sequence_return_test.zig); the argument side was never looked at, because no implemented operation took one.

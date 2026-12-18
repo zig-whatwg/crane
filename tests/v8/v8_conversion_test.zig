@@ -177,36 +177,6 @@ test "toV8Value - handles bool type" {
 // Array/Sequence Conversion Tests
 // ============================================================================
 
-test "fromV8Sequence - converts empty arrays" {
-    // Test empty array conversion
-    // Expected: Allocate zero-length slice
-
-    _ = conv.fromV8Sequence;
-}
-
-test "fromV8Sequence - converts homogeneous arrays" {
-    // Test arrays with uniform element types
-    // Expected: Convert each element via fromV8Value()
-
-    // Verify logic at conversions.zig:172-181
-    _ = conv.fromV8Sequence;
-}
-
-test "fromV8Sequence - handles nested arrays" {
-    // Test arrays containing arrays
-    // Expected: Recursive conversion via fromV8Value()
-
-    _ = conv.fromV8Sequence;
-}
-
-test "fromV8Sequence - cleans up on element conversion error" {
-    // Test error handling during element conversion
-    // Expected: errdefer frees allocated slice
-
-    // Verify errdefer at conversions.zig:174
-    _ = conv.fromV8Sequence;
-}
-
 test "toV8Sequence - converts empty slices" {
     // Test empty slice → V8 Array
     // Expected: Create array with length 0
@@ -608,11 +578,9 @@ test "memory safety - cleanup on conversion errors" {
 
     // Key places to verify:
     // - fromV8String errdefer at line 75
-    // - fromV8Sequence errdefer at line 174
     // - fromV8Record errdefer (new implementation)
 
     _ = conv.fromV8String;
-    _ = conv.fromV8Sequence;
     _ = conv.fromV8Record;
 }
 

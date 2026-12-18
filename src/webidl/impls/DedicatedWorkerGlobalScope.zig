@@ -113,17 +113,10 @@ pub fn call_close(instance: *runtime.Instance) anyerror!void {
 /// invoked the respective postMessage(message, transfer) ... on the port
 /// that the DedicatedWorkerGlobalScope object's implicit port is entangled
 /// with" - the worker host's side of that port.
-pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
-    const allocator = instance.ctx.allocator;
-    const objects = try engine.convertToSequenceOfObjects(instance.ctx, transfer, allocator);
-    defer {
-        for (objects) |object| object.release();
-        allocator.free(objects);
-    }
-    const list = try allocator.alloc(runtime.JSValue, objects.len);
-    defer allocator.free(list);
-    for (objects, list) |object, *item| item.* = object.value;
-    try worker_host.postMessageFromScope(instance.ctx, message, list);
+pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
+    // The binding converted transfer, a sequence<object>, in its place in
+    // the argument list (GitHub #505): its elements, Objects.
+    try worker_host.postMessageFromScope(instance.ctx, message, transfer);
 }
 
 /// Operation: postMessage(message, options)

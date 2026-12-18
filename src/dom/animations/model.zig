@@ -115,6 +115,13 @@ pub const Effect = struct {
     /// with the animated values).
     iteration_accumulate: bool = false,
     keyframes: keyframes_mod.List = .{},
+    /// The tree scope (opaque, css.cascade.TreeScopeRef.serial) tree-scoped
+    /// names in the keyframes' values resolve in: a CSS animation's
+    /// @keyframes rule's - the tree it was found in (CSS Scoping 3
+    /// tree-scoped references; CSS Mixins 1 §3: a <dashed-function> in a
+    /// keyframe names that tree's custom functions, GH #609). 0, the
+    /// document's, for keyframes a script gave.
+    tree_scope: u64 = 0,
 
     pub const target_slot: engine.TracedSlot = .{ .name = "KeyframeEffect:target" };
 

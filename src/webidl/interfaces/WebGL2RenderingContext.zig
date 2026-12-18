@@ -5390,6 +5390,17 @@ pub const WebGL2RenderingContext = struct {
         } },
     };
 
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_transformFeedbackVaryings", 0b10 },
+        .{ "call_getActiveUniforms", 0b10 },
+        .{ "call_invalidateSubFramebuffer", 0b10 },
+        .{ "call_getUniformIndices", 0b10 },
+        .{ "call_invalidateFramebuffer", 0b10 },
+        .{ "call_drawBuffers", 0b1 },
+    };
+
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements
     /// it (function, argument index - an attribute setter's value is 0 -,

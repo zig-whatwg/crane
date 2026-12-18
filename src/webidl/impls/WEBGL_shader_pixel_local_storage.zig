@@ -53,7 +53,7 @@ pub fn call_framebufferTexturePixelLocalStorageWEBGL(instance: *runtime.Instance
 }
 
 /// Operation: endPixelLocalStorageWEBGL
-pub fn call_endPixelLocalStorageWEBGL(instance: *runtime.Instance, storeops: runtime.JSValue) anyerror!void {
+pub fn call_endPixelLocalStorageWEBGL(instance: *runtime.Instance, storeops: []const typedefs.GLenum) anyerror!void {
     _ = instance;
     _ = storeops;
     return error.NotImplemented;
@@ -92,7 +92,7 @@ pub fn call_framebufferPixelLocalClearValuefvWEBGL(instance: *runtime.Instance, 
 }
 
 /// Operation: beginPixelLocalStorageWEBGL
-pub fn call_beginPixelLocalStorageWEBGL(instance: *runtime.Instance, loadops: runtime.JSValue) anyerror!void {
+pub fn call_beginPixelLocalStorageWEBGL(instance: *runtime.Instance, loadops: []const typedefs.GLenum) anyerror!void {
     _ = instance;
     _ = loadops;
     return error.NotImplemented;

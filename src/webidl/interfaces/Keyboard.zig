@@ -207,7 +207,7 @@ pub const Keyboard = struct {
         return try KeyboardImpl.call_getLayoutMap(instance);
     }
 
-    pub fn call_lock(instance: *runtime.Instance, keyCodes: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+    pub fn call_lock(instance: *runtime.Instance, keyCodes: webidl.Opt([]const runtime.DOMString)) anyerror!runtime.JSValue {
         if (comptime !implemented.call_lock) @compileError("KeyboardImpl declares no call_lock: Keyboard.lock is not implemented");
 
         return try KeyboardImpl.call_lock(instance, keyCodes);
@@ -215,6 +215,12 @@ pub const Keyboard = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onlayoutchange"};
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_lock", 0b1 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

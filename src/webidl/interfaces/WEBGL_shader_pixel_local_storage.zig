@@ -315,7 +315,7 @@ pub const WEBGL_shader_pixel_local_storage = struct {
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferTexturePixelLocalStorageWEBGL(instance, plane, texture, level, layer, usage);
     }
 
-    pub fn call_endPixelLocalStorageWEBGL(instance: *runtime.Instance, storeops: runtime.JSValue) anyerror!void {
+    pub fn call_endPixelLocalStorageWEBGL(instance: *runtime.Instance, storeops: []const GLenum) anyerror!void {
         if (comptime !implemented.call_endPixelLocalStorageWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_endPixelLocalStorageWEBGL: WEBGL_shader_pixel_local_storage.endPixelLocalStorageWEBGL is not implemented");
 
         return try WEBGL_shader_pixel_local_storageImpl.call_endPixelLocalStorageWEBGL(instance, storeops);
@@ -344,7 +344,7 @@ pub const WEBGL_shader_pixel_local_storage = struct {
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValuefvWEBGL(instance, plane, value, srcOffset);
     }
 
-    pub fn call_beginPixelLocalStorageWEBGL(instance: *runtime.Instance, loadops: runtime.JSValue) anyerror!void {
+    pub fn call_beginPixelLocalStorageWEBGL(instance: *runtime.Instance, loadops: []const GLenum) anyerror!void {
         if (comptime !implemented.call_beginPixelLocalStorageWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_beginPixelLocalStorageWEBGL: WEBGL_shader_pixel_local_storage.beginPixelLocalStorageWEBGL is not implemented");
 
         return try WEBGL_shader_pixel_local_storageImpl.call_beginPixelLocalStorageWEBGL(instance, loadops);
@@ -360,6 +360,13 @@ pub const WEBGL_shader_pixel_local_storage = struct {
         if (comptime !implemented.call_pixelLocalStorageBarrierWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_pixelLocalStorageBarrierWEBGL: WEBGL_shader_pixel_local_storage.pixelLocalStorageBarrierWEBGL is not implemented");
         return try WEBGL_shader_pixel_local_storageImpl.call_pixelLocalStorageBarrierWEBGL(instance);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_endPixelLocalStorageWEBGL", 0b1 },
+        .{ "call_beginPixelLocalStorageWEBGL", 0b1 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

@@ -141,37 +141,16 @@ pub fn call_getLineDash(instance: *runtime.Instance) anyerror!runtime.JSValue {
     return (try engine.createSequenceOfValues(realm, values)).take();
 }
 
-/// The IDL value of a `sequence<unrestricted double>` argument being
-/// converted, item by item (WebIDL 3.2.21 "create a sequence from an
-/// iterable", each item converted to unrestricted double).
-const DoubleSequence = struct {
-    realm: runtime.Context,
-    allocator: std.mem.Allocator,
-    items: std.ArrayListUnmanaged(f64) = .empty,
-
-    fn each(data: ?*anyopaque, item: runtime.JSValue) engine.Error!void {
-        const self: *DoubleSequence = @ptrCast(@alignCast(data.?));
-        // ToNumber: what a valueOf throws is pending, and propagates.
-        const number = try engine.convertToUnrestrictedDouble(self.realm, item);
-        self.items.append(self.allocator, number) catch return error.OutOfMemory;
-    }
-};
-
 /// Operation: setLineDash
 /// Spec: https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-setlinedash
 ///
-/// `segments` is a `sequence<unrestricted double>`, which arrives unconverted:
-/// WebIDL converts the whole of it - any iterable object, anything else a
-/// TypeError, each item by ToNumber - before the method's steps run.
-pub fn call_setLineDash(instance: *runtime.Instance, segments: runtime.JSValue) anyerror!void {
+/// `segments` is a `sequence<unrestricted double>`: the binding converted the
+/// whole of it - any iterable object, anything else a TypeError, each item by
+/// ToNumber - before the method's steps (GitHub #505).
+pub fn call_setLineDash(instance: *runtime.Instance, segments: []const f64) anyerror!void {
     const state = try stateOf(instance);
     const allocator = state.allocator;
-
-    var sequence = DoubleSequence{ .realm = instance.ctx, .allocator = allocator };
-    defer sequence.items.deinit(allocator);
-    // WebIDL 3.2.21 steps 1-3: not an object, or no @@iterator, is a TypeError.
-    if (!try engine.iterate(instance.ctx, segments, DoubleSequence.each, &sequence)) return error.TypeError;
-    const values = sequence.items.items;
+    const values = segments;
 
     // 1. If any value in segments is not finite (e.g. an Infinity or a NaN
     // value), or if any value is negative (less than zero), then return

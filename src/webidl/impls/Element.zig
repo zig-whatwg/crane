@@ -652,18 +652,33 @@ fn nodeDocumentIsHtml(element: *runtime.Instance) bool {
 
 /// Getter for id
 /// DOM §4.8 - Returns the value of the id attribute
+///
+/// The id attribute's own bytes, BORROWED (`interned`: nothing to free):
+/// valid while the element's attributes are unchanged and the element lives.
+/// The binding copies them into a V8 string before anything else runs
+/// (v8_FunctionCallbackInfo_SetReturnString: String::NewFromOneByte or
+/// NewFromUtf8; the adapter makes no external string of a DOM string), and
+/// each native caller reads them before any change (form_associated's tree
+/// walk, form_owner's id observers, inspector_values, script_timing - lane
+/// gebn1's audit, GitHub #595). The copy this made was most of an `el.id`
+/// read: the general allocator's block, ReleaseSafe's fill at the allocation
+/// and at the free, and the copy, about 780 of the read's 1,200 instructions
+/// (Linux, main e23fab0d3). No browser copies a value to answer the read:
+/// Blink's StringCache::V8ExternalString, WebKit's jsStringWithCache and
+/// Gecko's XPCStringConvert each make script's string from the attribute's
+/// shared buffer. Pinned by tests/html/gebn1_id_borrowed_test.zig.
 pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    // A copy for the caller (the binding frees it): the attribute's value
-    // can change before a native caller is done with it.
-    return runtime.DOMString.initDupe(instance.ctx.allocator, attrsOf(instance, internal).idValue());
+    return runtime.DOMString.initInterned(attrsOf(instance, internal).idValue());
 }
 
 /// Getter for className
 /// DOM §4.8 - Returns the value of the class attribute
 pub fn get_className(instance: *runtime.Instance) anyerror!runtime.DOMString {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    // A copy for the caller, as `get_id`'s.
+    // A copy for the caller (the binding frees it): the attribute's value
+    // can change before a native caller is done with it. (`get_id` borrows:
+    // its callers are audited; this one's are not yet.)
     return runtime.DOMString.initDupe(instance.ctx.allocator, attrsOf(instance, internal).classValue());
 }
 
