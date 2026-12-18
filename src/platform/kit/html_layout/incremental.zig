@@ -105,9 +105,8 @@ const Pass = struct {
         switch (report.reason) {
             .text => try self.textChanged(report.node),
             .tree => try self.childrenChanged(report.node),
-            // Read as a change of the parent's children until GitHub #584's
-            // attach and detach (the next commit).
-            .inserted, .removed => try self.childrenChanged(report.node),
+            .inserted => try self.inserted(report.node, report.child),
+            .removed => try self.removed(report.node, report.child),
             .style => try self.recheck(report.node),
             .attribute => try self.attributeChanged(report.node),
             .inherited => try self.inheritedChanged(report.node),
