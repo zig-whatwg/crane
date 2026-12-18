@@ -69,11 +69,13 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
     // resolution whose values its children inherit moved: `.inherited`),
     // read in the same pass.
     pass.builder.made = &pass.made;
+    pass.builder.superseded = &pass.superseded;
     var i: usize = 0;
     while (i < doc.reports.items.len) : (i += 1) {
         if (doc.reports_overflowed) return error.Whole;
         pass.at = i;
         try pass.process(doc.reports.items[i]);
+        try pass.dropSuperseded();
     }
     try pass.layOutRoots();
     try block.layoutPositioned(&pass.ctx);
@@ -103,6 +105,8 @@ const Pass = struct {
     detaches: ?std.AutoHashMapUnmanaged(u64, usize) = null,
     /// The boxes generated in this pass (`Builder.made`).
     made: std.AutoHashMapUnmanaged(Index, void) = .empty,
+    /// Boxes whose node a box made in this pass took (`Builder.superseded`).
+    superseded: std.ArrayList(Index) = .empty,
 
     fn process(self: *Pass, report: root_mod.Report) Error!void {
         switch (report.reason) {
@@ -386,7 +390,9 @@ const Pass = struct {
         for (try self.reader.children(node)) |child| {
             if (budget.* == 0) return .unknown;
             budget.* -= 1;
-            if (self.tree.of(child)) |boxed| return .{ .found = boxed };
+            // One made in this pass is where the node is now: the box it
+            // had at the last layout was superseded (`dropSuperseded`).
+            if (self.tree.of(child)) |boxed| if (!self.made.contains(boxed)) return .{ .found = boxed };
             if (self.reader.kind(child) == .element) switch (try self.boxUnderBounded(child, budget, depth + 1)) {
                 .none => {},
                 else => |answer| return answer,
@@ -421,6 +427,32 @@ const Pass = struct {
         _ = tree.unlink(index);
         tree.freeSubtree(self.allocator, index);
         try self.markLayout(up);
+    }
+
+    /// The boxes a box made in this pass took a node from (`superseded`):
+    /// each stands where its node was before it moved - a report read
+    /// earlier generated the node's boxes where it is now - and its level is
+    /// generated again, which frees it. One in a level whose own box is
+    /// superseded goes with that box's level.
+    fn dropSuperseded(self: *Pass) Error!void {
+        const tree = self.tree;
+        while (self.superseded.pop()) |old| {
+            const box = tree.get(old);
+            if (box.flags.free or box.node.id == 0) continue;
+            if (tree.of(box.node)) |current| if (current == old) continue;
+            const level = self.levelParent(old);
+            if (level == none) return error.Whole;
+            if (self.stale(level)) continue;
+            try self.regenerateLevel(level, none, true);
+        }
+    }
+
+    /// Whether box `index` stands for a node that has another box now.
+    fn stale(self: *Pass, index: Index) bool {
+        const node = self.tree.get(index).node;
+        if (node.id == 0) return false;
+        const current = self.tree.of(node) orelse return true;
+        return current != index;
     }
 
     /// Whether `level` holds an in-flow block-level box besides `except`.
@@ -807,7 +839,7 @@ const Pass = struct {
         // node's leaving frees it - generating its level from the source
         // would give the node's children a second box each, and the box map
         // would follow them into a subtree about to go.
-        if (node.id != 0) if (tree.of(node)) |current| if (current != index) return;
+        if (self.stale(index)) return;
         if (box.replaced != .no) return self.markLayout(index);
         // The level's old boxes, anonymous blocks taken apart.
         var old: std.ArrayList(Index) = .empty;
@@ -832,6 +864,8 @@ const Pass = struct {
         if (can_reuse) for (old.items) |child| {
             const c = tree.get(child);
             if (c.node_kind != .element or child == exclude) continue;
+            // A box whose node has another now is freed, never linked again.
+            if (self.stale(child)) continue;
             try reusable.put(self.scratch, c.node.id, child);
             try parents.put(self.scratch, child, c.parent);
         };

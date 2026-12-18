@@ -1072,4 +1072,6 @@ test "fuzz rounds that once differed (version 3): a child taken out of an elemen
 
 test "fuzz rounds that once differed (version 3): a display: contents child taken out of a display: contents parent that had moved out of the document" {
     try fuzzRound(0xcafb8a82d23443ed, 3);
+    try fuzzRound(0xafcea5b8636dbead, 3);
+    try fuzzRound(0x1912dc1126d3c5b2, 3);
 }

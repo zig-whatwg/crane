@@ -716,6 +716,10 @@ pub const Builder = struct {
     /// reader's scratch), so a removal report can tell a box made from the
     /// source as it is now from the one its node had at the last layout.
     made: ?*std.AutoHashMapUnmanaged(Index, void) = null,
+    /// While an incremental pass runs: the boxes a box made in it took a
+    /// node from (the node had a box elsewhere, from the last layout): each
+    /// stands where its node was, and the pass generates its level again.
+    superseded: ?*std.ArrayList(Index) = null,
 
     /// `node`'s computed style, shared with every box whose values are the
     /// same, one reference the caller owns; null when it has none.
@@ -751,6 +755,13 @@ pub const Builder = struct {
             break;
         }
         if (self.tree.root != none) try self.fixup(self.tree.root);
+    }
+
+    /// `node`'s box is `index` now; a box it had before is superseded.
+    fn mapNode(self: *Builder, node: LayoutNode, index: Index) Allocator.Error!void {
+        const entry = try self.tree.by_node.getOrPut(self.allocator, node.id);
+        if (entry.found_existing and entry.value_ptr.* != index) if (self.superseded) |list| try list.append(self.reader.scratch, entry.value_ptr.*);
+        entry.value_ptr.* = index;
     }
 
     fn append(self: *Builder, parent: Index, box: Box) Allocator.Error!Index {
@@ -829,7 +840,7 @@ pub const Builder = struct {
             .out_of_flow = out_of_flow,
             .flags = .{ .reads_attributes = reads_attributes or base_select },
         });
-        try self.tree.by_node.put(self.allocator, node.id, index);
+        try self.mapNode(node, index);
         if (replaced != .no) {
             try self.tree.naturals.put(self.allocator, index, try self.naturalOf(node, replaced));
             return index;
@@ -896,7 +907,7 @@ pub const Builder = struct {
                 if (self.reader.text(child).len == 0) return;
                 self.tree.styles.retain(parent_style);
                 const index = try self.append(parent, .{ .node = child, .node_kind = .text, .kind = .text, .style = parent_style });
-                try self.tree.by_node.put(self.allocator, child.id, index);
+                try self.mapNode(child, index);
             },
             .element, .before, .after, .marker => |kind| {
                 // An element box of the level being generated again, whose
