@@ -462,6 +462,26 @@ asks the runner to call the tool for it:
   - The dumps now read through `dom.style.engine.TreeStyleReader`. It resolves with the filter,
     prepares the per-read inputs once, and starts each read below the nearest ancestor it read.
 
+### The reader rows: the accessibility snapshot and innerText
+
+Lane treeread1 (GitHub #597) added two pages of whole-tree readers on the same documentation page,
+each row as a warm read of an unchanged page and as the first read after the root's class flips
+(`.restyled *`, which every element's style reads, as `dump.markdown-docs-restyled`):
+
+- **`workloads/snapshot.html`**, an `mcp` page: `a11y.snapshot-docs` (4 calls a run) and
+  `a11y.snapshot-docs-restyled` (1), Crane's MCP `take_snapshot`: the Accessibility domain's
+  `getFullAXTree`, then the nodes Puppeteer keeps, one line each.
+- **`workloads/inner-text-docs.html`**: `style.inner-text-docs` (4) and
+  `style.inner-text-docs-restyled` (1), `document.body.innerText`.
+
+What they found, measured as instructions of whole launches (`perf stat`, Linux): the accessibility
+tree's warm call cost 93-97% of its cold one on every page measured, so its cost was not the
+cascade. It read every element's style 61 times on the documentation page and 183 times on a
+21,000-element article, and each read checked the active sheets again and walked its lineage from
+the root. Every walk now reads through one `TreeStyleReader`, opened on the document's style engine
+for the walk's extent (`TreeStyleReader.open`), so a read from code the walk calls - the host's
+focus and inert answers, AccName's hidden checks, a pseudo-element's style - goes through it too.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
