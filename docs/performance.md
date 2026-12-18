@@ -1909,7 +1909,16 @@ peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 [ruling mgpair1-1]) each side may be several windows of one tip and base over disjoint workloads (a pair too
 long for one window), each judged by its own verdict, their rows together covering what the diff needs; and
 the memory window need not share the Linux window's tip: it stands for the lane's tip on its own, so a file
-of the lane's changed after it needs main's `evidence-stands` ruling for its tree.
+of the lane's changed after it needs main's `evidence-stands` ruling for its tree. Such a ruling may name the
+kinds it covers (lane mgtool3, GitHub #602): `cost-memory` lets the memory window stand while the instruction
+window at the same tree, which a per-call change can move, is refused (`cost-instructions`).
+
+**Rows main added after a pair** (lane mgtool3, GitHub #619, [ruling mgtool3-1]): merge_gate holds each pair to
+`tests/perf/suite.json` at its own tip. A row main added later is required only when a row-map line of the
+lane's own diff names it by a glob (a WIDE line and the baseline name no row in particular); the others are
+listed in a NOTE. A required new row is measured by a window over only the rows the older pair's tip lacked, at
+the merged tip: it joins the older pair. seq1 re-ran its whole suite (65-68 min on linux-1) for mdperf1's four
+dump rows, about 1% of a window's time ([ruling seq1-12]).
 
 **What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): `accepted` since 2026-12-13 ([ruling shadow2-2]):
 a Linux instruction window is the pair for time and instructions where no Mac pair is, and a memory-relevant diff
