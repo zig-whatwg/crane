@@ -1,0 +1,22 @@
+crane-remote: w7-l placed on linux-1 (build slot 2; waited 1s; est 25 min from own history)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 1303591 on linux-1; its output: /home/bcardarella/crane-work/w7-l/tmp/crane-remote-1302467.log (printed when it ends)
+crane-remote: tree 4fd72ab34442e6b151f2cbbe51fab792d818698f DIRTY (1 paths; first: tests/devtools/flk564_computed_style_order_test.zig)
+crane-remote: host linux-1 os linux mirror w7-l job 20261217T073239-48597-24251 at 2:32 AM ET 2026-12-17
+crane-remote: command: zig build test -Dspec=devtools -j2 --summary line -Dtest-filter='flk564_computed_style_order_test*' ; bash history/flk564/stress.sh stage red ; bash history/flk564/stress.sh run red red-new 3 0 1 '*flk564_computed_style_order_test*' ; bash history/flk564/stress.sh run red old-nice10 20 2 1 '*cdp2a_css_chrome_trace_test*step by step' 10
+[mgred1 fixture: 57 lines of the job's output cut here]
+test
++- test tests-devtools 0 pass, 2 fail (2 total)
+test_launcher: tests-devtools: filter flk564_computed_style_order_test*: 2 of 655 tests; seed 0xbc69fe44a9aacf58, batch 10: PASS 0 SKIP 0 FAIL 2 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 17.9 s, child CPU 17.4 s, 5 processes, peak child RSS 629 MB
+  replay: test_launcher /home/bcardarella/crane-caches/w7-l/o/c53b4344405f4733f46b76ddd83ed065/tests-devtools --seed=0xbc69fe44a9aacf58 --batch=10 '--filter=flk564_computed_style_order_test*'
+error: 'flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when a starved rendering task runs ahead of the revalidation task' failed:
+       FAIL flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when a starved rendering task runs ahead of the revalidation task (first run: fail, batch 0 position 1, seed 0xbc69fe44a9aacf58; alone: fail fail)
+       
+[mgred1 fixture: 69 lines of the job's output cut here]
+failed command: cd . && /home/bcardarella/crane-caches/w7-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w7-l/o/c53b4344405f4733f46b76ddd83ed065/tests-devtools --name=tests-devtools --batch=10 --launch-seed=digest --timeout=300 "--filter=flk564_computed_style_order_test*" --out=tmp/test-launch/tests-devtools.filtered.jsonl --timings=tmp/test-launch/tests-devtools.jsonl --cache-dir=/home/bcardarella/crane-caches/w7-l --seed=0x55abbfb7 --listen=-
+
+Build Summary: 567/570 steps succeeded (2 failed); 0/2 tests passed (2 failed)
+[mgred1 fixture: 13 lines of the job's output cut here]
+FLK564 STRESS old-nice10 end 2:40:14 AM ET pass 20 fail 0 other 0 of 20 in 356 s; load 6.41 8.03 6.37
+crane-remote: memory: peak 3333 MB resident in the job's processes, the largest 3278 MB, -j16 from the zig shim's memory ledger
+crane-remote: exit 0 at 2:40 AM ET 2026-12-17

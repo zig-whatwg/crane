@@ -1,0 +1,63 @@
+crane-remote: w8-l placed on linux-2 (build slot 2; waited 1s; est 9 min from own history)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 1256962 on linux-2; its output: /home/bcardarella/crane-work/w8-l/tmp/crane-remote-1255950.log (printed when it ends)
+crane-remote: tree 1c0b64f2104e17040330bc4360e6fa3d87787b08 clean
+crane-remote: host linux-2 os linux mirror w8-l job 20261216T134043-35977-2425 at 8:40 AM ET 2026-12-16
+crane-remote: command: zig build test -j2 -Dspec=xhr -Dtest-filter='*GH #395*' -Dlaunch-seed=random --summary line
+[mgred1 fixture: 428 lines of the job's output cut here]
+
+test
++- test src-xhr 0 pass, 2 fail (2 total)
+test_launcher: src-xhr: filter *GH #395*: 2 of 140 tests; seed 0x4fcd16684cec006b, batch 10: PASS 0 SKIP 0 FAIL 2 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 2.2 s, child CPU 2.1 s, 5 processes, peak child RSS 71 MB
+  replay: test_launcher /home/bcardarella/crane-caches/w8-l/o/55db4aa7477fbfe0dea65cbbae55c4f1/test --seed=0x4fcd16684cec006b --batch=10 '--filter=*GH #395*'
+error: 'internal.state_machine.test.State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395)' failed:
+       FAIL internal.state_machine.test.State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395) (first run: fail, batch 0 position 0, seed 0x4fcd16684cec006b; alone: fail fail)
+       the test failed: error.TestExpectedRoute
+       /home/bcardarella/crane-work/w8-l/src/xhr/internal/state_machine.zig:643:58: 0x1da7b1c in test.State - setClient keeps every field of the client it does not copy: the document's preloads, the cross-site ancestor bit and the SRI and COEP reporters (GH #395) (root.zig)
+           const route = state.client.document_resources orelse return error.TestExpectedRoute;
+                                                                ^
+       /home/bcardarella/crane-caches/w8-l/o/a9f1b0baa22faf6d9429139d98ee35af/runner.zig:365:5: 0x1670904 in runOne (runner.zig)
+           return result;
+           ^
+error: 'algorithms.fetch_integration.test.createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395)' failed:
+       FAIL algorithms.fetch_integration.test.createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395) (first run: fail, batch 0 position 1, seed 0x4fcd16684cec006b; alone: fail fail)
+       the test failed: error.TestExpectedRoute
+       /home/bcardarella/crane-work/w8-l/src/xhr/algorithms/fetch_integration.zig:344:53: 0x1d96300 in test.createRequest - the request reaches its Window client's document's preloads (Fetch step 11, GH #395) (root.zig)
+           const route = request.document_resources orelse return error.TestExpectedRoute;
+                                                           ^
+       /home/bcardarella/crane-caches/w8-l/o/a9f1b0baa22faf6d9429139d98ee35af/runner.zig:365:5: 0x1670904 in runOne (runner.zig)
+           return result;
+           ^
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/55db4aa7477fbfe0dea65cbbae55c4f1/test --name=src-xhr --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/src-xhr.filtered.jsonl --timings=tmp/test-launch/src-xhr.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+lint-invariants: 63 std.debug.assert + 72 unreachable left in src/, none above the baseline.
+lint-callbacks: 0 hand-built callback invocations in src/; 1 allowed by name.
+test
++- test tools-gc_bench_options stderr
+test_launcher: tools-gc_bench_options: filter *GH #395*: no test of 21 matches, nothing run
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/83c956642ada9e2ba35566ed82f9078e/test --name=tools-gc_bench_options --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/tools-gc_bench_options.filtered.jsonl --timings=tmp/test-launch/tools-gc_bench_options.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+test
++- test tools-configurations_agree stderr
+test_launcher: tools-configurations_agree: filter *GH #395*: no test of 11 matches, nothing run
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/519d8accc862e34ebc11c569f1ec36cf/test --name=tools-configurations_agree --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/tools-configurations_agree.filtered.jsonl --timings=tmp/test-launch/tools-configurations_agree.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+test
++- test platform-kit-build stderr
+test_launcher: platform-kit-build: filter *GH #395*: no test of 7 matches, nothing run
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/54df2cac2db0e1c98662e90d26df54d9/test --name=platform-kit-build --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/platform-kit-build.filtered.jsonl --timings=tmp/test-launch/platform-kit-build.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+test
++- test wpt_runner-manifest stderr
+test_launcher: wpt_runner-manifest: filter *GH #395*: no test of 18 matches, nothing run
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/42710e9d76db5dde03863c31d409558b/test --name=wpt_runner-manifest --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/wpt_runner-manifest.filtered.jsonl --timings=tmp/test-launch/wpt_runner-manifest.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+test
++- test wpt_runner-ab stderr
+test_launcher: wpt_runner-ab: filter *GH #395*: no test of 100 matches, nothing run
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/9c164003c2c7a2277c1be1414b02b928/test --name=wpt_runner-ab --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/wpt_runner-ab.filtered.jsonl --timings=tmp/test-launch/wpt_runner-ab.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0x9b4dd562 --listen=-
+
+lint-product-names: 0 public name(s) say whatwg.
+Build Summary: 552/554 steps succeeded (1 failed); 103/107 tests passed (2 skipped, 2 failed)
+crane-remote: memory: peak 3065 MB resident in the job's processes, the largest 2579 MB, -j10 from the zig shim's memory ledger
+crane-remote: exit 1 at 8:41 AM ET 2026-12-16
