@@ -12,6 +12,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>  // engine.scriptStream* (lane orb1)
 #include <cstdlib>
 #include <mutex>
 #include <new>
@@ -191,6 +192,11 @@ struct PlatformStart {
     /// start is the only way a test can change the flags every later test of
     /// its process runs with.
     int64_t flag_writes = 0;
+    /// How many streaming parses (engine.scriptStream*, lane orb1) hold one
+    /// of the process's kScriptStreamSlots: claimed by v8_ScriptStream_New,
+    /// freed by v8_ScriptStream_Delete after the parse's thread is joined -
+    /// so at most that many parse threads exist ([ruling orb1-18]).
+    std::atomic<int> script_streams = 0;
 };
 // process-wide: V8's platform - V8::InitializePlatform once per process, never again after V8::Dispose; its start, flags and end are ordered by its own mutex, and `started` is read with acquire.
 static PlatformStart g_platform;
@@ -23904,6 +23910,196 @@ int v8_ParseTextAsScript(Isolate* isolate, PatternMatcher* matcher, const char* 
     }
     try_catch.Reset();
     return 0;
+}
+
+} // extern "C"
+
+/// engine.scriptStream*: ParseText(sourceText, Script) on a text that arrives
+/// in pieces - Fetch's opaque-response-safelist check, step 15, over a body
+/// still arriving ([rulings orb1-17, orb1-18]; whatwg/fetch#1755; the
+/// whole-body parse never answers a body that never ends,
+/// web-platform-tests/wpt#66863). V8's script streaming, as Blink feeds it
+/// (bindings/core/v8/script_streamer.cc: ScriptCompiler::StartStreaming, the
+/// task run off the main thread, a SourceStream whose GetMoreData blocks for
+/// the network's next chunk): the parse runs on a thread of the adapter's
+/// (protocol_script_stream.zig), its GetMoreData waiting on this stream's
+/// queue. V8 parks the thread's LocalHeap for the whole parse - GetMoreData
+/// included (Parser::ParseOnBackground runs inside
+/// ParkIfOnBackgroundAndExecute) - so a parse waiting for text never holds up
+/// a collection.
+///
+/// The parser reads only what it needs, so a task that returns before it was
+/// handed the text's end stopped on an error the whole text has too
+/// ("rejected"); one that read the end ("ended") is answered by
+/// ScriptCompiler::Compile of the streamed source (`Finish`). Cancelling is
+/// V8's documented way: the next GetMoreData returns 0 (ExternalSourceStream,
+/// v8-script.h: "The streaming task will return as soon as V8 has parsed the
+/// data it received so far").
+struct CraneScriptStream;
+
+class CraneScriptSourceStream final : public ScriptCompiler::ExternalSourceStream {
+ public:
+    explicit CraneScriptSourceStream(CraneScriptStream* owner) : owner_(owner) {}
+    size_t GetMoreData(const uint8_t** src) override;
+
+ private:
+    CraneScriptStream* owner_;
+};
+
+struct CraneScriptStream {
+    /// Orders everything below between the agent's thread and the parse's.
+    std::mutex mutex;
+    std::condition_variable cv;
+    /// Text pushed and not yet handed to V8, each chunk new[]'d (V8 takes it
+    /// and delete[]s it).
+    std::deque<std::pair<std::unique_ptr<uint8_t[]>, size_t>> chunks;
+    /// No more text comes: the text ended, or the parse is cancelled.
+    bool input_ended = false;
+    /// GetMoreData answered 0: the parser read the text's end.
+    bool end_delivered = false;
+    /// ScriptStreamingTask::Run returned: the parse stopped.
+    bool run_returned = false;
+    std::unique_ptr<ScriptCompiler::StreamedSource> source;
+    std::unique_ptr<ScriptCompiler::ScriptStreamingTask> task;
+};
+
+size_t CraneScriptSourceStream::GetMoreData(const uint8_t** src) {
+    std::unique_lock<std::mutex> lock(owner_->mutex);
+    owner_->cv.wait(lock, [this] { return !owner_->chunks.empty() || owner_->input_ended; });
+    if (!owner_->chunks.empty()) {
+        auto chunk = std::move(owner_->chunks.front());
+        owner_->chunks.pop_front();
+        *src = chunk.first.release();
+        return chunk.second;
+    }
+    owner_->end_delivered = true;
+    *src = nullptr;
+    return 0;
+}
+
+/// At most this many streaming parses in the process ([ruling orb1-18]).
+static constexpr int kScriptStreamSlots = 4;
+
+extern "C" {
+
+/// A streaming parse of a classic Script in `isolate` (entered), its task
+/// made and not yet run. `*status`: 1 made; -1 busy (kScriptStreamSlots
+/// parses hold the process's slots); -2 out of memory.
+CraneScriptStream* v8_ScriptStream_New(Isolate* isolate, int* status) {
+    int used = g_platform.script_streams.load(std::memory_order_relaxed);
+    do {
+        if (used >= kScriptStreamSlots) {
+            *status = -1;
+            return nullptr;
+        }
+    } while (!g_platform.script_streams.compare_exchange_weak(used, used + 1, std::memory_order_acq_rel));
+    auto* stream = new (std::nothrow) CraneScriptStream();
+    if (!stream) {
+        g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+        *status = -2;
+        return nullptr;
+    }
+    stream->source = std::make_unique<ScriptCompiler::StreamedSource>(
+        std::make_unique<CraneScriptSourceStream>(stream), ScriptCompiler::StreamedSource::UTF8);
+    {
+        HandleScope handle_scope(isolate);
+        stream->task.reset(ScriptCompiler::StartStreaming(isolate, stream->source.get(), ScriptType::kClassic));
+    }
+    if (!stream->task) {
+        stream->source.reset();
+        delete stream;
+        g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+        *status = -2;
+        return nullptr;
+    }
+    *status = 1;
+    return stream;
+}
+
+/// The parse, start to stop: on the parse's own thread, once.
+void v8_ScriptStream_Run(CraneScriptStream* stream) {
+    stream->task->Run();
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    stream->run_returned = true;
+    stream->cv.notify_all();
+}
+
+/// More text, copied; dropped once the input ended. 1 queued; -2 out of
+/// memory.
+int v8_ScriptStream_Push(CraneScriptStream* stream, const uint8_t* data, size_t len) {
+    if (len == 0) return 1;
+    std::unique_ptr<uint8_t[]> copy(new (std::nothrow) uint8_t[len]);
+    if (!copy) return -2;
+    memcpy(copy.get(), data, len);
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    if (stream->input_ended) return 1;
+    stream->chunks.emplace_back(std::move(copy), len);
+    stream->cv.notify_all();
+    return 1;
+}
+
+/// The input's end, after what was queued - or, with `drop_queued` (a
+/// cancel), at once: text V8 has not taken yet is dropped.
+void v8_ScriptStream_EndInput(CraneScriptStream* stream, bool drop_queued) {
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    stream->input_ended = true;
+    if (drop_queued) stream->chunks.clear();
+    stream->cv.notify_all();
+}
+
+/// 0 parsing; 1 rejected (the parse stopped before the text's end); 2 ended
+/// (it read the end).
+int v8_ScriptStream_State(CraneScriptStream* stream) {
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    if (!stream->run_returned) return 0;
+    return stream->end_delivered ? 2 : 1;
+}
+
+/// Whether the parse has stopped, waiting up to `ms` for it.
+bool v8_ScriptStream_WaitReturned(CraneScriptStream* stream, uint32_t ms) {
+    std::unique_lock<std::mutex> lock(stream->mutex);
+    return stream->cv.wait_for(lock, std::chrono::milliseconds(ms), [stream] { return stream->run_returned; });
+}
+
+/// Once the parse read the end (state 2): whether `source` - exactly the text
+/// pushed, `source_len` bytes of UTF-8 - is a Script, by
+/// ScriptCompiler::Compile of the streamed source in the agent's utility
+/// context, as v8_ParseTextAsScript compiles a whole one: its SyntaxError
+/// caught and dropped, nothing run. 1 a Script; 0 a list of errors; -2 no
+/// context or string could be made; -3 the isolate is terminating.
+int v8_ScriptStream_Finish(Isolate* isolate, PatternMatcher* matcher, CraneScriptStream* stream, const char* source, int source_len) {
+    if (isolate->IsExecutionTerminating()) return -3;
+    NativeStepScope native_step(isolate);
+    HandleScope handle_scope(isolate);
+    Local<Context> context = RegExpContext(isolate, matcher);
+    if (context.IsEmpty()) return -2;
+    Context::Scope context_scope(context);
+    TryCatch try_catch(isolate);
+    Local<String> text = String::Empty(isolate);
+    if (source_len > 0 && !String::NewFromUtf8(isolate, source, NewStringType::kNormal, source_len).ToLocal(&text)) return -2;
+    ScriptOrigin origin(String::Empty(isolate));
+    Local<Script> script;
+    if (ScriptCompiler::Compile(context, stream->source.get(), text, origin).ToLocal(&script)) return 1;
+    if (try_catch.HasTerminated()) {
+        try_catch.ReThrow();
+        return -3;
+    }
+    try_catch.Reset();
+    return 0;
+}
+
+/// Free `stream` and its slot: its parse has stopped and its thread is
+/// joined, or it never ran.
+void v8_ScriptStream_Delete(CraneScriptStream* stream) {
+    stream->task.reset();
+    stream->source.reset();
+    delete stream;
+    g_platform.script_streams.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+/// How many of the process's slots streaming parses hold (tests).
+int v8_ScriptStream_SlotsInUse() {
+    return g_platform.script_streams.load(std::memory_order_acquire);
 }
 
 } // extern "C"

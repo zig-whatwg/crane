@@ -792,6 +792,7 @@ pub const releaseWeakHold = protocol_weak_holds.releaseWeakHold;
 // ============================================================================
 
 const protocol_values = @import("protocol_values.zig");
+const protocol_script_stream = @import("protocol_script_stream.zig");
 pub const getProperty = protocol_values.getProperty;
 pub const setProperty = protocol_values.setProperty;
 pub const defineOwnProperty = protocol_values.defineOwnProperty;
@@ -869,6 +870,12 @@ pub const matchesPatternAttribute = protocol_values.matchesPatternAttribute;
 pub const regExpCreateCheck = protocol_values.regExpCreateCheck;
 pub const regExpBuiltinExecCaptures = protocol_values.regExpBuiltinExecCaptures;
 pub const parseTextAsScript = protocol_values.parseTextAsScript;
+pub const scriptStreamBegin = protocol_script_stream.scriptStreamBegin;
+pub const scriptStreamPush = protocol_script_stream.scriptStreamPush;
+pub const scriptStreamEnd = protocol_script_stream.scriptStreamEnd;
+pub const scriptStreamState = protocol_script_stream.scriptStreamState;
+pub const scriptStreamFinish = protocol_script_stream.scriptStreamFinish;
+pub const scriptStreamRelease = protocol_script_stream.scriptStreamRelease;
 
 // ============================================================================
 // 4.6 WebIDL: ECMAScript to IDL

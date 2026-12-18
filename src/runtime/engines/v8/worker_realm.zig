@@ -107,6 +107,11 @@ pub fn runEngineTasks(agent: *runtime.Agent) bool {
     @import("protocol_agents.zig").payNavigationCollection(agent);
     const entered = EnteredAgent.enter(agent);
     defer entered.leave();
+    // Streaming parses released while they ran (engine.scriptStreamRelease):
+    // joined and freed once stopped - a field read when there are none.
+    if (@import("protocol_agents.zig").fastRecordOf(entered.isolate)) |record| {
+        if (record.script_streams.count != 0) record.script_streams.reap();
+    }
     return event_loop.pumpPlatformTasks(entered.isolate);
 }
 

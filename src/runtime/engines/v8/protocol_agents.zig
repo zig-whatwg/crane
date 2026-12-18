@@ -30,6 +30,7 @@ const context_manager = @import("context_manager.zig");
 const worker_realm = @import("worker_realm.zig");
 const protocol_realms = @import("protocol_realms.zig");
 const protocol_webassembly = @import("protocol_webassembly.zig");
+const protocol_script_stream = @import("protocol_script_stream.zig");
 /// [repl_mode]: the agent's console session (AgentRecord `repl`).
 const protocol_repl = @import("protocol_repl.zig");
 /// The agent's inspector (AgentRecord `inspector`; engine section 4.2b).
@@ -267,6 +268,11 @@ pub const AgentRecord = struct {
     /// (protocol_webassembly.zig); the agent's end ends and frees them,
     /// before the isolate is disposed.
     webassembly_compilations: protocol_webassembly.Compilations,
+    /// engine.scriptStream*: the agent's streaming parses - its owners' and
+    /// the released ones still running (protocol_script_stream.zig); reaped
+    /// on the agent's turn, ended and waited for first at its end, before the
+    /// isolate is disposed ([ruling orb1-18]).
+    script_streams: protocol_script_stream.Streams = .{},
     /// engine.deferTeardowns: the walks holding this agent's teardowns, and
     /// the collected entries waiting for the last of them to end
     /// (wrapper_cache.TeardownHolds). Read and written on the agent's own
@@ -1134,11 +1140,20 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
 /// redesign, tmp/redesign/wrapper-redesign-design.md 4.9).
 pub fn endAgent(agent: *Agent) void {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
-    ffi.v8_Isolate_CloseForegroundTasks(isolate);
     // The record whether or not the end began before this (`forgetAgent`,
     // which this repeats as a no-op): what it holds ends here either way
     // (`endingRecordOf`; GH #526).
     const record = endingRecordOf(isolate);
+    // Its streaming parses first, while the isolate is whole: each ends and
+    // is waited for - a bounded wait, a collection between its slices, as a
+    // parse may wait for this thread to collect - and none of V8's side
+    // outlives the isolate (protocol_script_stream.zig; [ruling orb1-18]).
+    if (record) |r| if (r.script_streams.count != 0) {
+        const entered_for_streams = EnteredIsolate.of(agent);
+        defer entered_for_streams.leave();
+        _ = r.script_streams.endAll(isolate);
+    };
+    ffi.v8_Isolate_CloseForegroundTasks(isolate);
     const allocator = if (record) |r| r.allocator else allocatorOf(isolate);
     const shadow_realms = if (record) |r| r.shadow_realms else null;
     const pattern_matcher = if (record) |r| r.pattern_matcher else null;
