@@ -68,7 +68,9 @@ pub const Scorer = struct {
     /// One pass over `root`'s flat tree: every element's visible text and
     /// link text, bottom-up. What every mode leaves out (script, style,
     /// template, head...) and what computed style hides counts nothing.
-    pub fn init(allocator: Allocator, root: *NodeBase) !Scorer {
+    /// `styles`: the dump's reader of computed style (markdown.zig), so the
+    /// walk resolves each element with the ancestor filter (GitHub #557).
+    pub fn init(allocator: Allocator, root: *NodeBase, styles: *dom.style.engine.TreeStyleReader) !Scorer {
         var self: Scorer = .{};
         errdefer self.deinit(allocator);
         var open: std.ArrayList(struct { node: *NodeBase, stats: Stats, link: bool }) = .empty;
@@ -84,7 +86,7 @@ pub const Scorer = struct {
                     try open.append(allocator, .{ .node = node, .stats = .{}, .link = false });
                     continue;
                 };
-                const hidden = invisible(element);
+                const hidden = invisible(styles, element);
                 if (hidden) walk.skip();
                 const link = isLink(element);
                 if (link) links_open += 1;
@@ -174,7 +176,7 @@ fn isLink(element: *runtime.Instance) bool {
 /// What counts no text: the elements every mode leaves out, `hidden`,
 /// `inert`, `aria-hidden`, and computed `display: none` or `visibility:
 /// hidden | collapse` (markdown.zig's own rules).
-fn invisible(element: *runtime.Instance) bool {
+fn invisible(styles: *dom.style.engine.TreeStyleReader, element: *runtime.Instance) bool {
     const names = dom.node_creation.elementNames(element) orelse return true;
     const ns = names.namespace orelse "";
     if (std.mem.eql(u8, ns, "http://www.w3.org/2000/svg")) return true;
@@ -184,7 +186,7 @@ fn invisible(element: *runtime.Instance) bool {
     const data = dom.element_data.of(element) orelse return false;
     if (dom.element_data.hasAttribute(data, "hidden") or dom.element_data.hasAttribute(data, "inert")) return true;
     if (std.ascii.eqlIgnoreCase(dom.element_data.getAttributeValue(data, "aria-hidden", null), "true")) return true;
-    const held = (dom.style.computedStyle(element, null) catch return false) orelse return false;
+    const held = (styles.computedStyle(element) catch return false) orelse return false;
     defer held.release();
     return held.style.display().box == .none or held.style.keyword(.visibility) != .visible;
 }

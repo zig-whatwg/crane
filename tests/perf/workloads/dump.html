@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Document dumps</title>
+<!-- A class on the root that every element's style reads (an ancestor
+     compound with a universal subject): toggling it makes the next read of
+     each element resolve its style again, as the first read after a load or
+     a style change does. Its declaration changes nothing a dump reads. -->
+<style>.restyled * { outline-offset: 0px }</style>
+<script src="../harness.js"></script>
+</head>
+<body>
+<script>
+// The HTML engine's document dumps, called as an agent calls them: Crane's MCP
+// tools get_page_markdown and list_page_links on the documentation page of the
+// load suite (load/docs.html, 113 KB; its script highlights every code block,
+// so about 7,250 elements), each run `ops` calls (GitHub #557; the suite marks
+// this page "mcp": only a Crane build serves the tools, every other engine's
+// rows are unsupported). Setup makes this document that page: its markup
+// parsed, its head's style sheet and content brought in under a base URL of
+// its own directory, and its script run, as its load runs it.
+//
+//   dump.markdown-docs            get_page_markdown, full: the styles the first
+//                                 call resolved are read again (an agent's
+//                                 next read of an unchanged page)
+//   dump.markdown-docs-restyled   the same, after the root's class flips
+//                                 before each call: every element's style is
+//                                 resolved again (the first read after a load
+//                                 or a style change, as `crane --html-dump`
+//                                 makes it)
+//   dump.markdown-fit-docs        get_page_markdown, content: fit mode, whose
+//                                 scoring walks the whole page first
+//   dump.links-docs               list_page_links: every link with its
+//                                 accessible name and whether it is hidden
+(function () {
+  'use strict';
+  let loaded = null;
+  // The documentation page, once per launch.
+  function loadDocs() {
+    loaded ??= (async () => {
+      const markup = await (await fetch('../load/docs.html', { cache: 'no-store' })).text();
+      const parsed = new DOMParser().parseFromString(markup, 'text/html');
+      const base = document.createElement('base');
+      base.href = new URL('../load/', location.href).href;
+      document.head.prepend(base);
+      const sheets = [];
+      for (const node of [...parsed.head.children]) {
+        if (node.localName === 'script' || node.localName === 'title' || node.localName === 'meta') continue;
+        const copy = document.importNode(node, true);
+        if (copy.localName === 'link') sheets.push(new Promise((resolve) => { copy.onload = copy.onerror = resolve; }));
+        document.head.appendChild(copy);
+      }
+      document.title = parsed.title;
+      const body = document.importNode(parsed.body, true);
+      for (const script of [...body.querySelectorAll('script')]) script.remove();
+      document.body.replaceWith(body);
+      await Promise.all(sheets);
+      // Its script, as the page's load runs it (a parsed script never runs).
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'docs.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('docs.js did not load'));
+        document.head.appendChild(script);
+      });
+    })();
+    return loaded;
+  }
+  // The stateless MCP era (2026-07-28, the runner's) has no selected page: a page tool names
+  // its page by list_pages' number, and the crane's first window, this page, is 1.
+  const page = 1;
+  const full = { pageId: page, mode: 'full', maxBytes: 100000000 };
+  perf.add('dump.markdown-docs', {
+    ops: 4,
+    setup: loadDocs,
+    run(n) { return perf.mcp('get_page_markdown', full, n); },
+  });
+  perf.add('dump.markdown-docs-restyled', {
+    ops: 1,
+    setup: loadDocs,
+    async run(n) {
+      for (let i = 0; i < n; i++) {
+        document.documentElement.classList.toggle('restyled');
+        await perf.mcp('get_page_markdown', full, 1);
+      }
+    },
+  });
+  perf.add('dump.markdown-fit-docs', {
+    ops: 4,
+    setup: loadDocs,
+    run(n) { return perf.mcp('get_page_markdown', { pageId: page, mode: 'content', maxBytes: 100000000 }, n); },
+  });
+  perf.add('dump.links-docs', {
+    ops: 4,
+    setup: loadDocs,
+    run(n) { return perf.mcp('list_page_links', { pageId: page, maxBytes: 100000000 }, n); },
+  });
+})();
+</script>
+</body>
+</html>

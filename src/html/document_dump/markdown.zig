@@ -264,11 +264,16 @@ const Style = struct {
 
 const Alignment = enum { none, left, center, right };
 
+/// The reader of computed style a dump keeps for all of its reads (GitHub
+/// #557): each element's style resolved with the ancestor filter, as the
+/// style update resolves it (dom.style.engine.TreeStyleReader).
+const StyleReader = dom.style.engine.TreeStyleReader;
+
 /// The element's computed style, copied out (no held style outlives the
 /// read: resolving a descendant's can evict an ancestor's). Null for an
 /// element with none (not in the flat tree of a rendered document).
-fn readStyle(element: *runtime.Instance) !?Style {
-    const held = (try dom.style.computedStyle(element, null)) orelse return null;
+fn readStyle(styles: *StyleReader, element: *runtime.Instance) !?Style {
+    const held = (try styles.computedStyle(element)) orelse return null;
     defer held.release();
     const style = held.style;
     return .{
@@ -407,6 +412,9 @@ const Inherited = struct {
 
 const Frame = struct {
     node: *NodeBase,
+    /// The element's tag, found once when it was entered (`other` for a
+    /// document's frame): its children's inheritance reads it.
+    tag: Tag = .other,
     kind: Kind,
     children: Children,
     white_space: WhiteSpace,
@@ -471,10 +479,12 @@ const Walker = struct {
     caption_language: ?struct { pre: *NodeBase, language: []u8 } = null,
     /// Fit mode's block scores (fit_scoring.zig).
     scorer: ?fit_scoring.Scorer = null,
+    /// Every computed style the walk and its scoring read.
+    styles: StyleReader,
 
     fn init(allocator: Allocator, document: *runtime.Instance, options: Options) !Walker {
         const url = try ownString(allocator, document, try interfaces.Document.get_URL(document));
-        return .{ .allocator = allocator, .document = document, .options = options, .document_url = url };
+        return .{ .allocator = allocator, .document = document, .options = options, .document_url = url, .styles = .init(allocator) };
     }
 
     fn deinit(self: *Walker) void {
@@ -493,6 +503,7 @@ const Walker = struct {
         self.allocator.free(self.document_url);
         if (self.caption_language) |c| self.allocator.free(c.language);
         if (self.scorer) |*s| s.deinit(self.allocator);
+        self.styles.deinit();
     }
 
     fn freeKind(self: *Walker, kind: *Kind) void {
@@ -524,8 +535,8 @@ const Walker = struct {
     fn run(self: *Walker, root: *runtime.Instance, is_document: bool) !void {
         try self.pushSink(.block);
         const root_node = dom.instance_bridge.getNodeBase(root) orelse return;
-        if (self.options.mode == .fit and is_document) self.main_heading = firstRenderedH1(root_node);
-        if (self.options.mode == .fit) self.scorer = try fit_scoring.Scorer.init(self.allocator, root_node);
+        if (self.options.mode == .fit and is_document) self.main_heading = firstRenderedH1(&self.styles, root_node);
+        if (self.options.mode == .fit) self.scorer = try fit_scoring.Scorer.init(self.allocator, root_node, &self.styles);
         if (is_document) {
             try self.frames.append(self.allocator, .{
                 .node = root_node,
@@ -620,13 +631,13 @@ const Walker = struct {
         if (std.ascii.eqlIgnoreCase(attribute(element, "aria-hidden"), "true")) return;
         if (tag == .label and parent_in.item == null) return;
         if (self.options.mode == .fit and !is_root and fitRemoves(element, tag, parent_in.article_or_main)) {
-            self.removed_chars += visibleTextLength(node);
+            self.removed_chars += visibleTextLength(&self.styles, node);
             return;
         }
         if (tag == .a and self.notContentLink(element, parent_in)) return;
         if (self.besideCodeBlock(element, node, tag)) return;
 
-        const style = (try readStyle(element)) orelse defaultStyle(tag);
+        const style = (try readStyle(&self.styles, element)) orelse defaultStyle(tag);
         if (style.display.box == .none or !style.visible) return;
         // Fit mode's scoring (fit_scoring.zig): chrome the landmarks did not
         // name. Never inside code, whose text is the code's.
@@ -653,6 +664,7 @@ const Walker = struct {
         const kind = try self.classify(element, node, tag, style, parent_index, parent_in);
         var frame: Frame = .{
             .node = node,
+            .tag = tag,
             .kind = kind,
             .children = if (style.skips_contents) .none else childrenOf(node, element, tag),
             .white_space = style.white_space,
@@ -693,8 +705,7 @@ const Walker = struct {
             .figure => in.figure = index,
             else => {},
         }
-        const tag = if (instanceOf(parent.node)) |e| (if (namesOf(e)) |n| n.tag else .other) else .other;
-        if (tag == .article or tag == .main) in.article_or_main = true;
+        if (parent.tag == .article or parent.tag == .main) in.article_or_main = true;
         if (parent.owns_sink) in.depth += 1;
         return in;
     }
@@ -1918,7 +1929,7 @@ fn isSmallForm(element: *runtime.Instance) bool {
 /// The bytes of text (not white space) a subtree fit mode removed would
 /// have shown: its text nodes outside `display: none`, `visibility:
 /// hidden`, and the elements every mode leaves out.
-fn visibleTextLength(root: *NodeBase) usize {
+fn visibleTextLength(styles: *StyleReader, root: *NodeBase) usize {
     var total: usize = 0;
     var it = TreeIterator.init(root);
     while (it.next()) |n| {
@@ -1934,7 +1945,7 @@ fn visibleTextLength(root: *NodeBase) usize {
                 const e = instanceOf(n) orelse continue;
                 const names = namesOf(e) orelse continue;
                 const hidden = alwaysDropped(names.tag) or names.namespace == .svg or blk: {
-                    const style = (readStyle(e) catch null) orelse break :blk false;
+                    const style = (readStyle(styles, e) catch null) orelse break :blk false;
                     break :blk style.display.box == .none or !style.visible;
                 };
                 if (hidden) it.skipChildren();
@@ -1947,14 +1958,14 @@ fn visibleTextLength(root: *NodeBase) usize {
 
 /// The first `h1` that is being rendered, in tree order: fit mode's main
 /// heading.
-fn firstRenderedH1(root: *NodeBase) ?*NodeBase {
+fn firstRenderedH1(styles: *StyleReader, root: *NodeBase) ?*NodeBase {
     var it = TreeIterator.init(root);
     while (it.next()) |n| {
         if (n.node_type != NodeBase.ELEMENT_NODE) continue;
         const e = instanceOf(n) orelse continue;
         const names = namesOf(e) orelse continue;
         if (names.namespace != .html or names.tag != .h1) continue;
-        if (dom.style.isBeingRendered(e) catch false) return n;
+        if (styles.isBeingRendered(e) catch false) return n;
     }
     return null;
 }
