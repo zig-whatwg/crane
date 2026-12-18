@@ -119,7 +119,9 @@ test "functions are recognized at any depth and only by function tokens" {
     try testing.expect(substitution.mentionsFunction("random-item(--k, a, b)"));
     try testing.expect(!substitution.mentionsFunction("var"));
     try testing.expect(!substitution.mentionsFunction("\"var(--x)\""));
-    try testing.expect(!substitution.mentionsFunction("--var(1px)"));
+    // A dashed name is no var(): it is a custom function's call (CSS Mixins
+    // 1 §3, its own row).
+    try testing.expectEqual(substitution.Id.dashed, substitution.functionId("--var").?);
     try testing.expectEqual(substitution.Id.@"var", substitution.functionId("v\\61 r").?);
 }
 
