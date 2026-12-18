@@ -416,6 +416,16 @@ pub const StyleEngine = struct {
         /// Rare exists. A test reads it
         /// (tests/html/load119_sheet_checks_test.zig).
         property_rule_scans: usize = 0,
+        /// Debug builds (GitHub #586): the reads' setups (`prepare`: the
+        /// active sheets, the color schemes, the singletons, the key and the
+        /// registered properties) while this Rare exists. A test reads it
+        /// (tests/html/inv1_read_context_test.zig): an update, or a layout
+        /// pass, prepares its reads once.
+        prepares: usize = 0,
+        /// Debug builds (GitHub #586): the TreeStyleReader scopes opened
+        /// (`TreeStyleReader.open`) while this Rare exists. A test reads it:
+        /// a geometry read with nothing to lay out opens none.
+        reader_opens: usize = 0,
 
         fn deinit(self: *Rare, allocator: Allocator) void {
             self.invalidation.dropFeatures(allocator);
@@ -2280,6 +2290,7 @@ pub const TreeStyleReader = struct {
             self.unscoped_opens += 1;
             return .{ .rare = null, .hold = .{ .realm = null } };
         };
+        if (builtin.mode == .debug) rare.reader_opens += 1;
         if (rare.tree_reads == 0) rare.tree_reader = self;
         rare.tree_reads += 1;
         return .{ .rare = rare, .hold = script_engine.holdTeardowns(document.ctx) };
@@ -2427,6 +2438,9 @@ fn resolvedStyleIn(element: *runtime.Instance, pseudo: ?[]const u8, walk: ?*ance
 /// the page color scheme, the singleton states, the cache key and the
 /// registered properties (resolvedStyleWith; TreeStyleReader keeps them).
 fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
+    if (builtin.mode == .debug) if (engine.rare) |rare| {
+        rare.prepares += 1;
+    };
     const active = try engine.ensureActive(document);
     // HTML 4.2.5.1's re-run, when a meta element's own steps asked for it.
     // A changed answer moves the generation every cached style is keyed
