@@ -496,6 +496,13 @@ fn makeWorldRealm(worlds: *AgentWorlds, main: Context, facts: protocol_realms.Wi
     if (!by_main.found_existing) by_main.value_ptr.* = .empty;
     by_main.value_ptr.append(world_alloc, state) catch return error.OutOfMemory;
     noteActive(worlds, isolate, main);
+    // Its cached `document` (lane docfast1): the Window's Document as this
+    // world wraps it, which only a registered world realm can (`wrapperRealm`).
+    // A wrapper that could not be made (memory) leaves it undefined until
+    // the next entry: the realm is complete by now, and nothing here undoes
+    // it.
+    // (refreshCachedDocument marks it to try again at its next entry.)
+    _ = protocol_realms.refreshCachedDocument(realm, facts.window);
     ffi.v8_Context_Exit(context);
 
     if (worlds.observer) |observer| observer.created(worlds.observer_host, realm);
@@ -1217,6 +1224,24 @@ fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, conte
         if (isCache(cache, except) or cache.is_tearing_down) continue;
         const wrapper = cache.get(owner) orelse continue;
         if (!visit(context, w.world, wrapper)) return;
+    }
+}
+
+/// Each wrapper `owner` has in a WORLD realm of its group - not its main
+/// realm's, which the caller reads itself - handed to `visit` BORROWED from
+/// that realm's cache (lane docfast1: a document's named shadows go on every
+/// world's wrapper of it). Nothing until its Browser made a world realm.
+pub fn eachWorldWrapper(owner: *engine.Instance, context: anytype, comptime visit: fn (@TypeOf(context), *ffi.Object) void) void {
+    if (!realmMayHaveWorlds(owner.ctx)) return;
+    if (isOwnWindow(owner)) return;
+    const worlds = worldsOfRealm(owner.ctx) orelse return;
+    if (!worlds.active) return;
+    const list = worlds.by_main.get(mainRealmOf(owner.ctx)) orelse return;
+    for (list.items) |w| {
+        const cache = cacheOf(w.realm) orelse continue;
+        if (cache.is_tearing_down) continue;
+        const wrapper = cache.get(owner) orelse continue;
+        visit(context, wrapper);
     }
 }
 
