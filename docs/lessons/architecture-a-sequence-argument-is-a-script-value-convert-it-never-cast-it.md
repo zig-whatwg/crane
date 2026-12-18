@@ -1,6 +1,7 @@
 # Architecture: A sequence argument is a script value: convert it, never cast it
 
 **Date**: 2026-10-18
+**Status** (2026-12-18, GitHub #505): a sequence argument no longer reaches an impl as a `runtime.JSValue`: the binding converts it to `[]const T` (CookieStoreManager's subscribe takes `[]const CookieStoreGetOptions`, and `convertGetOptionsSequence` is gone). The takeaway still holds for every argument that is a `runtime.JSValue`.
 **Lesson**: A `sequence<Dictionary>` argument the binding hands an impl as `runtime.JSValue` is an engine value; reading it as a Zig slice through a pointer cast reads the engine's memory as Zig data.
 
 **Why**: The generated binding converts most argument types, but a `sequence<CookieStoreGetOptions>` reaches the impl as a raw `runtime.JSValue`. `webidl.extractDictionarySlice(T, value.toAnyopaque())` takes the handle's pointer and casts it to `*const []const T`. Nothing checks it: the cast compiles, and whatever bytes sit at the handle's address become a slice.

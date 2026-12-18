@@ -41,7 +41,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 
 /// Constructor implementation
 /// This is called when the interface is constructed from JavaScript
-pub fn call_constructor(instance: *runtime.Instance, name: runtime.DOMString, body: runtime.JSValue) !void {
+pub fn call_constructor(instance: *runtime.Instance, name: runtime.DOMString, body: []const *runtime.Instance) !void {
     _ = instance;
     _ = name;
     _ = body;

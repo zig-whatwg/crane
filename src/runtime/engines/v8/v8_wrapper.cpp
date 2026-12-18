@@ -5150,6 +5150,11 @@ static SliceResult drainFinalizers(Isolate* isolate, IsolateData* record, SliceB
 ///     before it returns, and as V8 runs its own second pass synchronously
 ///     after a forced collection (src/handles/global-handles.cc:879-889);
 ///     the agent's end is its last forced collections;
+///   * v8_Isolate_RunEveryQueuedFinalizer: the outermost binding exit after
+///     a collection asked for inside a DOM algorithm, which collected and
+///     ran nothing there (the Owing variants of the two above;
+///     DeferredTeardown.Owed.whole) - the same promise, kept at the first
+///     point no frame below can hold what it found dead;
 ///   * v8_Isolate_RunQueuedFinalizers (tests: a depth-zero exit that runs
 ///     everything).
 /// Everywhere else a drain is a SLICE ("The finalizers' slices"):
@@ -5445,6 +5450,32 @@ extern "C" bool v8_Isolate_RunQueuedFinalizerSlice(Isolate* isolate, uint32_t* s
     // from here on: owe those a look.
     if (record && clearedWait(record)) oweFinalizers(record, record->fresh_owed_mask);
     return done;
+}
+
+/// The agent's queue owes a WHOLE drain (DeferredTeardown.Owed.whole) and a
+/// binding returned into script at DOM-algorithm depth zero: a collection
+/// asked for inside the DOM algorithm this exit ends -
+/// engine.requestGarbageCollection (v8_Isolate_RequestGarbageCollectionOwing)
+/// or a critical memory-pressure notice - found these dead and ran none of
+/// them there. Every queued finalizer runs now, and the node wrappers'
+/// releases (`runQueuedFinalizers`), as that collection would have run them
+/// before it returned at depth zero: no slice and no pacing, but the in-task
+/// rules (`runQueuedFinalizersInTask`) - not beneath a running finalizer,
+/// not with the returning binding's exception pending, which their engine
+/// work would clear. This is the depth-zero safe point, so what every
+/// collection so far queued is CLEARED first (`IsolateData::cleared_epoch`,
+/// as at v8_Isolate_RunQueuedFinalizerSlice), and what still waits may run
+/// at a callback's binding exits. False when finalizers still wait. On the
+/// isolate's thread, the isolate entered.
+extern "C" bool v8_Isolate_RunEveryQueuedFinalizer(Isolate* isolate) {
+    if (!isolate) return true;
+    IsolateData* record = isolateData(isolate);
+    if (!record) return true;
+    if (record->finalizers_running) return false;
+    record->cleared_epoch = record->collection_serial;
+    if (!isolate->HasPendingException()) runQueuedFinalizers(isolate);
+    if (clearedWait(record)) oweFinalizers(record, record->fresh_owed_mask);
+    return !finalizersWait(record);
 }
 
 /// Tests: a binding's return at depth zero that runs EVERY queued finalizer
@@ -9571,6 +9602,19 @@ extern "C" uint64_t v8_Debug_ConcurrentCompileEnds(Isolate* isolate) {
     return record ? record->concurrent_compile_ends.load(std::memory_order_acquire) : 0;
 }
 
+/// The notice itself, the isolate current (`CollectingScope`): a critical
+/// one first ends the isolate's background compiles
+/// (`endConcurrentCompiles`). What a critical notice's collection found dead
+/// is queued on the agent, not run - v8_Isolate_MemoryPressureNotification
+/// drains it after, and v8_Isolate_MemoryPressureNotificationOwing leaves it
+/// to the outermost binding exit.
+static void notifyMemoryPressureLevel(Isolate* isolate, int level) {
+    if (level >= 2) endConcurrentCompiles(isolate);
+    isolate->MemoryPressureNotification(level >= 2 ? MemoryPressureLevel::kCritical
+                                        : level == 1 ? MemoryPressureLevel::kModerate
+                                                     : MemoryPressureLevel::kNone);
+}
+
 /// Tell V8 how short of memory the system is - Isolate::
 /// MemoryPressureNotification, the one signal Blink sends for it
 /// (content/renderer/blink_isolates_pressure_listener.cc OnReleaseMemory ->
@@ -9591,14 +9635,21 @@ void v8_Isolate_MemoryPressureNotification(Isolate* isolate, int level) {
     // A critical notice collects before it returns: the collecting isolate
     // is the current one (collectingRecord).
     CollectingScope collecting(isolate);
-    if (level >= 2) endConcurrentCompiles(isolate);
-    isolate->MemoryPressureNotification(level >= 2 ? MemoryPressureLevel::kCritical
-                                        : level == 1 ? MemoryPressureLevel::kModerate
-                                                     : MemoryPressureLevel::kNone);
+    notifyMemoryPressureLevel(isolate, level);
     // A critical notice collected before returning: the finalizers its
     // first pass queued run now, V8's collector off the stack
     // (`runQueuedFinalizers`).
     runQueuedFinalizers(isolate);
+}
+
+/// The same notice while a DOM algorithm is on the agent's stack: no drain
+/// after it - what a critical notice's collection queued waits for the
+/// outermost binding exit, as a requested collection's does there
+/// (v8_Isolate_RequestGarbageCollectionOwing).
+void v8_Isolate_MemoryPressureNotificationOwing(Isolate* isolate, int level) {
+    if (!isolate) return;
+    CollectingScope collecting(isolate);
+    notifyMemoryPressureLevel(isolate, level);
 }
 
 /// %AsyncIteratorPrototype% of `context`'s realm (ECMA-262 27.1.3), by NAME.
@@ -16050,21 +16101,12 @@ static void AsyncIteratorSelfCallback(const FunctionCallbackInfo<Value>& info) {
 // TestUtils API - GC for testing (WHATWG TestUtils Standard)
 // ============================================================================
 
-/// Request a full garbage collection on the isolate
-///
-/// This is for testing purposes only and should NOT be exposed to web content.
-/// Per WHATWG TestUtils spec: https://testutils.spec.whatwg.org/
-///
-/// Note: V8's public API does not expose RequestGarbageCollectionForTesting
-/// in production builds. We use LowMemoryNotification() which hints to V8
-/// that it should perform GC as soon as possible.
-///
-/// This function is synchronous - LowMemoryNotification triggers immediate GC.
-void v8_Isolate_RequestGarbageCollection(Isolate* isolate) {
-    if (!isolate) return;
-    // The collecting isolate is the current one (collectingRecord).
-    CollectingScope collecting(isolate);
-    
+/// The collection a requested collection makes, the isolate current
+/// (`CollectingScope`): what its first pass found dead is queued on the
+/// agent, not run - v8_Isolate_RequestGarbageCollection drains it after, and
+/// v8_Isolate_RequestGarbageCollectionOwing leaves it to the outermost
+/// binding exit.
+static void collectRequested(Isolate* isolate) {
     // LowMemoryNotification triggers V8 to perform garbage collection
     // as aggressively as possible. Per V8 docs, this is a synchronous
     // call that attempts to reclaim as much memory as possible.
@@ -16093,12 +16135,44 @@ void v8_Isolate_RequestGarbageCollection(Isolate* isolate) {
     } else {
         isolate->LowMemoryNotification();
     }
+}
+
+/// Request a full garbage collection on the isolate
+///
+/// This is for testing purposes only and should NOT be exposed to web content.
+/// Per WHATWG TestUtils spec: https://testutils.spec.whatwg.org/
+///
+/// Note: V8's public API does not expose RequestGarbageCollectionForTesting
+/// in production builds. We use LowMemoryNotification() which hints to V8
+/// that it should perform GC as soon as possible.
+///
+/// This function is synchronous - LowMemoryNotification triggers immediate GC.
+void v8_Isolate_RequestGarbageCollection(Isolate* isolate) {
+    if (!isolate) return;
+    // The collecting isolate is the current one (collectingRecord).
+    CollectingScope collecting(isolate);
+    collectRequested(isolate);
     // The collection's first pass queued the finalizers of what it found
     // dead, and its weak processing owed the node wrappers' releases
     // (`noteNodeWrappersCollected`): they run now, V8's collector off the
     // stack, so that the caller finds them run as it always did
     // (`runQueuedFinalizers`).
     runQueuedFinalizers(isolate);
+}
+
+/// The same collection, asked for while a DOM algorithm is on the agent's
+/// stack (engine.requestGarbageCollection: TestUtils.gc() is itself a
+/// binding entry, and a getter a binding's conversion ran may call it): NO
+/// drain here. A frame below - the binding that ran that getter - may hold
+/// an object the collection found dead, which a finalizer would tear down
+/// under it (GitHub #505). What the first pass queued waits for the
+/// outermost binding exit, which the agent's queue owes a whole drain
+/// (DeferredTeardown.oweRequestedCollection,
+/// `v8_Isolate_RunEveryQueuedFinalizer`).
+void v8_Isolate_RequestGarbageCollectionOwing(Isolate* isolate) {
+    if (!isolate) return;
+    CollectingScope collecting(isolate);
+    collectRequested(isolate);
 }
 
 // ============================================================================

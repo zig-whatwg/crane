@@ -191,11 +191,6 @@ fn ensurePools() void {
     interfaces.process_hooks.startHooksForTest();
 }
 
-/// The value `source` evaluates to in the test's context. OWNED.
-fn evalValue(source: []const u8) !protocol.Owned {
-    return .{ .value = runtime.JSValue.fromHandle(@ptrCast(try run(try isolate(), source))) };
-}
-
 /// The Blob constructor's arguments, as its generated interface takes them.
 const blob_constructor = zig017ParamsOf(@typeInfo(@TypeOf(interfaces.Blob.call_constructor)).@"fn");
 const BlobPartsArgument = blob_constructor[1].type.?;
@@ -204,16 +199,22 @@ const Endings = enum { transparent, native };
 
 /// The bytes of `new Blob(<source>, { endings })` - FileAPI "process blob
 /// parts", which the constructor runs on its parts - copied for the caller
-/// to free with `realm`'s allocator; empty allocates nothing.
+/// to free with `realm`'s allocator; empty allocates nothing. The parts are
+/// converted as the binding converts the argument (GitHub #505): the
+/// sequence<BlobPart> first, then the constructor is called with the slice,
+/// which is freed after it.
 fn blobPartsOf(realm: runtime.Context, source: []const u8, endings: Endings) ![]const u8 {
-    const parts = try evalValue(source);
-    defer parts.release();
+    const value = try run(try isolate(), source);
+    defer ffi.v8_Value_Dispose(value);
     ensurePools();
+    const Parts = @FieldType(BlobPartsArgument, "value");
+    const parts = try conv.fromV8Value(Parts, std.testing.allocator, test_isolate.?, test_context.?, value);
+    defer v8.interface_mod.freeConvertedArg(Parts, std.testing.allocator, parts);
     const options = BlobOptionsArgument.passed(.{ .endings = switch (endings) {
         .transparent => ._transparent_,
         .native => ._native_,
     } });
-    const blob = try interfaces.Blob.call_constructor(realm, BlobPartsArgument.passed(parts.value), options);
+    const blob = try interfaces.Blob.call_constructor(realm, BlobPartsArgument.passed(parts), options);
     defer runtime.Instance.deinit(blob);
     var materialized = (try blob_bytes.materialize(blob, realm.allocator)) orelse return error.NotABlob;
     defer materialized.deinit();

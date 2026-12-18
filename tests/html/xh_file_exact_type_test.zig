@@ -61,11 +61,12 @@ fn exercise(comptime case: Case) !void {
         return;
     }
 
-    const parts = try browser.evaluateScript("['body']");
-    defer parts.release();
+    // `new File(['body'], ...)`'s parts, converted as the binding converts
+    // them (GitHub #505): one string part.
+    const parts = [_]@import("dom").blob_parts.Part{.{ .usvstring = "body" }};
     // File is fresh and unwrapped: the production hook runs at this point,
     // before FormData traces or exposes it.
-    const file = try interfaces.File.call_constructor(realm, parts.borrow(), "name", .passed(.{
+    const file = try interfaces.File.call_constructor(realm, &parts, "name", .passed(.{
         .base = .{ .type = runtime.DOMString.initInterned(old_type) },
         .lastModified = 123,
     }));

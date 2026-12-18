@@ -40,11 +40,11 @@ pub fn deinit(instance: *runtime.Instance) void {
 }
 
 /// Operation: generateKey
-pub fn call_generateKey(instance: *runtime.Instance, algorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_generateKey(instance: *runtime.Instance, algorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     var request = newRequest(.generate_key);
     defer request.deinit(instance.ctx.allocator);
     // WebIDL sequence<KeyUsage> conversion precedes §14.3.6 steps 1-3.
-    request.usages = try webcrypto.inputs.usages(instance.ctx, keyUsages);
+    request.usages = webcrypto.inputs.usages(keyUsages);
     request.algorithm = try webcrypto.normalize.algorithm(instance.ctx, algorithmInput(algorithm), .generate_key);
     request.extractable = extractable;
     // Steps 4-12: copied native work; settled in this call unless RSA.
@@ -75,7 +75,7 @@ pub fn call_encapsulateBits(instance: *runtime.Instance, encapsulationAlgorithm:
 }
 
 /// Operation: decapsulateKey
-pub fn call_decapsulateKey(instance: *runtime.Instance, decapsulationAlgorithm: typedefs.AlgorithmIdentifier, decapsulationKey: *runtime.Instance, ciphertext: typedefs.BufferSource, sharedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_decapsulateKey(instance: *runtime.Instance, decapsulationAlgorithm: typedefs.AlgorithmIdentifier, decapsulationKey: *runtime.Instance, ciphertext: typedefs.BufferSource, sharedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     _ = instance;
     _ = decapsulationAlgorithm;
     _ = decapsulationKey;
@@ -98,7 +98,7 @@ pub fn call_deriveBits(instance: *runtime.Instance, algorithm: typedefs.Algorith
 }
 
 /// Operation: getPublicKey
-pub fn call_getPublicKey(instance: *runtime.Instance, key: *runtime.Instance, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_getPublicKey(instance: *runtime.Instance, key: *runtime.Instance, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     _ = instance;
     _ = key;
     _ = keyUsages;
@@ -106,10 +106,10 @@ pub fn call_getPublicKey(instance: *runtime.Instance, key: *runtime.Instance, ke
 }
 
 /// Operation: deriveKey
-pub fn call_deriveKey(instance: *runtime.Instance, algorithm: typedefs.AlgorithmIdentifier, baseKey: *runtime.Instance, derivedKeyType: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_deriveKey(instance: *runtime.Instance, algorithm: typedefs.AlgorithmIdentifier, baseKey: *runtime.Instance, derivedKeyType: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     var request = newRequest(.derive_key);
     defer request.deinit(instance.ctx.allocator);
-    request.usages = try webcrypto.inputs.usages(instance.ctx, keyUsages);
+    request.usages = webcrypto.inputs.usages(keyUsages);
     // §14.3.7 steps 2-7: normalize all THREE operations, in this order.
     request.algorithm = try webcrypto.normalize.algorithm(instance.ctx, algorithmInput(algorithm), .derive_bits);
     request.derived_import = try webcrypto.normalize.algorithm(instance.ctx, algorithmInput(derivedKeyType), .import_key);
@@ -176,14 +176,14 @@ const DigestInput = struct {
 };
 
 /// Operation: importKey
-pub fn call_importKey(instance: *runtime.Instance, format: enums.KeyFormat, keyData: typedefs.BufferSourceOrJsonWebKey, algorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_importKey(instance: *runtime.Instance, format: enums.KeyFormat, keyData: typedefs.BufferSourceOrJsonWebKey, algorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     const realm = instance.ctx;
     // keyData, (BufferSource or JsonWebKey), was converted by the binding in
     // argument order - its dictionary's getters before `algorithm`'s
     // conversion (WebIDL 3.7.6): a BufferSource as a reference to its object,
     // a JsonWebKey as the binding's dictionary, whose strings it frees when
-    // this returns. keyUsages, the last argument, is converted here, before
-    // the method's steps.
+    // this returns. keyUsages, the last argument, the binding converted too
+    // (GitHub #505): KeyUsage values.
     const Jwk = struct {
         const Data = webcrypto.jwk.Data;
 
@@ -262,7 +262,7 @@ pub fn call_importKey(instance: *runtime.Instance, format: enums.KeyFormat, keyD
     defer if (keyData == .json_web_key) Jwk.erase(keyData.json_web_key);
     var request = newRequest(.import_key);
     defer request.deinit(realm.allocator);
-    request.usages = try webcrypto.inputs.usages(realm, keyUsages);
+    request.usages = webcrypto.inputs.usages(keyUsages);
     // §14.3.9 steps 2-3: normalize before checking the format/union pairing.
     request.algorithm = try webcrypto.normalize.algorithm(realm, algorithmInput(algorithm), .import_key);
     request.format = keyFormat(format);
@@ -300,10 +300,10 @@ pub fn call_decapsulateBits(instance: *runtime.Instance, decapsulationAlgorithm:
 }
 
 /// Operation: unwrapKey
-pub fn call_unwrapKey(instance: *runtime.Instance, format: enums.KeyFormat, wrappedKey: typedefs.BufferSource, unwrappingKey: *runtime.Instance, unwrapAlgorithm: typedefs.AlgorithmIdentifier, unwrappedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_unwrapKey(instance: *runtime.Instance, format: enums.KeyFormat, wrappedKey: typedefs.BufferSource, unwrappingKey: *runtime.Instance, unwrapAlgorithm: typedefs.AlgorithmIdentifier, unwrappedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     var request = newRequest(.unwrap_key);
     defer request.deinit(instance.ctx.allocator);
-    request.usages = try webcrypto.inputs.usages(instance.ctx, keyUsages);
+    request.usages = webcrypto.inputs.usages(keyUsages);
     // §14.3.12 steps 2-7: unwrap/decrypt, import, then copy the wrapped bytes.
     request.algorithm = try normalizeWrap(instance.ctx, algorithmInput(unwrapAlgorithm), .unwrap_key, .decrypt);
     request.derived_import = try webcrypto.normalize.algorithm(instance.ctx, algorithmInput(unwrappedKeyAlgorithm), .import_key);
@@ -315,7 +315,7 @@ pub fn call_unwrapKey(instance: *runtime.Instance, format: enums.KeyFormat, wrap
 }
 
 /// Operation: encapsulateKey
-pub fn call_encapsulateKey(instance: *runtime.Instance, encapsulationAlgorithm: typedefs.AlgorithmIdentifier, encapsulationKey: *runtime.Instance, sharedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_encapsulateKey(instance: *runtime.Instance, encapsulationAlgorithm: typedefs.AlgorithmIdentifier, encapsulationKey: *runtime.Instance, sharedKeyAlgorithm: typedefs.AlgorithmIdentifier, extractable: bool, keyUsages: []const enums.KeyUsage) anyerror!runtime.JSValue {
     _ = instance;
     _ = encapsulationAlgorithm;
     _ = encapsulationKey;

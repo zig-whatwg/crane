@@ -154,11 +154,12 @@ fn materializeParsedFiles(instance: *runtime.Instance, internal: *InternalState)
             .string => continue,
             .blob_instance => |blob| fileOf(blob),
             .file => |record| blk: {
-                const bytes = try engine.createArrayBuffer(instance.ctx, record.data);
-                defer bytes.release();
-                const parts = try engine.createSequenceOfValues(instance.ctx, &.{bytes.value});
-                defer parts.release();
-                break :blk try interfaces.File.call_constructor(instance.ctx, parts.value, entry.filename orelse "blob", .passed(.{
+                // File's constructor takes its parts converted (GitHub
+                // #505): one buffer source over the record's bytes, which
+                // "process blob parts" copies (it only reads them).
+                var bytes: webidl.ArrayBuffer = .{ .data = @constCast(record.data), .detached = false };
+                const parts = [_]typedefs.BlobPart{.{ .buffer_source = .{ .array_buffer = &bytes } }};
+                break :blk try interfaces.File.call_constructor(instance.ctx, &parts, entry.filename orelse "blob", .passed(.{
                     .base = .{ .type = runtime.DOMString.initInterned(record.content_type orelse "text/plain") },
                 }));
             },
@@ -240,13 +241,13 @@ fn fileOf(blob: xhr.form_data.BlobInstance) *runtime.Instance {
 
 fn entryFile(realm: runtime.Context, blob: *runtime.Instance, filename: webidl.Opt(runtime.USVString)) !*runtime.Instance {
     if (!filename.was_passed and blob.stateAs(interfaces.File.State) != null) return blob;
-    const parts = try engine.createSequenceOfPlatformObjects(realm, &.{blob});
-    defer parts.release();
+    // `new File([blob], ...)`: the one part is the Blob, converted.
+    const parts = [_]typedefs.BlobPart{.{ .blob = blob }};
     var content_type = try interfaces.Blob.get_type(blob);
     defer content_type.deinit(blob.ctx.allocator);
     // HTML create an entry, step 3.2: renaming a File keeps its other attributes.
     const modified = if (blob.stateAs(interfaces.File.State) != null) try interfaces.File.get_lastModified(blob) else null;
-    const file = try interfaces.File.call_constructor(realm, parts.value, filename.getOrDefault("blob"), .passed(.{
+    const file = try interfaces.File.call_constructor(realm, &parts, filename.getOrDefault("blob"), .passed(.{
         .base = .{ .type = content_type },
         .lastModified = modified,
     }));

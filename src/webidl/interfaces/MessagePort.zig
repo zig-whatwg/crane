@@ -202,7 +202,7 @@ pub const MessagePort = struct {
     pub const get_onmessageerror = mixins.MessageEventTarget.get_onmessageerror;
     pub const set_onmessageerror = mixins.MessageEventTarget.set_onmessageerror;
 
-    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
         if (comptime !implemented.call_postMessage) @compileError("MessagePortImpl declares no call_postMessage: MessagePort.postMessage is not implemented");
 
         return try MessagePortImpl.call_postMessage(instance, message, transfer);
@@ -243,6 +243,12 @@ pub const MessagePort = struct {
     /// WebIDL `object` arguments (or sequences of `object`): a value that is
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
+        .{ "call_postMessage", 0b10 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
         .{ "call_postMessage", 0b10 },
     };
 

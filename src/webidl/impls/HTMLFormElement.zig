@@ -1179,9 +1179,9 @@ fn appendFieldEntries(allocator: std.mem.Allocator, entries: *EntryList, field: 
                 try appendFileEntry(allocator, entries, field.ctx, name, file);
             }
         } else if (field.ctx.hasEngine()) {
-            const parts = try engine.createSequenceOfValues(field.ctx, &.{});
-            defer parts.release();
-            const file = try interfaces.File.call_constructor(field.ctx, parts.value, "", .passed(.{
+            // 5.8's empty File: `new File([], "", { type:
+            // "application/octet-stream" })`, its parts converted (none).
+            const file = try interfaces.File.call_constructor(field.ctx, &.{}, "", .passed(.{
                 .base = .{ .type = runtime.DOMString.initInterned("application/octet-stream") },
             }));
             const generation = runtime.SlabAllocator.generationOf(file);
@@ -1195,7 +1195,8 @@ fn appendFieldEntries(allocator: std.mem.Allocator, entries: *EntryList, field: 
             added.file_root = held;
         } else {
             // Engine-free entry construction retains its native filename
-            // representation; creating an ECMAScript sequence needs an engine.
+            // representation; holding the File for the entry list
+            // (engine.retainValue) needs an engine.
             try appendEntry(allocator, entries, name, try allocator.dupe(u8, ""));
             entries.items[entries.items.len - 1].is_file = true;
         }

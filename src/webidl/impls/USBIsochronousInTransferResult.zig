@@ -42,7 +42,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 
 /// Constructor implementation
 /// This is called when the interface is constructed from JavaScript
-pub fn call_constructor(instance: *runtime.Instance, packets: runtime.JSValue, data: webidl.Opt(?runtime.JSValue)) !void {
+pub fn call_constructor(instance: *runtime.Instance, packets: []const *runtime.Instance, data: webidl.Opt(?runtime.JSValue)) !void {
     _ = instance;
     _ = packets;
     _ = data;

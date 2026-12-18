@@ -41,7 +41,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 }
 
 /// Operation: select
-pub fn call_select(instance: *runtime.Instance, properties: runtime.JSValue, options: webidl.Opt(dictionaries.ContactsSelectOptions)) anyerror!runtime.JSValue {
+pub fn call_select(instance: *runtime.Instance, properties: []const enums.ContactProperty, options: webidl.Opt(dictionaries.ContactsSelectOptions)) anyerror!runtime.JSValue {
     _ = instance;
     _ = properties;
     _ = options;
