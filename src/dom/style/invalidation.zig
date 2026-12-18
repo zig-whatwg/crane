@@ -729,6 +729,21 @@ pub const Features = struct {
                         // their descendants match on it too unless the
                         // compound is the subject.
                         try self.addList(list, if (relation == .self) .any else .any_subtree, ctx);
+                        // And against the element itself, which S counts
+                        // and the compound matches: a change of a name in S
+                        // moves its own index among "the list composed of
+                        // their inclusive siblings that match the selector
+                        // list S" (Selectors 4 13.3.1), so in an ancestor
+                        // position its descendants match on it as well -
+                        // the rule's subject, through the name's descendant
+                        // set (GitHub #623). Blink's RuleInvalidationData
+                        // Visitor makes an :nth-child left of a combinator
+                        // invalidate the whole subtree, with a TODO to
+                        // extract the compound's features instead (core/css/
+                        // invalidation/rule_invalidation_data_visitor.cc,
+                        // chromium e82046791d66): this is that narrowing. A
+                        // sibling position reaches no element `any` does not.
+                        if (relation == .ancestor) try self.addList(list, .ancestor, ctx);
                     }
                 },
                 // A :host() argument: the host's shadow tree matches on it.
