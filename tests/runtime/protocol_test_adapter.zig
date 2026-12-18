@@ -532,6 +532,27 @@ pub fn regExpCreateCheck(_: Context, _: []const u8, _: bool) error{ InvalidPatte
 pub fn regExpBuiltinExecCaptures(_: Context, _: []const u8, _: bool, _: []const u8, _: Allocator) error{ InvalidPattern, NotSupported, OutOfMemory }!?[]?[]u8 {
     return error.NotSupported;
 }
+/// No engine: no parser.
+pub fn parseTextAsScript(_: *Agent, _: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return error.NotSupported;
+}
+
+/// engine.scriptStream*: no streaming parse here - Fetch parses the whole
+/// text with parseTextAsScript ([ruling orb1-18]). TODO(GH #569): the test adapter parses nothing.
+pub fn scriptStreamBegin(_: *Agent) error{ NotSupported, Busy, OutOfMemory }!*engine.ScriptStream {
+    return error.NotSupported;
+}
+// No stream is ever begun here: the rest answer as a parse that found
+// errors would, and hold nothing.
+pub fn scriptStreamPush(_: *engine.ScriptStream, _: []const u8) error{OutOfMemory}!void {}
+pub fn scriptStreamEnd(_: *engine.ScriptStream) void {}
+pub fn scriptStreamState(_: *engine.ScriptStream) engine.ScriptStreamState {
+    return .rejected;
+}
+pub fn scriptStreamFinish(_: *Agent, _: *engine.ScriptStream, _: []const u8) error{OutOfMemory}!bool {
+    return false;
+}
+pub fn scriptStreamRelease(_: *Agent, _: *engine.ScriptStream) void {}
 
 // 4.6 WebIDL: ECMAScript to IDL
 pub fn convertToDOMString(_: Context, _: JSValue, _: Allocator) Error![]u8 {
