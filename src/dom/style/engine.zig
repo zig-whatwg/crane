@@ -3225,7 +3225,7 @@ const KeyframesLookup = struct {
     res: *Resolution,
     node: *NodeBase,
 
-    fn find(context: *anyopaque, declaring_scope: u64, name: []const u8) ?*style_rules.Rule {
+    fn find(context: *anyopaque, declaring_scope: u64, name: []const u8) ?animations.css_animations.Keyframes.Found {
         const self: *KeyframesLookup = @ptrCast(@alignCast(context));
         return findKeyframes(self.res, self.node, declaring_scope, name);
     }
@@ -3240,10 +3240,12 @@ const KeyframesLookup = struct {
 /// WebKit's nameStyleScopeOrdinal. A :host or ::slotted() rule declares in a
 /// tree inside the element's, so the scope is found by its serial among the
 /// trees that have sheets; a declaration of a tree with none (a style
-/// attribute's) starts at the element's own tree.
-fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: []const u8) ?*style_rules.Rule {
+/// attribute's) starts at the element's own tree. With the rule, the tree
+/// scope it was found in: tree-scoped names in its keyframes resolve there
+/// (GH #609; CSS Mixins 1 §3's <dashed-function>s).
+fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: []const u8) ?animations.css_animations.Keyframes.Found {
     // The document's own sheets declare in scope 0: nothing is outside them.
-    if (declaring_scope == 0) return keyframesIn(res, res.active.sheets.items, name);
+    if (declaring_scope == 0) return .{ .rule = keyframesIn(res, res.active.sheets.items, name) orelse return null };
     var root: *NodeBase = start: {
         for (res.active.scopes.items) |*scope| {
             if (scopeSerial(scope.root) == declaring_scope) break :start scope.root;
@@ -3254,8 +3256,8 @@ fn findKeyframes(res: *Resolution, node: *NodeBase, declaring_scope: u64, name: 
     };
     var hops: usize = 0;
     while (hops < 64) : (hops += 1) {
-        if (root.node_type == NodeBase.DOCUMENT_NODE) return keyframesIn(res, res.active.sheets.items, name);
-        if (res.active.scopeOf(root)) |scope| if (keyframesIn(res, scope.sheets.items, name)) |rule| return rule;
+        if (root.node_type == NodeBase.DOCUMENT_NODE) return .{ .rule = keyframesIn(res, res.active.sheets.items, name) orelse return null };
+        if (res.active.scopeOf(root)) |scope| if (keyframesIn(res, scope.sheets.items, name)) |rule| return .{ .rule = rule, .tree_scope = scopeSerial(root) };
         if (!isShadowRoot(root)) return null;
         const host = interfaces.ShadowRoot.get_host(instanceOf(root) orelse return null) catch return null;
         var next = instance_bridge.getNodeBase(host) orelse return null;
@@ -3495,7 +3497,7 @@ const AboveCascade = struct {
     /// Resolution.parent_non_inherited.
     inherits: *bool,
 
-    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock) Error!*ComputedStyle {
+    fn run(context: *anyopaque, under: ?*const css.declarations.DeclarationBlock, block: *const css.declarations.DeclarationBlock, tree_scope: u64) Error!*ComputedStyle {
         const self: *AboveCascade = @ptrCast(@alignCast(context));
         const allocator = self.ctx.allocator;
         const extended = try allocator.alloc(Matched, self.matched.len + 2);
@@ -3506,7 +3508,9 @@ const AboveCascade = struct {
             extended[len] = .{ .block = u, .source = .{ .origin = .animation } };
             len += 1;
         }
-        extended[len] = .{ .block = block, .source = .{ .origin = .transition } };
+        // GH #609: the keyframe block's declarations resolve tree-scoped
+        // names in its @keyframes rule's tree (CSS Scoping 3).
+        extended[len] = .{ .block = block, .source = .{ .origin = .transition, .tree_scope = .{ .serial = tree_scope } } };
         var deps: css.cascade.Dependencies = .{};
         var recording = self.ctx;
         recording.dependencies = &deps;
