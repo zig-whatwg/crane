@@ -88,6 +88,21 @@ const Fixture = struct {
         _ = try self.browser.runEventLoopBlocking(ms);
     }
 
+    /// Spin the loop until the cache keeps no page, its time to live having
+    /// evicted it: that timer is an unreferenced one ([rulings bfh1-16,
+    /// bfh1-19]), which a loop run until idle does not wait for and a host
+    /// spinning for a goal does.
+    fn awaitEmptyCache(self: *Fixture) !void {
+        const Goal = struct {
+            fn met(context: *anyopaque) bool {
+                const fixture: *Fixture = @ptrCast(@alignCast(context));
+                return fixture.cached() == 0;
+            }
+        };
+        const outcome = try self.browser.spinEventLoopUntil(.{ .context = self, .met = Goal.met }, @import("give_up").default_ms);
+        try testing.expectEqual(.met, outcome);
+    }
+
     /// Open /top.html in a noopener popup and wait until it and its frame
     /// have loaded: the popup's browsing context.
     fn openTop(self: *Fixture) !*html.BrowsingContext {
@@ -222,7 +237,7 @@ test "a kept page with a frame leaves the cache with its frame: by time to live,
         const bc = try fixture.openTop();
         try fixture.goTo(bc, "location.href = '/b.html'", "/b.html");
         try testing.expectEqual(@as(usize, 1), fixture.cached());
-        try fixture.turn(1300);
+        try fixture.awaitEmptyCache();
         try testing.expectEqual(@as(usize, 0), fixture.cached());
         // Evicted: back fetches the page and its frame again.
         try fixture.goTo(bc, "history.back()", "/top.html");

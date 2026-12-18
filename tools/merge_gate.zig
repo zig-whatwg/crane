@@ -11,6 +11,15 @@
 //!              [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
 //!   merge_gate --cost-plan --tip=<sha> [--main=<ref>]
 //!   merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
+//!   merge_gate --check-message=<file>
+//!
+//! `--check-message` is the release-note check (lane notes2, #589): the merge
+//! commit's message, drafted in <file> before main commits the merge, must
+//! carry `Release-note-category:` (and, unless it is Internal, a public
+//! `Release-note:`) - the nightly's notes are grouped by them
+//! (tools/release/changes.zig). A message without them is refused with the
+//! exact line to add. A lane tip is not a merge commit, so the lane's own
+//! check cannot see the message; this one runs on the message main wrote.
 //!
 //! The evidence directory (default <main checkout>/wpt-results/lanes/<lane>/
 //! evidence/, gitignored: the logs are megabytes, and a committed record
@@ -285,6 +294,8 @@ const stdout_stream = @import("stdout_stream.zig");
 const cost_rows = @import("cost_rows.zig");
 const ab_dirs = @import("ab_dirs.zig");
 const release_targets = @import("release_targets");
+// The notes' trailer rules: the file the release tool prints the notes with (a relative import, so build.zig needs no change).
+const release_changes = @import("release/changes.zig");
 
 const mem = std.mem;
 
@@ -568,7 +579,7 @@ pub const ProcessGit = struct {
 /// null, and the `flaky` ruling is refused.
 pub const GhIssues = struct {
     io: Io,
-    repo: []const u8 = "zig-whatwg/crane",
+    repo: []const u8 = "crane-casa/crane",
 
     pub fn issues(self: *GhIssues) Issues {
         return .{ .ctx = self, .stateFn = stateImpl };
@@ -3294,6 +3305,9 @@ pub const Options = struct {
     /// merge base's.
     verify_plan: bool = false,
     macos_paths: ?[]const u8 = null,
+    /// `--check-message=<file>`: check a drafted merge message's release-note
+    /// trailers and stop (lane notes2).
+    check_message: ?[]const u8 = null,
     /// Where the other lanes' evidence directories are (`<root>/<lane>/
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
@@ -5668,12 +5682,27 @@ pub fn blobId(text: []const u8, out: *[40]u8) []const u8 {
     return out;
 }
 
+/// The trailers every merge commit carries (tools/release/changes.zig).
+const release_note_template = "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal\nRelease-note: **<short bold lead>** (#<issue>): <one plain public sentence>\n";
+
+/// `--check-message`: the verdict on a drafted merge message, written to `w`.
+/// A refusal names what is wrong and the line to add.
+pub fn writeMessageCheck(arena: Allocator, w: *Io.Writer, message: []const u8) !Exit {
+    if (try release_changes.checkMessage(arena, message)) |bad| {
+        try w.print("merge_gate: REFUSE the merge message: {s}\n  add: {s}\n", .{ bad.reason, bad.add });
+        return .refuse;
+    }
+    try w.writeAll("merge_gate: PASS the merge message carries its release note\n");
+    return .pass;
+}
+
 pub fn writeReport(w: *Io.Writer, report: *const Report, opts: Options, tip: []const u8) !void {
     for (report.lines.items) |l| try w.print("{s}\n", .{l});
     if (report.problems == 0) {
         try w.print("merge-gate: PASS {s} {s}\n", .{ opts.lane, tip });
         try w.writeAll("---- for the merge message (each line is the gate's own output) ----\n");
         for (report.quoted.items) |q| try w.print("{s}\n", .{q});
+        try w.writeAll("---- the merge message also carries its release note (public text; the nightly's notes are grouped by it) ----\n" ++ release_note_template ++ "(check the drafted message before committing: merge_gate --check-message=<file>)\n");
     } else try w.print("merge-gate: REFUSE {s} {s} ({d} missing or refused)\n", .{ opts.lane, tip, report.problems });
 }
 
@@ -5712,6 +5741,7 @@ const usage =
     \\       merge_gate --cost-plan --tip=<sha> [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
     \\       merge_gate --ab-plan --tip=<sha> [--main=<ref>] [--ab-dirs=<file>]
     \\       merge_gate --verify-plan --tip=<sha> [--main=<ref>] [--macos-paths=<file>]
+    \\       merge_gate --check-message=<file>   (the drafted merge message's Release-note trailers)
     \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
     \\       cost window must run, from the row map and the memory list at its merge base; --verify-plan
     \\       the files test-verify names and whether macOS runs it under ThreadSanitizer, from the
@@ -5727,10 +5757,17 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else if (mem.eql(u8, arg, "--verify-plan")) o.verify_plan = true else if (v(arg, "--macos-paths")) |x| o.macos_paths = x else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else if (mem.eql(u8, arg, "--ab-plan")) o.ab_plan = true else if (v(arg, "--ab-dirs")) |x| o.ab_dirs = x else if (mem.eql(u8, arg, "--verify-plan")) o.verify_plan = true else if (v(arg, "--macos-paths")) |x| o.macos_paths = x else if (v(arg, "--check-message")) |x| o.check_message = x else {
             why.* = arg;
             return null;
         }
+    }
+    if (o.check_message) |file| {
+        if (file.len == 0) {
+            why.* = "--check-message needs a file";
+            return null;
+        }
+        return o;
     }
     if (o.cost_plan) {
         if (o.tip.len == 0) {
@@ -5828,6 +5865,13 @@ pub fn main(init: std.process.Init) !u8 {
         try w.print("merge_gate: {s}\n{s}", .{ why, usage });
         return @backingInt(Exit.input);
     };
+    if (opts.check_message) |file| {
+        const message = Io.Dir.cwd().readFileAlloc(io, file, arena, .limited(1 << 20)) catch |err| {
+            try w.print("merge_gate: cannot read {s}: {t}\n", .{ file, err });
+            return @backingInt(Exit.input);
+        };
+        return @backingInt(try writeMessageCheck(arena, w, message));
+    }
     var pg: ProcessGit = .{ .io = io };
     const git = pg.git();
     var gh: GhIssues = .{ .io = io };
@@ -8296,6 +8340,11 @@ test "gh's issue state: open, closed, and nothing else (#210)" {
     try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
 }
 
+test "gh's issue state is read from crane-casa/crane, the organization's name since 2026-12-17" {
+    const gh: GhIssues = .{ .io = testing.io };
+    try testing.expectEqualStrings("crane-casa/crane", gh.repo);
+}
+
 const fixture_flaky = @embedFile("merge_gate_fixtures/tabclose1-gate-linux-flaky-0ac5c9936.log");
 
 const fixture_order = @embedFile("merge_gate_fixtures/load119-gate-macos-order-dependent-95e9fad59.log");
@@ -8532,6 +8581,54 @@ test "the command line: --ab-plan needs --tip" {
     try testing.expectEqualStrings("/m", o.ab_dirs.?);
     try testing.expect(parseArgs(&.{"--ab-plan"}, &why) == null);
     try testing.expectEqualStrings("--ab-plan needs --tip", why);
+}
+
+test "the command line: --check-message takes a file and needs nothing else" {
+    var why: []const u8 = "";
+    const o = parseArgs(&.{"--check-message=/tmp/msg"}, &why).?;
+    try testing.expectEqualStrings("/tmp/msg", o.check_message.?);
+    try testing.expect(parseArgs(&.{"--check-message="}, &why) == null);
+    try testing.expectEqualStrings("--check-message needs a file", why);
+}
+
+test "--check-message: a message with its release note passes; one without is refused with the line to add" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var ok: Io.Writer.Allocating = .init(ar);
+    const pass = try writeMessageCheck(ar, &ok.writer, "Merge lane/x abc (Fixes #1): a fix\n\nFixes #1\nRelease-note-category: Fixes\nRelease-note: **A fix** (#1): it works now.\n");
+    try testing.expectEqual(Exit.pass, pass);
+    try testing.expect(mem.indexOf(u8, ok.written(), "PASS the merge message carries its release note") != null);
+    var internal: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.pass, try writeMessageCheck(ar, &internal.writer, "Merge lane/x abc: tooling\n\nRelease-note-category: Internal\n"));
+
+    var none: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &none.writer, "Merge lane/x abc (Fixes #1): a fix\n\nFixes #1\n"));
+    try testing.expect(mem.indexOf(u8, none.written(), "REFUSE the merge message: the message has no Release-note-category trailer") != null);
+    try testing.expect(mem.indexOf(u8, none.written(), "add: Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal\nRelease-note: **<short bold lead>**") != null);
+
+    var missing: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &missing.writer, "Merge lane/x abc: a fix\n\nRelease-note-category: Fixes\n"));
+    try testing.expect(mem.indexOf(u8, missing.written(), "Release-note-category Fixes has no Release-note") != null);
+    try testing.expect(mem.indexOf(u8, missing.written(), "add: Release-note: **<short bold lead>**") != null);
+
+    // The public-text rule: the refusal names the word and never repeats the note.
+    var leak: Io.Writer.Allocating = .init(ar);
+    try testing.expectEqual(Exit.refuse, try writeMessageCheck(ar, &leak.writer, "Merge lane/x abc: a fix\n\nRelease-note-category: Fixes\nRelease-note: **A fix** (#1): measured on server2 by the lane.\n"));
+    try testing.expect(mem.indexOf(u8, leak.written(), "names \"server2\"") != null);
+    try testing.expect(mem.indexOf(u8, leak.written(), "measured on") == null);
+}
+
+test "the PASS block reminds main of the release note" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var report: Report = .{ .arena = ar };
+    var out: Io.Writer.Allocating = .init(ar);
+    try writeReport(&out.writer, &report, .{ .lane = "x", .tip = "t", .evidence = "", .held = "" }, "abc");
+    try testing.expect(mem.indexOf(u8, out.written(), "merge-gate: PASS x abc") != null);
+    try testing.expect(mem.indexOf(u8, out.written(), "Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal") != null);
+    try testing.expect(mem.indexOf(u8, out.written(), "merge_gate --check-message=<file>") != null);
 }
 
 test "an `ab-base` ruling: the A/B's tip, its base and why, each commit by any abbreviation" {

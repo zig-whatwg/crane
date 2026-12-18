@@ -38,7 +38,10 @@ fn onFreshThread(comptime body: fn () anyerror!void) !void {
 
 fn startBrowser() !*browser_mod.Browser {
     // No snapshot: the startup path JavaScriptCore runs on.
-    return browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    // No back/forward cache: this test's premise is a host page that is
+    // destroyed when it is navigated away from (since GitHub #534 a host
+    // page is kept as a popup's is - [ruling bfh1-16]).
+    return browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .back_forward_cache_size = 0 });
 }
 
 fn expectEval(page: *browser_mod.Context, source: []const u8, expected: []const u8) !void {

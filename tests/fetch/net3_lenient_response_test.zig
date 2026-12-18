@@ -13,7 +13,7 @@
 //! the line (nsHttpHeaderArray::ParseHeaderLine) and runs Fetch's "extract a
 //! length", which returns null for a value that is not all ASCII digits and
 //! failure for two different values (nsHttpResponseHead::
-//! ParseResponseContentLength). Crane's libcurl is the zig-whatwg/curl fork,
+//! ParseResponseContentLength). Crane's libcurl is the crane-casa/curl fork,
 //! whose CURLOPT_HTTP_LENIENT does the same; kit/curl's options set it on
 //! every handle. What all three browsers reject stays rejected: a NUL byte
 //! in a header (fetch/h1-parsing/resources-with-0x00-in-header, C/F/S 4/4)

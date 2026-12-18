@@ -36,7 +36,24 @@ pub const Host = struct {
     /// record's, as for every navigable. `url` is the new document's - the
     /// realm's creation URL. False when no realm could be made. Null: the
     /// active window is always kept.
-    create_window_realm: ?*const fn (context: *anyopaque, origin: Origin, url: []const u8) bool = null,
+    ///
+    /// `kept`: the active document the realm replaces goes to the
+    /// back/forward cache (lane bfh1, GitHub #534) - its realm keeps its
+    /// global attached to its own WindowProxy, so the new realm's global
+    /// this is a NEW WindowProxy (engine.GlobalThis.new_window_proxy, as a
+    /// popup's kept page's successor gets: HTMLIFrameElement
+    /// keepAndReplaceRealm), and the host leaves the old realm to the
+    /// record, which stores it or ends it. Not kept: the host ends the old
+    /// realm, its WindowProxy handed on to the new one.
+    create_window_realm: ?*const fn (context: *anyopaque, origin: Origin, url: []const u8, kept: bool) bool = null,
+    /// A traversal showed `realm` (a runtime.Context) again - the realm of the page the
+    /// back/forward cache kept, with `document` (an `*runtime.Instance`), its
+    /// Window's associated Document - as the traversable's current one
+    /// ("make active", HTML "apply the history step" step 12): the host's
+    /// names for the page's realm, Window and document follow it from here.
+    /// The realm it showed before went to the cache or ended, by the
+    /// record. Null: the host's page is never shown from the cache.
+    realm_shown: ?*const fn (context: *anyopaque, realm: *anyopaque, document: *anyopaque) void = null,
     /// HTML "create and initialize a Document object" step 10 made
     /// `document` (an `*runtime.Instance`) its Window's associated Document -
     /// the traversable's active document, before its parser or any of its

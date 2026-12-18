@@ -31,6 +31,7 @@ pub const HeaderView = header_view.HeaderView;
 pub const StoredResponse = stored_response.StoredResponse;
 pub const HttpCache = http_cache.HttpCache;
 pub const InFlight = http_cache.InFlight;
+pub const WriteOutcome = http_cache.WriteOutcome;
 pub const Config = http_cache.Config;
 pub const keyUrl = http_cache.keyUrl;
 pub const Transaction = transaction.Transaction;

@@ -947,7 +947,7 @@ fn writeReport(arena: Allocator, io: Io, args: *const Args) !void {
         .carried_without_control => fail("round {d} sets Crane beside the browsers' rows from an earlier round, with no drift control (crane_control: the binary that round measured as crane): not published", .{model.latest_round}),
         .carried_drifted => fail("round {d}'s drift control is not within noise: the host moved since the browsers' rows were measured; not published", .{model.latest_round}),
     }
-    const out = try report.render(arena, &model, .{ .site_url = args.get("site-url") orelse "https://zig-whatwg.github.io/crane/", .remeasured = remeasured });
+    const out = try report.render(arena, &model, .{ .site_url = args.get("site-url") orelse report.default_site_url, .remeasured = remeasured });
     const out_dir = args.need("out");
     try Io.Dir.cwd().createDirPath(io, out_dir);
     var dir = try Io.Dir.cwd().openDir(io, out_dir, .{});
@@ -1063,7 +1063,7 @@ fn writeLinuxReport(arena: Allocator, io: Io, args: *const Args) !void {
     if (try linux_report.selfCheck(arena, &linux, linux.latest_round)) |sc| {
         std.debug.print("perf_bench: round {d}L: crane_control {s} ({s}) over crane: instructions {d:.4}, time {d:.4}, steady {d:.4}, peak {d:.4} over {d} workloads; furthest {s} {d:.4}\n", .{ linux.latest_round, sc.control_version, if (sc.same_binary) "a byte copy" else "another console", sc.versus.instr_ratio orelse 0, sc.versus.time_ratio orelse 0, sc.versus.memory_ratio orelse 0, sc.versus.peak_ratio orelse 0, sc.versus.instr_n, sc.worst_workload, sc.worst_instr orelse 0 });
     }
-    const site_url = args.get("site-url") orelse "https://zig-whatwg.github.io/crane/";
+    const site_url = args.get("site-url") orelse report.default_site_url;
     const notes = try readNotes(arena, io, args.need("journals"));
     const page = try linux_report.render(arena, .{ .linux = &linux, .archive = &archive, .safari = safari, .notes = notes }, .{ .site_url = site_url });
     const archive_page = try linux_report.renderArchive(arena, &archive, .{ .site_url = site_url });

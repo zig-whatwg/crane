@@ -3,7 +3,7 @@
 //! ASCII, and its settle is the site's: this file computes every frame and
 //! holds the installer's data to them byte for byte.
 //!
-//! The source (zig-whatwg/crane-www at 2809a26):
+//! The source (crane-casa/crane-www at 2809a26):
 //! - assets/mark.svg and index.html's hero mark: three plates in 2:1
 //!   dimetric projection in a 32-unit viewBox, each a diamond 26 wide and 12
 //!   tall - the bottom one at y 24.5 filled and stroked (1.5), the middle at

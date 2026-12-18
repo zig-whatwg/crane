@@ -13,8 +13,6 @@ Python scripts for generating encoding lookup tables from WHATWG data files:
 - **`generate_gb18030.py`** - Generate GB18030 specific tables
 - **`generate_japanese_korean.py`** - Generate Japanese/Korean encoding tables
 - **`generate_labels.py`** - Generate encoding label mappings
-- **`pre-commit.sh`** - Pre-commit hook for encoding changes
-- **`setup-git-hooks.sh`** - Setup git hooks for encoding development
 
 **Usage**:
 ```bash
@@ -54,14 +52,24 @@ zig test tools/url/tests/test_simple.zig
 Scores a layout against a reference browser's (GitHub #53): a corpus of local pages (`corpus.zon`: WPT css/
 pages and the TodoMVC apps) read over CDP in Chrome and in Crane, compared element by element (all four edges of
 getBoundingClientRect within 1, 4 and 16 CSS px) and at each clickable's centre (elementFromPoint), per feature
-and per group. `main.zig` documents the commands.
+and per group. `main.zig` documents the commands. A state's input steps are paced as a person types: after each
+key the page settles, on the document the key leaves it on (a key that submits a form is waited for), so a case reads
+each engine's answer to the same input, never its speed (GitHub #575); a reference collected before that pacing is
+not comparable.
+
+The reference is committed beside the harness: `tools/geo_compare/reference/chrome.jsonl`, Chrome for Testing
+160.0.8195.19 (its sha256 in the run line) on Linux with DejaVu as fontconfig's serif, sans-serif and monospace (the
+run line's `fonts`), collected with the paced steps. Score against it with `--probes=` and `--reference=` that path, on
+a host whose `fc-match` names the same fonts. Collect it again in the same commit as any change to `corpus.zon` or to
+how the steps are sent, with `--host=linux` and the browser given by a relative path, so the run line names no
+machine; a test in `main.zig` holds it to the corpus's sha256 and cases.
 
 ```bash
 zig build geo-compare -j2
 ./zig-out/bin/geo_compare collect --engine=chrome --binary=<chrome> --corpus=tools/geo_compare/corpus.zon \
   --wpt-root=tests/wpt --fw-dir=<fw_matrix fetch dir> --out=chrome.jsonl
-./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=chrome.jsonl
-./zig-out/bin/geo_compare score --reference=chrome.jsonl --candidate=crane.jsonl --out=<dir>
+./zig-out/bin/geo_compare collect --engine=crane --binary=<crane> ... --out=crane.jsonl --probes=tools/geo_compare/reference/chrome.jsonl
+./zig-out/bin/geo_compare score --reference=tools/geo_compare/reference/chrome.jsonl --candidate=crane.jsonl --out=<dir>
 ```
 
 ## Tool Development
