@@ -1112,3 +1112,7 @@ test "fuzz rounds that once differed (version 3): a child with no box moved from
 test "fuzz rounds that once differed (version 3): a child freed after its removal and another moved into the same parent, read in one batch" {
     try fuzzRound(0x816c7ddf730b2d9f, 3);
 }
+
+test "fuzz rounds that once differed (version 3): two children moved in one batch, one into an element that had been display: contents" {
+    try fuzzRound(0x13b4a836756c519b, 3);
+}
