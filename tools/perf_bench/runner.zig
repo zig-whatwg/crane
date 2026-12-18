@@ -445,7 +445,10 @@ const Live = struct {
         self.mcp_users -= 1;
         if (self.launch_seq != seq or self.collector != c) return;
         result catch |err| {
-            const why = std.fmt.allocPrint(c.arena, "{s}: {t}", .{ mark.tool, err }) catch return;
+            const why = if (err == error.ToolFailed)
+                std.fmt.allocPrint(c.arena, "{s}: {t}: {s}", .{ mark.tool, err, link.detail() }) catch return
+            else
+                std.fmt.allocPrint(c.arena, "{s}: {t}", .{ mark.tool, err }) catch return;
             c.mcpFailed(mark.workload, why) catch {};
         };
     }
@@ -562,12 +565,22 @@ pub const McpLink = struct {
     reached: bool = false,
     /// The launch is ending: no call starts after it.
     ending: std.atomic.Value(bool) = .init(false),
+    /// The start of the last tool error's text (a refused argument, a page
+    /// it could not reach), for the failure the runner records: what the
+    /// tool said, never the token.
+    detail_buf: [160]u8 = undefined,
+    detail_len: usize = 0,
 
     /// Each call's answer must hold at least this much text: a page's tool
     /// answer that is empty is no measurement of the tool.
     pub const min_answer = 1;
 
-    pub const CallError = error{ LaunchEnding, EmptyAnswer, BadToolName, BadArguments };
+    pub const CallError = error{ LaunchEnding, EmptyAnswer, BadToolName, BadArguments, ToolFailed };
+
+    /// The last tool error's text, as `call` kept it.
+    pub fn detail(self: *const McpLink) []const u8 {
+        return self.detail_buf[0..self.detail_len];
+    }
 
     /// `tool` called `count` times with `arguments` (a JSON object's text);
     /// the error that ended them.
@@ -584,7 +597,7 @@ pub const McpLink = struct {
             defer arena.deinit();
             const id = self.next_id;
             self.next_id +%= 1;
-            const text = mcp.callTool(arena.allocator(), self.io, self.port, &self.token, id, tool, arguments) catch |err| {
+            const answer = mcp.callTool(arena.allocator(), self.io, self.port, &self.token, id, tool, arguments) catch |err| {
                 // The crane starts its MCP listener before it opens the
                 // page (tools/crane.zig serveDaemon), so the first mark
                 // finds it listening; a few seconds of retries cover a
@@ -597,7 +610,12 @@ pub const McpLink = struct {
                 return err;
             };
             self.reached = true;
-            if (text.len < min_answer) return error.EmptyAnswer;
+            if (answer.tool_error) {
+                self.detail_len = @min(answer.text.len, self.detail_buf.len);
+                @memcpy(self.detail_buf[0..self.detail_len], answer.text[0..self.detail_len]);
+                return error.ToolFailed;
+            }
+            if (answer.text.len < min_answer) return error.EmptyAnswer;
             done += 1;
         }
     }

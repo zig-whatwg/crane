@@ -52,6 +52,9 @@ pub const CallError = error{
     BadResponse,
     /// HTTP 401: the server refused the token.
     Unauthorized,
+    /// HTTP 429: the server's rate limit (http.zig: 600 requests a token in
+    /// 10 s, 120 a connection).
+    RateLimited,
     /// A JSON-RPC error, or a tool result with `isError`.
     ToolFailed,
 };
@@ -59,10 +62,20 @@ pub const CallError = error{
 /// The most a response may be: a page's Markdown, JSON-escaped.
 pub const max_response = 64 * 1024 * 1024;
 
+/// A tools/call's answer: its result's first content item's text, and
+/// whether the result is the tool's own error (`isError`, or a JSON-RPC
+/// error, whose message is then the text) - an argument the tool refused, a
+/// page it could not reach.
+pub const Answer = struct {
+    text: []const u8,
+    tool_error: bool = false,
+};
+
 /// One `tools/call` of `tool` with `arguments` (a JSON object's text) on the
-/// MCP server at 127.0.0.1:`port`; the text of its result's first content
-/// item, in `arena`.
-pub fn callTool(arena: Allocator, io: Io, port: u16, token: []const u8, id: u32, tool: []const u8, arguments: []const u8) ![]const u8 {
+/// MCP server at 127.0.0.1:`port`; its answer, in `arena`. In the stateless
+/// era a page tool names its page (`pageId`, list_pages' number): no session
+/// has a selected one.
+pub fn callTool(arena: Allocator, io: Io, port: u16, token: []const u8, id: u32, tool: []const u8, arguments: []const u8) !Answer {
     if (!isToolName(tool)) return error.BadToolName;
     const body = try requestBody(arena, id, tool, arguments);
     const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(port) };
@@ -77,7 +90,7 @@ pub fn callTool(arena: Allocator, io: Io, port: u16, token: []const u8, id: u32,
     try w.writeAll(body);
     try w.flush();
     const response = try readResponse(arena, &reader.interface);
-    return resultText(arena, response, id);
+    return answerOf(arena, response, id);
 }
 
 /// The JSON-RPC request of one stateless call (http.zig checks `Mcp-Name`
@@ -99,6 +112,7 @@ fn readResponse(arena: Allocator, r: *Io.Reader) ![]const u8 {
             head_end = at + 4;
             const head = all.items[0..at];
             if (std.mem.startsWith(u8, head, "HTTP/1.1 401")) return error.Unauthorized;
+            if (std.mem.startsWith(u8, head, "HTTP/1.1 429")) return error.RateLimited;
             if (!std.mem.startsWith(u8, head, "HTTP/1.1 200")) return error.BadResponse;
             if (!headerIs(head, "content-type", "application/json")) return error.BadResponse;
             length = contentLength(head);
@@ -139,24 +153,27 @@ fn contentLength(head: []const u8) ?usize {
     return std.fmt.parseInt(usize, v, 10) catch null;
 }
 
-/// The text of a tools/call answer's first content item: an answer to `id`
-/// with a result that is no tool error.
-pub fn resultText(arena: Allocator, body: []const u8, id: u32) ![]const u8 {
+/// A tools/call answer to `id`: its first content item's text, and whether
+/// it is the tool's error.
+pub fn answerOf(arena: Allocator, body: []const u8, id: u32) !Answer {
     const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{}) catch return error.BadResponse;
     if (parsed != .object) return error.BadResponse;
     const answer_id = parsed.object.get("id") orelse return error.BadResponse;
     if (answer_id != .integer or answer_id.integer != id) return error.BadResponse;
-    if (parsed.object.get("error") != null) return error.ToolFailed;
+    if (parsed.object.get("error")) |rpc_error| {
+        const message = if (rpc_error == .object) rpc_error.object.get("message") else null;
+        return .{ .text = if (message) |m| (if (m == .string) m.string else "") else "", .tool_error = true };
+    }
     const result = parsed.object.get("result") orelse return error.BadResponse;
     if (result != .object) return error.BadResponse;
-    if (result.object.get("isError")) |e| if (e == .bool and e.bool) return error.ToolFailed;
+    const tool_error = if (result.object.get("isError")) |e| e == .bool and e.bool else false;
     const content = result.object.get("content") orelse return error.BadResponse;
     if (content != .array or content.array.items.len == 0) return error.BadResponse;
     const first = content.array.items[0];
     if (first != .object) return error.BadResponse;
     const text = first.object.get("text") orelse return error.BadResponse;
     if (text != .string) return error.BadResponse;
-    return text.string;
+    return .{ .text = text.string, .tool_error = tool_error };
 }
 
 // ============================================================================
@@ -191,15 +208,23 @@ test "tool names: Crane's form only, so nothing reaches the Mcp-Name header but 
     try testing.expectError(error.BadToolName, callTool(testing.allocator, testing.io, 1, "t", 1, "a b", "{}"));
 }
 
-test "a result's text; a tool error, a JSON-RPC error and another id fail" {
+test "an answer's text; a tool's error and a JSON-RPC error are the tool's errors, with their text; another id or no JSON fails" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectEqualStrings("# Title\n", try resultText(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"# Title\\n\"}]}}", 3));
-    try testing.expectError(error.ToolFailed, resultText(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"No page\"}],\"isError\":true}}", 3));
-    try testing.expectError(error.ToolFailed, resultText(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"x\"}}", 3));
-    try testing.expectError(error.BadResponse, resultText(a, "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}}", 3));
-    try testing.expectError(error.BadResponse, resultText(a, "not json", 3));
+    const ok = try answerOf(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"# Title\\n\"}]}}", 3);
+    try testing.expectEqualStrings("# Title\n", ok.text);
+    try testing.expect(!ok.tool_error);
+    // The tool's own error, as Crane's server answers a stateless page tool
+    // called without its page.
+    const refused = try answerOf(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool get_page_markdown: pageId: Invalid input: expected number, received undefined\"}],\"isError\":true}}", 3);
+    try testing.expect(refused.tool_error);
+    try testing.expect(std.mem.startsWith(u8, refused.text, "Input validation error"));
+    const rpc = try answerOf(a, "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown tool\"}}", 3);
+    try testing.expect(rpc.tool_error);
+    try testing.expectEqualStrings("Unknown tool", rpc.text);
+    try testing.expectError(error.BadResponse, answerOf(a, "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}}", 3));
+    try testing.expectError(error.BadResponse, answerOf(a, "not json", 3));
 }
 
 /// Crane's MCP server as the client meets it: one request a connection,
@@ -252,9 +277,10 @@ test "a tools/call over HTTP: the bearer token, the era's headers and the body s
     server.thread = try std.Thread.spawn(.{}, FakeServer.serve, .{&server});
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const text = try callTool(arena.allocator(), io, server.port(), "abc123", 5, "get_page_markdown", "{}");
+    const answer = try callTool(arena.allocator(), io, server.port(), "abc123", 5, "get_page_markdown", "{}");
     server.thread.join();
-    try testing.expectEqualStrings("# Docs\n\nText.\n", text);
+    try testing.expectEqualStrings("# Docs\n\nText.\n", answer.text);
+    try testing.expect(!answer.tool_error);
     const head = server.head_buf[0..server.head_len];
     try testing.expect(std.mem.startsWith(u8, head, "POST /mcp HTTP/1.1\r\n"));
     try testing.expect(std.mem.indexOf(u8, head, "\r\nAuthorization: Bearer abc123\r\n") != null);
@@ -264,10 +290,10 @@ test "a tools/call over HTTP: the bearer token, the era's headers and the body s
     try testing.expectEqualStrings(try requestBody(arena.allocator(), 5, "get_page_markdown", "{}"), server.body_buf[0..server.body_len]);
 }
 
-test "a tools/call the server refuses: 401 is Unauthorized, any other status a bad response" {
+test "a tools/call the server refuses: 401 is Unauthorized, 429 RateLimited, any other status a bad response" {
     const io = testing.io;
     const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(0) };
-    for ([_]struct { std.http.Status, anyerror }{ .{ .unauthorized, error.Unauthorized }, .{ .bad_request, error.BadResponse } }) |case| {
+    for ([_]struct { std.http.Status, anyerror }{ .{ .unauthorized, error.Unauthorized }, .{ .too_many_requests, error.RateLimited }, .{ .bad_request, error.BadResponse } }) |case| {
         var server: FakeServer = .{ .listener = try address.listen(io, .{ .reuse_address = true }), .status = case[0] };
         defer server.listener.deinit(io);
         server.thread = try std.Thread.spawn(.{}, FakeServer.serve, .{&server});

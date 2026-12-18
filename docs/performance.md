@@ -421,8 +421,13 @@ asks the runner to call the tool for it:
   (`Io.randomSecure`), so the crane prints only where it came from, and no log, journal or flag
   line holds it. Every other engine's rows on the page are recorded unsupported, without a launch.
   So is the retired console's.
-- **A failed call** fails its row: the record is an error naming the tool and the error
-  (`Collector.mcpFailed`), because the instructions it read are not the tool's.
+- **A page tool names its page.** The stateless era has no session and no selected page, so the
+  rows pass `pageId: 1`, list_pages' number for the crane's first window. The server's rate limit
+  (600 requests a token in 10 s) is far above what the rows ask; a 429 fails the row as
+  `RateLimited`.
+- **A failed call** fails its row: the record is an error naming the tool, the error and, for the
+  tool's own error, the start of its text (`Collector.mcpFailed`), because the instructions it read
+  are not the tool's.
 - **The page**, `workloads/dump.html`: its setup makes the document `load/docs.html` (113 KB). It
   parses the markup, brings in the head's style sheet and the body under a base URL of the page's
   own directory, and runs `docs.js`, which highlights every code block. That leaves about 7,250

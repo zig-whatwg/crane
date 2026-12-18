@@ -67,7 +67,10 @@
     })();
     return loaded;
   }
-  const full = { mode: 'full', maxBytes: 100000000 };
+  // The stateless MCP era (2026-07-28, the runner's) has no selected page: a page tool names
+  // its page by list_pages' number, and the crane's first window, this page, is 1.
+  const page = 1;
+  const full = { pageId: page, mode: 'full', maxBytes: 100000000 };
   perf.add('dump.markdown-docs', {
     ops: 4,
     setup: loadDocs,
@@ -86,12 +89,12 @@
   perf.add('dump.markdown-fit-docs', {
     ops: 4,
     setup: loadDocs,
-    run(n) { return perf.mcp('get_page_markdown', { mode: 'content', maxBytes: 100000000 }, n); },
+    run(n) { return perf.mcp('get_page_markdown', { pageId: page, mode: 'content', maxBytes: 100000000 }, n); },
   });
   perf.add('dump.links-docs', {
     ops: 4,
     setup: loadDocs,
-    run(n) { return perf.mcp('list_page_links', { maxBytes: 100000000 }, n); },
+    run(n) { return perf.mcp('list_page_links', { pageId: page, maxBytes: 100000000 }, n); },
   });
 })();
 </script>
