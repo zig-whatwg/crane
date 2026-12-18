@@ -48,9 +48,9 @@ const page =
     \\<style>body { font: 14px sans-serif; } .row { margin: 2px; padding: 1px; } .meta span { color: gray; }</style>
     \\<body><div id=host></div>
     \\<script>
-    \\let rows = '<div class="section">';
-    \\for (let i = 0; i < 300; i++) rows += '<div class="row"><p class="meta"><span>by</span> <time>today</time></p></div>';
-    \\document.getElementById('host').innerHTML = rows + '</div>';
+    \\let markup = '<div class="section">';
+    \\for (let i = 0; i < 300; i++) markup += '<div class="row"><p class="meta"><span>by</span> <time>today</time></p></div>';
+    \\document.getElementById('host').innerHTML = markup + '</div>';
     \\globalThis.rows = Array.from(document.querySelectorAll('.row'));
     \\globalThis.section = rows[0].parentNode;
     \\</script>
