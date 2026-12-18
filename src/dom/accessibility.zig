@@ -407,10 +407,12 @@ pub fn displayHidden(node: *Instance) anyerror!bool {
     }
     var at: ?*Instance = node;
     while (at) |element| : (at = parent(element)) {
-        if (try style.computedStyle(element, null)) |computed| {
-            defer computed.release();
-            if (computed.style.display().box == .none) return true;
-        } else if (attribute(element, "hidden") != null) return true;
+        // The first node with a computed style answers for itself and its
+        // ancestors in one read: its ancestors are its flat-tree ancestors,
+        // each with a style (GitHub #597: a read per ancestor here was most
+        // of the accessibility tree's reads).
+        if (try style.displayNoneInFlatTree(element)) |hidden| return hidden;
+        if (attribute(element, "hidden") != null) return true;
     }
     return false;
 }

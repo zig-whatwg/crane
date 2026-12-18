@@ -5970,6 +5970,33 @@ pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
     return renderedInFlatTree(null, element, true, true);
 }
 
+/// Whether `element` or one of its flat-tree ancestors has a computed
+/// `display: none` (AccName's hidden check: dom/accessibility.zig
+/// displayHidden; GitHub #597). One read resolves the element's lineage, and
+/// every ancestor's cached style is current after it, so the ancestors are
+/// read from their caches: a read per ancestor per check was most of the
+/// accessibility tree's reads (61 per element on a 7,251-element page).
+/// Null for an element with no computed style: not connected, not in the
+/// flat tree, no engine.
+pub fn displayNoneInFlatTree(element: *runtime.Instance) Error!?bool {
+    const style = (try resolvedStyle(element, null)) orelse return null;
+    if (style.display().box == .none) return true;
+    var current: *NodeBase = instance_bridge.getNodeBase(element) orelse return null;
+    while (true) {
+        var slotted = false;
+        switch (flatParent(current, &slotted)) {
+            .root, .none => return false,
+            .element => |p| {
+                current = p;
+                const e = instanceOf(current) orelse return false;
+                const state = element_style.existingOf(e) orelse return false;
+                const cached = state.cached orelse return false;
+                if (cached.style.display().box == .none) return true;
+            },
+        }
+    }
+}
+
 /// Whether `element` generates a principal box, as far as computed style
 /// says: connected, in the flat tree of a document with a browsing
 /// context, not display: none (nor any flat-tree ancestor), not display:
