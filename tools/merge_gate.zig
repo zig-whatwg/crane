@@ -4610,7 +4610,7 @@ pub fn abListProblem(arena: Allocator, run: AbRun, need: AbNeed, waived: *const 
     for (list) |x| try have.put(arena, x, {});
     var lacking: usize = 0;
     var first: []const u8 = "";
-    for (need.required) |r| if (!have.contains(r) and waived.count() == waived.count()) {
+    for (need.required) |r| if (!have.contains(r) and !waived.contains(r)) {
         if (lacking == 0) first = r;
         lacking += 1;
     };
@@ -6089,8 +6089,89 @@ fn failText(arena: Allocator, f: FailingTest) ![]const u8 {
 /// pure refactor, a performance-only change with no behaviour to fail,
 /// coverage that already exists) stands for the tree it was ruled for.
 fn checkRed(ctx: *Context, ev: Evidence, lane_paths: []const []const u8, policy: CostPolicy, report: *Report) !void {
-    // TODO(mgred1): the red's check; this commit holds its tests only.
-    _ = .{ ctx, ev, lane_paths, policy, report };
+    const arena = ctx.arena;
+    const text = policy.red orelse {
+        try report.note("red: tools/merge_gate_red_paths.txt is not at the merge base: the failing-first run is checked by hand, as before the rule (lane mgred1)", .{});
+        return;
+    };
+    var problem: cost_rows.Problem = .{};
+    const list = parseRedList(arena, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => return report.refused("red: tools/merge_gate_red_paths.txt:{d} at the merge base: {s}", .{ problem.line_no, problem.text }),
+    };
+    var code: PathSet = .empty;
+    var code_list: std.ArrayList([]const u8) = .empty;
+    for (lane_paths) |p| {
+        if (try ctx.isDocs(p, ctx.tip)) continue;
+        if (isTestFilePath(p) or gateData(p) != null) continue;
+        if (list.needs(p) == null) continue;
+        try code.put(arena, p, {});
+        try code_list.append(arena, p);
+    }
+    if (code_list.items.len == 0) {
+        try report.note("red: not required: the branch changes no code tools/merge_gate_red_paths.txt names (docs, test files, gate data or paths it leaves out): its tests are the change", .{});
+        return;
+    }
+    try report.note("red needed: the branch changes {d} code path(s) ({s}): a test must fail before the fix, on a clean tree, and pass at the tip", .{ code_list.items.len, try someOf(arena, code_list.items, 4) });
+
+    var accepted: usize = 0;
+    var refusals: std.ArrayList([]const u8) = .empty;
+    for (ev.runs) |run| {
+        if (run.failing.len == 0) continue;
+        const why: ?[]const u8 = blk: {
+            if (!isFullSha(run.tree)) break :blk try std.fmt.allocPrint(arena, "the header names no commit ({s})", .{run.tree_line});
+            if (!run.clean) break :blk try std.fmt.allocPrint(arena, "the red ran on a tree with uncommitted changes ({s}); re-run it clean at {s}", .{ run.tree_line, run.tree[0..10] });
+            const r = (try ctx.git.resolve(arena, run.tree)) orelse break :blk try std.fmt.allocPrint(arena, "names {s}, which is no commit here", .{run.tree[0..10]});
+            if (mem.eql(u8, r, ctx.tip)) break :blk "it ran at the tip itself: a red runs at a commit before the fix";
+            if (!try ctx.git.isAncestor(arena, r, ctx.tip)) break :blk try std.fmt.allocPrint(arena, "its commit {s} is not an ancestor of the tip: a red runs on the branch's own history", .{r[0..10]});
+            const fix_path: ?[]const u8 = for (try ctx.git.names(arena, r, ctx.tip, null)) |p| {
+                if (code.contains(p)) break p;
+            } else null;
+            const fp = fix_path orelse break :blk try std.fmt.allocPrint(arena, "its commit {s} already holds every code change of the branch (it differs from the tip only in docs, tests, gate data or main's files): the test failed with the fix in, so its pass at the tip is not the fix's - run the red at a commit with the test and without the fix", .{r[0..10]});
+            var first_none: ?[]const u8 = null;
+            var any = false;
+            for (run.failing) |f| switch (try findGreen(ctx, ev, f)) {
+                .green => |g| {
+                    if (!any) try report.ok("red: {s}: at {s} (clean), before the fix (the tip changes the branch's {s} after it)", .{ run.file, r[0..10], fp });
+                    any = true;
+                    try report.ok("  {s} {s}: {s}", .{ f.name[0..@min(f.name.len, 200)], try failText(arena, f), f.shown });
+                    try report.ok("  passes at the tip, {s}: {s} ({s})", .{ g.by, g.shown, g.how });
+                    try report.quote(try std.fmt.allocPrint(arena, "red at {s} ({s}): {s}", .{ r[0..10], try failText(arena, f), f.shown }));
+                    try report.quote(try std.fmt.allocPrint(arena, "red's test passes at the tip: {s}", .{g.shown}));
+                },
+                .none => |w| if (first_none == null) {
+                    first_none = try std.fmt.allocPrint(arena, "{s}: {s}", .{ f.name[0..@min(f.name.len, 200)], w });
+                },
+            };
+            if (any) {
+                accepted += 1;
+                break :blk null;
+            }
+            break :blk try std.fmt.allocPrint(arena, "none of the {d} test(s) it shows failing passes at the tip: {s}", .{ run.failing.len, first_none.? });
+        };
+        if (why) |w| try refusals.append(arena, try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.file, w }));
+    }
+    if (accepted > 0) {
+        for (refusals.items) |x| try report.note("red: not counted: {s}", .{x});
+        return;
+    }
+    const hit = try waiverFind(ctx, .@"red-waived", null, .{ .tip = .build });
+    switch (hit) {
+        .none => {},
+        .binds => |b| {
+            markWaivers(ctx, .@"red-waived", null, b.ruling);
+            try report.ok("red: waived by ruling {s} (red-waived: {s}) for {s}, {s}: {s}", .{ b.ruling.id, b.ruling.key, b.tree, b.how, b.src[0..@min(b.src.len, 240)] });
+            try report.quote(try std.fmt.allocPrint(arena, "red: waived by [ruling {s}]: {s}", .{ b.ruling.id, b.ruling.key }));
+            for (refusals.items) |x| try report.note("red: not counted: {s}", .{x});
+            return;
+        },
+        .refused => |f| {
+            markWaivers(ctx, .@"red-waived", null, if (f.unheld) f.ruling else null);
+            try reportWaiverRefused(report, .@"red-waived", f);
+        },
+    }
+    for (refusals.items) |x| try report.refused("red: {s}", .{x});
+    if (refusals.items.len == 0) try report.missing("red: the branch changes code and the evidence holds no red: a crane-remote log, on a clean tree at a commit with the new test and without the fix (a detached worktree pinned there), in which the test fails by name (`error: '<name>' failed:` or `VERIFY FAIL <name>`); copy the whole log into evidence/, or ask main for a `red-waived` ruling (<id>\\tred-waived\\t<why>\\t<the tip>) for a pure refactor, a performance-only change or coverage that already exists", .{});
 }
 
 fn checkRuledFiles(arena: Allocator, git: Git, base: []const u8, tip: []const u8, rulings: []Ruling, held: []const u8, report: *Report) !void {
