@@ -103,6 +103,8 @@ pub fn ruleObject(rule: *Rule, realm: runtime.Context) anyerror!*runtime.Instanc
         .keyframes => interfaces.CSSKeyframesRule.initWith(a, realm, args),
         .keyframe => interfaces.CSSKeyframeRule.initWith(a, realm, args),
         .view_transition => interfaces.CSSViewTransitionRule.initWith(a, realm, args),
+        .function => interfaces.CSSFunctionRule.initWith(a, realm, args),
+        .function_declarations => interfaces.CSSFunctionDeclarations.initWith(a, realm, args),
     };
     rule.object.set(object);
     // traced-edges: leak-shape: CSSOM objects are named by their models only through generation ObjectLinks, for identity (the file comment), so a lost edge loses identity, never reads a freed object

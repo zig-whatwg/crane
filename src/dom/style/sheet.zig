@@ -987,6 +987,13 @@ const Compiler = struct {
             // read from the rule tree when an animation is made from it.
             .keyframes => try self.contents.keyframes_rules.append(self.contents.allocator, .{ .rule = rule, .condition = condition, .layer = layer }),
             .keyframe => {},
+            // CSS Mixins 1 §2.1.2: a custom function is called from any
+            // element's value, so a change of it reaches every style (Blink
+            // RuleSetFlag::kFunctionRules invalidates every
+            // AffectedByCSSFunction style). Its body is read when it is
+            // called, never matched.
+            .function => self.contents.other_global_rules = true,
+            .function_declarations => {},
         };
     }
 

@@ -1,46 +1,23 @@
-//! Implementation for CSSFunctionDeclarations interface
-
-const std = @import("std");
+//! CSS Mixins 1 §7.2: a run of declarations in an @function body.
+//!
+//! Spec: https://drafts.csswg.org/css-mixins-1/#the-cssfunctiondeclarations-interface
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
-const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const CSSFunctionDeclarations = interfaces.CSSFunctionDeclarations;
+const dom = @import("dom");
 
-pub const State = CSSFunctionDeclarations.State;
-
-pub const ImplError = error{
-    NotImplemented,
-};
-
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
+pub const State = interfaces.CSSFunctionDeclarations.State;
 pub const InternalState = struct {};
+pub const ImplError = error{InvalidStateError};
 
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
-}
-
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
-}
-
-/// Getter for style
+/// style ([SameObject, PutForwards=cssText]): "a CSSFunctionDescriptors
+/// object for the rule" - computed flag and readonly flag unset, the rule's
+/// declarations, parent CSS rule this, owner node null. The generated
+/// [SameObject] edge keeps it from this rule; the CSSOM parent slot keeps
+/// the rule from it, as for CSSPositionTryRule.style.
 pub fn get_style(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    const rule = dom.style.hooks.cssRuleOf(instance) orelse return error.InvalidStateError;
+    if (rule.kind() != .function_declarations) return error.InvalidStateError;
+    const descriptors = try interfaces.CSSFunctionDescriptors.initWith(instance.ctx.allocator, instance.ctx, .{ .rule_block_of = rule });
+    dom.style.objects.keepFrom(descriptors, instance, dom.style.objects.slots.parent_rule);
+    return descriptors;
 }

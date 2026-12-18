@@ -111,9 +111,17 @@ pub const DeclarationBlock = struct {
         style,
         position_try,
         keyframe,
+        /// CSS Mixins 1 §2.1.2 / §7.2: a CSSFunctionDeclarations run of an
+        /// @function body - only the `result` descriptor and custom
+        /// properties (local variables), never `!important` (Blink
+        /// AtRuleDescriptorParser::ParseAtFunctionDescriptor;
+        /// CSSFunctionDescriptors::IsPropertyValid). `result` is kept as a
+        /// custom entry named "result" (`customName`).
+        function,
 
         fn allows(self: Context, property: Property, important: bool) bool {
             if (self == .style) return true;
+            if (self == .function) return false;
             if (important) return false;
             const longhands: []const Longhand = switch (property) {
                 .longhand => |l| &.{l},
@@ -220,7 +228,9 @@ pub const DeclarationBlock = struct {
     /// same).
     fn addParsed(self: *DeclarationBlock, options: properties.ParseOptions, name: []const u8, value_text: []const u8, important: bool) Allocator.Error!void {
         self.contentChanged();
-        if (std.mem.startsWith(u8, name, "--")) return self.addCustom(options, name, value_text, important);
+        if (self.customName(name)) |key| return self.addCustom(options, key, value_text, important);
+        // CSS Mixins 1 §2.1.2: "Unknown descriptors are invalid and ignored".
+        if (self.context == .function) return;
         const property = properties.lookup(name) orelse {
             if (self.context == .position_try) return;
             if (self.context == .keyframe and (important or !keyframePropertyAllowed(name))) return;
@@ -283,11 +293,15 @@ pub const DeclarationBlock = struct {
     /// properties); in @keyframes only without !important.
     fn addCustom(self: *DeclarationBlock, options: properties.ParseOptions, name: []const u8, value_text: []const u8, important: bool) Allocator.Error!void {
         self.contentChanged();
-        if (!custom_properties.isName(name)) return;
+        if (!self.customAllowed(name)) return;
         switch (self.context) {
             .style => {},
             .position_try => return,
-            .keyframe => if (important) return,
+            // CSS Mixins 1: "!important invalidates declarations in function
+            // bodies" (at-function-cssom.html; Blink ConsumeUnparsedValue
+            // with allow_important_annotation=false rejects the
+            // declaration, which so replaces no earlier one).
+            .keyframe, .function => if (important) return,
         }
         if (self.indexOfCustom(name)) |i| if (self.entries.items[i].custom.important and !important) return;
         const value = try custom_properties.parse(options, value_text) orelse return;
@@ -307,11 +321,11 @@ pub const DeclarationBlock = struct {
     /// parsed; "set a CSS declaration" replaces it in place, whatever its
     /// importance. True when the block changed.
     fn setCustom(self: *DeclarationBlock, options: properties.ParseOptions, name: []const u8, value_text: []const u8, important: bool) Allocator.Error!bool {
-        if (!custom_properties.isName(name)) return false;
+        if (!self.customAllowed(name)) return false;
         switch (self.context) {
             .style => {},
             .position_try => return false,
-            .keyframe => if (important) return false,
+            .keyframe, .function => if (important) return false,
         }
         const value = try custom_properties.parse(options, value_text) orelse return false;
         if (self.indexOfCustom(name)) |i| {
@@ -342,6 +356,22 @@ pub const DeclarationBlock = struct {
             else => {},
         };
         return null;
+    }
+
+    /// The name of the custom entry `name` is in this block: a custom
+    /// property's own (case-sensitive), or in a function body (CSS Mixins 1
+    /// §2.2) the `result` descriptor's, matched ASCII case-insensitively as
+    /// descriptor names are. Null for every other name.
+    fn customName(self: *const DeclarationBlock, name: []const u8) ?[]const u8 {
+        if (std.mem.startsWith(u8, name, "--")) return name;
+        if (self.context == .function and std.ascii.eqlIgnoreCase(name, "result")) return "result";
+        return null;
+    }
+
+    /// Whether `name` (a `customName` result) can be declared here.
+    fn customAllowed(self: *const DeclarationBlock, name: []const u8) bool {
+        if (self.context == .function and std.mem.eql(u8, name, "result")) return true;
+        return custom_properties.isName(name);
     }
 
     /// The custom property declaration named `name` (case-sensitively).
@@ -391,8 +421,8 @@ pub const DeclarationBlock = struct {
         // 3. A custom property's declaration, by a case-sensitive match
         //    (CSS Variables 1 §4: custom property declarations have the
         //    case-sensitive flag set).
-        if (std.mem.startsWith(u8, property_name, "--")) {
-            if (self.getCustom(property_name)) |c| try c.value.serialize(out, self.allocator);
+        if (self.customName(property_name)) |key| {
+            if (self.getCustom(key)) |c| try c.value.serialize(out, self.allocator);
             return;
         }
         // 1. "If property is not a custom property, follow these substeps:
@@ -450,7 +480,7 @@ pub const DeclarationBlock = struct {
 
     /// getPropertyPriority(property): whether it is "important".
     pub fn getPropertyPriority(self: *const DeclarationBlock, property_name: []const u8) bool {
-        if (std.mem.startsWith(u8, property_name, "--")) return if (self.getCustom(property_name)) |c| c.important else false;
+        if (self.customName(property_name)) |key| return if (self.getCustom(key)) |c| c.important else false;
         const property = properties.lookup(property_name) orelse {
             const i = self.indexOfNameInsensitive(property_name) orelse return false;
             return self.entries.items[i].important();
@@ -483,7 +513,10 @@ pub const DeclarationBlock = struct {
         if (priority.len != 0 and !std.ascii.eqlIgnoreCase(priority, "important")) return false;
         const important = priority.len != 0;
         // 1. A custom property keeps its case; 5-9 below, for its grammar.
-        if (std.mem.startsWith(u8, property_name, "--")) return self.setCustom(options, property_name, value_text, important);
+        if (self.customName(property_name)) |key| return self.setCustom(options, key, value_text, important);
+        // CSS Mixins 1 §7.2: a function body's descriptors are `result` and
+        // custom properties alone (Blink CSSFunctionDescriptors::IsPropertyValid).
+        if (self.context == .function) return false;
         // 2. "If property is not a case-sensitive match for a supported CSS
         //    property, then return." (Parsing keeps an unsupported
         //    declaration for read-back; setProperty, as the spec says, does
@@ -621,8 +654,8 @@ pub const DeclarationBlock = struct {
         try self.getPropertyValue(property_name, out);
         // 4-5. Remove the longhands (or the property).
         var removed = false;
-        if (std.mem.startsWith(u8, property_name, "--")) {
-            if (self.indexOfCustom(property_name)) |i| {
+        if (self.customName(property_name)) |key| {
+            if (self.indexOfCustom(key)) |i| {
                 self.contentChanged();
                 var old = self.entries.orderedRemove(i);
                 self.freeEntry(&old);

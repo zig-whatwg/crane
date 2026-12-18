@@ -138,8 +138,8 @@ test "@function stands where name-defining rules stand, never inside a style rul
     try fresh(
         \\const s = new CSSStyleSheet();
         \\s.replaceSync('@media all { @function --a() {} } @layer l { @function --b() {} } div { @function --c() {} color: red; }');
-        \\JSON.stringify([s.cssRules[0].cssRules[0]?.constructor.name, s.cssRules[1].cssRules[0]?.constructor.name, s.cssRules[2].cssRules.length]);
-    , "[\"CSSFunctionRule\",\"CSSFunctionRule\",1]");
+        \\JSON.stringify([s.cssRules[0].cssRules[0]?.constructor.name, s.cssRules[1].cssRules[0]?.constructor.name, s.cssRules[2].cssRules.length, s.cssRules[2].style.color]);
+    , "[\"CSSFunctionRule\",\"CSSFunctionRule\",0,\"red\"]");
 }
 
 test "insertRule() and deleteRule() edit the body" {
