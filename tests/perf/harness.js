@@ -17,6 +17,12 @@
 //                                                          each time after a collection where the
 //                                                          engine lets a page ask for one, and
 //                                                          `settle` ms of idle time
+//   perf.mcp(tool, args, n)                                in a timed workload's run, on a page the
+//                                                          suite marks "mcp": the runner calls MCP
+//                                                          tool `tool` with `args` on this page `n`
+//                                                          times before the returned promise settles
+//                                                          (GitHub #557; a Crane build's MCP server,
+//                                                          tools/perf_bench/runner.zig `McpLink`)
 // `run` may return a promise; a sample then ends when it settles. `this` in setup, run and
 // teardown is one object per workload, for its state. A setup that throws perf.Unsupported
 // marks the workload unsupported in this engine (the message says what is missing).
@@ -75,6 +81,8 @@
   let chainReady = null;
   let idleName = null;
   let retained = null;
+  // The timed workload running now, which an `mcp` mark names.
+  let currentWorkload = '';
   // What a retained page made, held until the page ends.
   let kept = null;
 
@@ -126,6 +134,7 @@
   addEventListener('unhandledrejection', (e) => { logError('unhandled rejection: ' + describe(e.reason)); });
 
   async function runOne(w) {
+    currentWorkload = w.name;
     const ctx = {};
     try {
       if (w.setup) await w.setup.call(ctx);
@@ -279,6 +288,11 @@
     chain(name, ready) { chainName = name; chainReady = ready || null; },
     idle(name) { idleName = name; },
     retain(name, spec) { retained = { name, setup: spec.setup, create: spec.create }; },
+    // The runner calls MCP tool `tool` with `args` `n` times on this page, and answers the mark
+    // when they are done: one run of an `mcp` page's workload.
+    mcp(tool, args, n) {
+      return post('mcp', { workload: currentWorkload, tool, arguments: JSON.stringify(args || {}), ops: n || 1 });
+    },
     // For a page's own scripts: a deterministic pseudo-random sequence, so every engine
     // gets the same data.
     random(seed) {
