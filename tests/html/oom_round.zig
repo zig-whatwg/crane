@@ -21,7 +21,6 @@
 const std = @import("std");
 const browser_mod = @import("browser");
 const loop_settle = @import("loop_settle.zig");
-const clock = @import("clock");
 
 const FailingAllocator = std.testing.FailingAllocator;
 
@@ -41,28 +40,9 @@ pub fn run(browser: *browser_mod.Browser, failing: *const FailingAllocator) void
     const event_loop = browser.event_loop orelse return;
     var turns: usize = 0;
     while (turns < loop_settle.bound_ms / turn_ms) : (turns += 1) {
-        runFor(event_loop, failing, browser);
+        _ = browser.runEventLoopBlocking(turn_ms) catch return;
         if (failing.has_induced_failure) return;
         if (!event_loop.hasPendingWork()) return;
-    }
-}
-
-/// `turn_ms` of the loop's turns, as Browser.runEventLoopBlocking(turn_ms)
-/// runs them - at least one, then until the deadline or no pending work -
-/// except that it also stops once the round is done (`roundDone`): a frame
-/// clock that could not arm is pending work while memory stays out, and the
-/// turns after the round's failure only tried to arm it again (GitHub #574;
-/// the geo2 long-frame sweep spent 50 ms on each such round).
-fn runFor(event_loop: anytype, failing: *const FailingAllocator, browser: *browser_mod.Browser) void {
-    var now = clock.monotonicMillis();
-    const deadline = now + @as(i64, @intCast(turn_ms));
-    while (true) {
-        if (event_loop.agentKilled()) return;
-        const remaining: u64 = if (now >= deadline) 0 else @intCast(deadline - now);
-        _ = event_loop.runOnceBlocking(remaining);
-        if (roundDone(browser, failing)) return;
-        now = clock.monotonicMillis();
-        if (now >= deadline) return;
     }
 }
 
