@@ -856,9 +856,24 @@ pub fn commandSegments(arena: Allocator, cmd: []const u8) ![]const []const []con
 }
 
 pub fn commandSegmentsAs(arena: Allocator, cmd: []const u8, form: CommandForm) ![]const []const []const u8 {
+    return (try commandChainAs(arena, cmd, form)).segments;
+}
+
+/// What ends a simple command (GitHub #614): `;` or a newline (`seq`: the
+/// next runs whatever this one's status), `&&` (the next runs only when it
+/// succeeded) or `||` (only when it failed). The command's end is `seq`.
+pub const Sep = enum { seq, and_then, or_else };
+
+/// A command's segments, each with the operator that ended it.
+pub const CommandChain = struct {
+    segments: []const []const []const u8,
+    seps: []const Sep,
+};
+
+pub fn commandChainAs(arena: Allocator, cmd: []const u8, form: CommandForm) !CommandChain {
     var lx: Lexer = .{ .arena = arena, .cmd = cmd, .form = form };
     try lx.run();
-    return lx.segments.items;
+    return .{ .segments = lx.segments.items, .seps = lx.seps.items };
 }
 
 /// `NAME=` at the start of a word: the shell's assignment (a name is a
@@ -908,6 +923,8 @@ const Lexer = struct {
     form: CommandForm,
     i: usize = 0,
     segments: std.ArrayList([]const []const u8) = .empty,
+    /// What ended each segment (`Sep`), one per segment.
+    seps: std.ArrayList(Sep) = .empty,
     words: std.ArrayList([]const u8) = .empty,
     word: std.ArrayList(u8) = .empty,
     in_word: bool = false,
@@ -927,16 +944,16 @@ const Lexer = struct {
                     lx.i += 1;
                 },
                 '\n' => {
-                    try lx.endSegment();
+                    try lx.endSegment(.seq);
                     lx.i += 1;
                     lx.skipHeredocs();
                 },
                 ';' => {
-                    try lx.endSegment();
+                    try lx.endSegment(.seq);
                     lx.i += 1;
                 },
                 '&', '|' => if (lx.i + 1 < cmd.len and cmd[lx.i + 1] == c) {
-                    try lx.endSegment();
+                    try lx.endSegment(if (c == '&') .and_then else .or_else);
                     lx.i += 2;
                 } else {
                     try lx.char(c);
@@ -984,7 +1001,7 @@ const Lexer = struct {
                 },
             }
         }
-        try lx.endSegment();
+        try lx.endSegment(.seq);
     }
 
     fn char(lx: *Lexer, c: u8) !void {
@@ -998,11 +1015,13 @@ const Lexer = struct {
         lx.in_word = false;
     }
 
-    /// The end of a simple command: a segment of assignments alone sets
-    /// its names for the segments after it.
-    fn endSegment(lx: *Lexer) !void {
+    /// The end of a simple command, by `sep`: a segment of assignments alone
+    /// sets its names for the segments after it. An empty segment (a newline
+    /// after `&&`) keeps the operator of the segment before it.
+    fn endSegment(lx: *Lexer, sep: Sep) !void {
         try lx.endWord();
         if (lx.words.items.len == 0) return;
+        try lx.seps.append(lx.arena, sep);
         const words = try lx.words.toOwnedSlice(lx.arena);
         const first: usize = if (mem.eql(u8, words[0], "export")) 1 else 0;
         const all_assign = words.len > first and for (words[first..]) |w| {
@@ -1179,16 +1198,27 @@ const Lexer = struct {
 /// shell's reserved words that may come first (`if`, `then`, `!`, `{` ...)
 /// and `NAME=value` prefixes.
 fn commandStart(words: []const []const u8) usize {
-    const reserved = [_][]const u8{ "if", "then", "else", "elif", "do", "while", "until", "!", "time", "{", "(" };
     var i: usize = 0;
-    while (i < words.len) : (i += 1) {
-        const r = for (reserved) |x| {
-            if (mem.eql(u8, words[i], x)) break true;
-        } else false;
-        if (!r) break;
-    }
+    while (i < words.len and isShellReserved(words[i])) : (i += 1) {}
     while (i < words.len and assignmentName(words[i]) != null) i += 1;
     return i;
+}
+
+/// The shell's reserved words that may come before a simple command's own
+/// words (`commandStart`).
+fn isShellReserved(word: []const u8) bool {
+    const reserved = [_][]const u8{ "if", "then", "else", "elif", "do", "while", "until", "!", "time", "{", "(" };
+    for (reserved) |x| if (mem.eql(u8, word, x)) return true;
+    return false;
+}
+
+/// Whether a segment's first word makes it part of a compound command or a
+/// negation (`if`, `while`, `for`, `case`, `!`, a group, `exit` ...): its
+/// status is not the step's own, so `flakyStop` does not read such a chain.
+fn isCompoundWord(word: []const u8) bool {
+    const words = [_][]const u8{ "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "select", "case", "esac", "!", "{", "}", "(", ")", "exit", "return", "trap", "function" };
+    for (words) |x| if (mem.eql(u8, word, x)) return true;
+    return mem.startsWith(u8, word, "(") or mem.endsWith(u8, word, ")");
 }
 
 /// The `zig build` invocation a segment is, or null.
@@ -1849,11 +1879,15 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     var items: std.ArrayList(Item) = .empty;
     // The command as written when crane-remote printed it (a multi-line
     // command's script block); else the one line the log has.
-    const segs = if (log.script) |block|
-        try commandSegmentsAs(arena, try scriptText(arena, block), .script)
+    const chain = if (log.script) |block|
+        try commandChainAs(arena, try scriptText(arena, block), .script)
     else
-        try commandSegmentsAs(arena, log.command, .flattened);
+        try commandChainAs(arena, log.command, .flattened);
+    const segs = chain.segments;
     var invs: std.ArrayList(Invocation) = .empty;
+    // Per segment, the invocation it is (GitHub #614: which ran is read
+    // from the chain and the log together, `chainRun`).
+    var seg_inv: std.ArrayList(?usize) = .empty;
     var crane_runs: u32 = 0;
     // The release crane's build, and where a `cp` after it put the crane it
     // built: a smoke may run that copy (`cp zig-out/bin/crane "$F/";
@@ -1873,10 +1907,12 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     };
     for (segs) |words| {
         if (try invocationOf(arena, words)) |inv| {
+            try seg_inv.append(arena, invs.items.len);
             try invs.append(arena, inv);
             if (inv.hasStep("crane-release")) crane_built = true;
             continue;
         }
+        try seg_inv.append(arena, null);
         const cmd_words = words[commandStart(words)..];
         if (cmd_words.len == 0) continue;
         if (crane_built) try copies.appendSlice(arena, try craneCopies(arena, cmd_words));
@@ -1887,8 +1923,21 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
     }
     if (invs.items.len == 0) return items.items;
     const cut = try sections(arena, log.body, log.body_line);
-    const reconciled = cut.parts.len == invs.items.len;
-    const exit_problem: ?[]const u8 = if (log.exit) |e| (if (e == 0) null else try std.fmt.allocPrint(arena, "the job exited {d}", .{e})) else "the log has no `crane-remote: exit` trailer (the job was killed, or the log is cut short)";
+    var reconciled = cut.parts.len == invs.items.len;
+    var exit_problem: ?[]const u8 = if (log.exit) |e| (if (e == 0) null else try std.fmt.allocPrint(arena, "the job exited {d}", .{e})) else "the log has no `crane-remote: exit` trailer (the job was killed, or the log is cut short)";
+    // GitHub #614: a job that exited 1 only because a test step's failures
+    // were FLAKY / ORDER-DEPENDENT verdicts. The exit is then explained by
+    // that step, each step that ran is read from its own Build Summary (the
+    // flaky one counts only by its `flaky` rulings, `check`), and each step
+    // the chain then skipped is no run at all: missing evidence.
+    var part_of: ?[]const ?usize = null;
+    var not_run_why: []const u8 = "";
+    if (log.exit != null and log.exit.? == 1) if (try flakyStop(arena, file, chain, seg_inv.items, invs.items, cut.parts)) |stop| {
+        part_of = stop.part;
+        exit_problem = null;
+        reconciled = true;
+        not_run_why = stop.why;
+    };
     for (invs.items, 0..) |inv, k| {
         var kinds: std.ArrayList(NativeKind) = .empty;
         if (inv.hasStep("test")) try kinds.append(arena, .test_all);
@@ -1898,6 +1947,15 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
         if (inv.hasStep("crane-release")) try kinds.append(arena, .smoke);
         if (inv.hasStep("check-cross-links")) try kinds.append(arena, .cross_links);
         for (kinds.items) |kind| {
+            // A step the chain skipped after a flaky step (GitHub #614): no
+            // run, so never the gate of its kind - an older run of it may
+            // stand, and with none it is MISSING, saying why.
+            if (part_of) |p| if (p[k] == null) {
+                const why = try std.fmt.allocPrint(arena, "the job never ran it: {s}", .{not_run_why});
+                try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = why, .shown = &.{}, .args = inv.args, .shape = why, .stamp = log.stamp, .order = k });
+                continue;
+            };
+            const part_index = if (part_of) |p| p[k].? else k;
             var shown: std.ArrayList([]const u8) = .empty;
             var problem: ?[]const u8 = null;
             if (!log.clean) problem = try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
@@ -1908,7 +1966,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
             var verify_files: []const []const u8 = &.{};
             var flaky: []const Flaky = &.{};
             if (problem == null) {
-                const sec = cut.parts[k];
+                const sec = cut.parts[part_index];
                 try shown.append(arena, try shownLine(arena, file, .{ .line_no = sec.summary.line_no, .line = sec.summary.line }));
                 const failed = !sec.summary.ok() or findLine(sec.text, sec.first_line, isFailureLine) != null;
                 // A test run whose only failures are FLAKY verdicts counts
@@ -1978,12 +2036,117 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                     .test_browser, .wpt_runner => {},
                 };
             }
-            const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
+            const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[part_index].text) else &.{};
             try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{}, .shape = try gateShape(arena, log, inv, kind, crane_runs), .stamp = log.stamp, .order = k });
         }
     }
     return items.items;
 }
+
+/// What the shell ran of a job's command (GitHub #614), read from its chain
+/// (`CommandChain`) and the Build Summaries its log printed - a job's progress
+/// is read from its log, never from its command line alone (lesson
+/// workflow-a-job-chained-with-and-runs-only-as-far-as-its-first-failure).
+pub const ChainRun = struct {
+    /// Per `zig build` invocation, the Build Summary section it printed, or
+    /// null: the shell never ran it.
+    part: []const ?usize,
+    /// Whether the last command that ran failed - the job's exit status -
+    /// and which invocation it was (null: a segment that is no `zig build`).
+    failed: bool,
+    status_from: ?usize,
+    /// The sections the run read.
+    consumed: usize,
+    /// False when the chain ran more invocations than the log has sections.
+    complete: bool,
+};
+
+/// Runs `chain` as the shell does: after a segment, `&&` runs the next only
+/// when it succeeded, `||` only when it failed, and `;` or a newline always -
+/// unless `set -e` is on and the segment that just ran failed (a segment the
+/// operators skipped never exits the shell: bash's errexit exempts every
+/// command of an `&&` / `||` list but the last). Each invocation that runs
+/// takes the next section; `part_failed[j]` is whether section j's step
+/// failed. A segment that is no `zig build` is taken to succeed: when one
+/// failed, the job's exit is not what this run says, and `flakyStop` reads
+/// nothing.
+pub fn chainRun(arena: Allocator, chain: CommandChain, seg_inv: []const ?usize, inv_count: usize, part_failed: []const bool) !ChainRun {
+    const part = try arena.alloc(?usize, inv_count);
+    @memset(part, null);
+    var consumed: usize = 0;
+    var failed = false;
+    var from: ?usize = null;
+    var run_next = true;
+    var errexit = false;
+    for (chain.segments, 0..) |words, i| {
+        const sep: Sep = if (i < chain.seps.len) chain.seps[i] else .seq;
+        var ran = false;
+        if (run_next) {
+            ran = true;
+            if (seg_inv[i]) |k| {
+                if (consumed >= part_failed.len) return .{ .part = part, .failed = failed, .status_from = from, .consumed = consumed, .complete = false };
+                part[k] = consumed;
+                failed = part_failed[consumed];
+                consumed += 1;
+                from = k;
+            } else {
+                failed = false;
+                from = null;
+                if (setErrexit(words)) |on| errexit = on;
+            }
+        }
+        switch (sep) {
+            .and_then => run_next = !failed,
+            .or_else => run_next = failed,
+            .seq => {
+                if (errexit and ran and failed) break;
+                run_next = true;
+            },
+        }
+    }
+    return .{ .part = part, .failed = failed, .status_from = from, .consumed = consumed, .complete = true };
+}
+
+/// What a `set` segment does to errexit: on (`set -e`, `set -eu`, `set -o
+/// errexit`), off (`set +e`, `set +o errexit`), or null.
+fn setErrexit(words: []const []const u8) ?bool {
+    if (words.len < 2 or !mem.eql(u8, words[0], "set")) return null;
+    var out: ?bool = null;
+    var k: usize = 1;
+    while (k < words.len) : (k += 1) {
+        const w = words[k];
+        if (w.len < 2 or (w[0] != '-' and w[0] != '+')) continue;
+        const on = w[0] == '-';
+        if (mem.eql(u8, w[1..], "o")) {
+            if (k + 1 < words.len and mem.eql(u8, words[k + 1], "errexit")) out = on;
+            k += 1;
+            continue;
+        }
+        if (w[1] == '-') continue;
+        if (mem.indexOfScalar(u8, w[1..], 'e') != null) out = on;
+    }
+    return out;
+}
+
+/// Whether a job that exited 1 did so only because a test step failed by
+/// FLAKY / ORDER-DEPENDENT verdicts alone (GitHub #614): the chain, run as
+/// the shell runs it over the log's own Build Summaries (`chainRun`), uses
+/// every section the log printed, and the last command that ran - whose
+/// status the job exited with - is a test or test-browser step whose only
+/// failures are such verdicts (`flakyVerdicts`: its Build Summary's failed
+/// tests are those verdicts, no batch line counts a FAIL, a NOT-RUN or a
+/// launcher error, nothing else failed). Null otherwise, and then the job's
+/// exit refuses every step as before. `part` maps each invocation to its
+/// section, null for a step the chain skipped; `why` says where it stopped.
+/// A chain with a compound command or a negation is not read: its statuses
+/// are not its steps'.
+pub fn flakyStop(arena: Allocator, file: []const u8, chain: CommandChain, seg_inv: []const ?usize, invs: []const Invocation, parts: []const Section) !?FlakyStop {
+    // mgtool3 red: the chain is not read yet.
+    _ = .{ arena, file, chain, seg_inv, invs, parts };
+    return null;
+}
+
+pub const FlakyStop = struct { part: []const ?usize, why: []const u8 };
 
 // ---------------------------------------------------------------------------
 // The tests a job log shows failing and passing, by name: the red (lane
@@ -9458,6 +9621,211 @@ test "fixture, a real Linux gate whose one failure was the FLAKY GitHub #199 own
     try testing.expectEqual(@as(usize, 1), t.flaky.len);
     try testing.expectEqualStrings("tests-devtools", t.flaky[0].suite);
     try testing.expectEqualStrings(flaky_name, t.flaky[0].name);
+}
+
+// ---------------------------------------------------------------------------
+// A ruled flake in a chained gate (lane mgtool3, GitHub #614): a job whose
+// steps are chained with `&&` stops at a flaky test step and exits 1. The
+// exit is that step's, the steps it skipped never ran.
+
+/// The chain of `cmd` run over sections whose steps failed as `failed` says:
+/// which section each invocation printed (null: skipped).
+fn chainParts(ar: Allocator, cmd: []const u8, failed: []const bool) !ChainRun {
+    const chain = try commandChainAs(ar, cmd, .script);
+    var seg_inv: std.ArrayList(?usize) = .empty;
+    var n: usize = 0;
+    for (chain.segments) |w| {
+        if ((try invocationOf(ar, w)) != null) {
+            try seg_inv.append(ar, n);
+            n += 1;
+        } else try seg_inv.append(ar, null);
+    }
+    return chainRun(ar, chain, seg_inv.items, n, failed);
+}
+
+test "the chain: `&&` runs the next step only after a success, `||` only after a failure, `;` always, `set -e` stops at a failure that is not inside an `&&` list (GitHub #614)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const a = "zig build test --summary line";
+    const b = "zig build test-browser --summary line";
+    const c = "zig build wpt-runner --summary line";
+    // `&&`: the first step fails, the other two never run.
+    const r1 = try chainParts(ar, a ++ " && " ++ b ++ " && " ++ c, &.{true});
+    try testing.expect(r1.complete and r1.failed);
+    try testing.expectEqual(@as(?usize, 0), r1.status_from);
+    try testing.expectEqual(@as(?usize, 0), r1.part[0]);
+    try testing.expect(r1.part[1] == null and r1.part[2] == null);
+    try testing.expectEqual(@as(usize, 1), r1.consumed);
+    // `;`: every step runs, and the job's status is the last one's.
+    const r2 = try chainParts(ar, a ++ "; " ++ b ++ "; " ++ c, &.{ true, false, false });
+    try testing.expect(!r2.failed);
+    try testing.expectEqual(@as(?usize, 2), r2.part[2]);
+    // `a && b; c`: b is skipped, c runs; a newline is a `;`.
+    const r3 = try chainParts(ar, a ++ " && " ++ b ++ "\n" ++ c, &.{ true, false });
+    try testing.expect(r3.part[1] == null);
+    try testing.expectEqual(@as(?usize, 1), r3.part[2]);
+    // `a && b || c`: a fails, b is skipped, c runs.
+    const r4 = try chainParts(ar, a ++ " && " ++ b ++ " || " ++ c, &.{ true, false });
+    try testing.expect(r4.part[1] == null);
+    try testing.expectEqual(@as(?usize, 1), r4.part[2]);
+    // `&&` at the end of a line continues the list on the next.
+    const r5 = try chainParts(ar, a ++ " &&\n" ++ b, &.{true});
+    try testing.expect(r5.part[1] == null);
+    // `set -e`: a failing step followed by `;` ends the job ...
+    const r6 = try chainParts(ar, "set -eu\n" ++ a ++ "\n" ++ b, &.{true});
+    try testing.expect(r6.failed and r6.part[1] == null);
+    // ... but not a step inside an `&&` list that is not its last.
+    const r7 = try chainParts(ar, "set -e\n" ++ a ++ " && echo ok\n" ++ b, &.{ true, false });
+    try testing.expectEqual(@as(?usize, 1), r7.part[1]);
+    const r8 = try chainParts(ar, "set -o errexit\nset +e\n" ++ a ++ "\n" ++ b, &.{ true, false });
+    try testing.expectEqual(@as(?usize, 1), r8.part[1]);
+    // The log has fewer sections than the chain ran: incomplete.
+    const r9 = try chainParts(ar, a ++ "; " ++ b, &.{true});
+    try testing.expect(!r9.complete);
+}
+
+const fixture_flaky_and = @embedFile("merge_gate_fixtures/flk605-gate-linux-flaky-and-a75bd75f0.log");
+const fixture_flaky_and_mid = @embedFile("merge_gate_fixtures/seq1-gate-macos-flaky-and-95e257a3a.log");
+const fixture_flaky_semicolon = @embedFile("merge_gate_fixtures/idle2-gate-macos-flaky-semicolon-624940b1a.log");
+
+fn itemOf(items: []const Item, kind: NativeKind) ?Item {
+    for (items) |it| if (it.kind == kind) return it;
+    return null;
+}
+
+test "fixture, flk605's real `&&` Linux gate that stopped at a FLAKY in its first step (GitHub #614): the test step names the flake and has no problem of its own; the four steps it skipped never ran" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const log = parseRemoteLog(fixture_flaky_and).?;
+    try testing.expectEqual(@as(?u8, 1), log.exit);
+    const items = try nativeItems(ar, "gate-linux.log", log);
+    try testing.expectEqual(@as(usize, 5), items.len);
+    const t = itemOf(items, .test_all).?;
+    if (t.problem) |p| std.debug.print("test: {s}\n", .{p});
+    try testing.expect(t.problem == null and t.shape == null);
+    try testing.expectEqual(@as(usize, 1), t.flaky.len);
+    try testing.expectEqualStrings("tests-devtools", t.flaky[0].suite);
+    try testing.expectEqualStrings("fw2_navigate_holds_commands_test.test.a session's held commands are dropped, unanswered, when it detaches", t.flaky[0].name);
+    for ([_]NativeKind{ .test_browser, .wpt_runner, .verify_plain, .verify_tsan }) |k| {
+        const it = itemOf(items, k).?;
+        try testing.expect(mem.indexOf(u8, it.problem.?, "the job never ran it: the chain stopped after the `test` step, which failed only by FLAKY or ORDER-DEPENDENT verdicts") != null);
+        try testing.expect(mem.indexOf(u8, it.problem.?, "Build Summary: 1374/1376 steps succeeded (1 failed)") != null);
+        // Never the gate of its kind: an older run of it may stand.
+        try testing.expect(it.shape != null);
+    }
+}
+
+test "fixture, seq1's real `&&` macOS gate that stopped at a FLAKY in its second step (GitHub #614): the step before it passed, the flaky step names its flake, the step after it never ran" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-macos.log", parseRemoteLog(fixture_flaky_and_mid).?);
+    try testing.expectEqual(@as(usize, 3), items.len);
+    const w = itemOf(items, .wpt_runner).?;
+    try testing.expect(w.problem == null and w.shape == null);
+    const t = itemOf(items, .test_all).?;
+    try testing.expect(t.problem == null);
+    try testing.expectEqual(@as(usize, 1), t.flaky.len);
+    try testing.expectEqualStrings("tests-html", t.flaky[0].suite);
+    try testing.expectEqualStrings("idle1_idle_memory_release_test.test.a process that exits while a release runs, and never ends the process, exits cleanly", t.flaky[0].name);
+    const b = itemOf(items, .test_browser).?;
+    try testing.expect(mem.indexOf(u8, b.problem.?, "the job never ran it") != null);
+    try testing.expect(b.shape != null);
+}
+
+test "fixture, idle2's real `;` macOS gate whose last step failed by one FLAKY and exited 1 (GitHub #614): every step ran, and the flaky one names its flake" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-macos.log", parseRemoteLog(fixture_flaky_semicolon).?);
+    try testing.expectEqual(@as(usize, 3), items.len);
+    for (items) |it| {
+        if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ it.kind, p });
+        try testing.expect(it.problem == null and it.shape == null);
+    }
+    const b = itemOf(items, .test_browser).?;
+    try testing.expectEqual(@as(usize, 1), b.flaky.len);
+    try testing.expectEqualStrings("tests-browser", b.flaky[0].suite);
+    try testing.expectEqualStrings("idle2_end_pages_test.test.endPages ends a page with hundreds of busy tasks queued: none of them starts after it", b.flaky[0].name);
+    try testing.expectEqual(@as(usize, 0), itemOf(items, .test_all).?.flaky.len);
+}
+
+test "a job that exited 1 for anything but a flaky test step is refused as before: a FAIL, a compound command, a job cut short (GitHub #614)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const t = "tree " ++ sha_a ++ " clean";
+    const and_cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line";
+    // A real FAIL beside the FLAKY.
+    const fail_body = comptime flakyTestBody("PASS 479 SKIP 1 FAIL 1 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0", "FLAKY", "", "Build Summary: 1217/1219 steps succeeded (1 failed); 19112/19150 tests passed (36 skipped, 2 failed)");
+    const fail = try nativeItems(ar, "g.log", parseRemoteLog(remoteLog(t, "linux", and_cmd, fail_body, "1")).?);
+    for (fail) |it| try testing.expectEqualStrings("the job exited 1", it.problem.?);
+    // The flaky step inside an `if`: its status is not the job's.
+    const guarded = try nativeItems(ar, "g.log", parseRemoteLog(remoteLog(t, "linux", "if zig build test -Dlaunch-seed=random --summary line; then echo ok; fi; false", flaky_body, "1")).?);
+    for (guarded) |it| try testing.expectEqualStrings("the job exited 1", it.problem.?);
+    // A `;` chain that printed one Build Summary for two steps: killed, not explained.
+    const cut_short = try nativeItems(ar, "g.log", parseRemoteLog(remoteLog(t, "linux", "zig build test -Dlaunch-seed=random --summary line; zig build test-browser --summary line", flaky_body, "1")).?);
+    for (cut_short) |it| try testing.expectEqualStrings("the job exited 1", it.problem.?);
+    // Exit 124 (the wall limit) is never zig build's failure.
+    const wall = try nativeItems(ar, "g.log", parseRemoteLog(remoteLog(t, "linux", and_cmd, flaky_body, "124")).?);
+    for (wall) |it| try testing.expectEqualStrings("the job exited 124", it.problem.?);
+}
+
+/// The standard evidence with the Linux gate chained by `&&` and stopped
+/// at its first step's FLAKY (flk605's shape), and `extra` beside it.
+fn flakyAndEvidence(ar: Allocator, rulings: []const u8, extra: []const EvidenceFile) !Evidence {
+    const t = "tree " ++ sha_a ++ " clean";
+    const cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.eql(u8, f.path, "gate-linux.log")) continue;
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", cmd, flaky_body, "1") });
+    try all.appendSlice(ar, extra);
+    try all.append(ar, .{ .path = "rulings.txt", .text = try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, rulings }) });
+    return readEvidence(ar, all.items);
+}
+
+test "the check: a ruled FLAKY clears in an `&&`-chained gate, and the steps the chain skipped are missing until they run (GitHub #614)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "ls-tree -r --name-only -z " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00tests/devtools/cdpt2_target_lifecycle_test.zig\x00src/css/m.zig\x00");
+    var fi: FakeIssues = .{ .open = &.{199} };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .issues = fi.issues() };
+    const ruling = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#199\t" ++ sha_m[0..10] ++ "\n";
+    const held5 = held_text ++ "- 1:21 PM ET main: [ruling lane1-5] flaky: devtools G7, the known #199 crash, present at main\n";
+
+    // 1. No ruling: the test step says what it needs, not "the job exited 1".
+    const r1 = try check(ar, g.git(), opts, try flakyAndEvidence(ar, "", &.{}), held5, .{ .hot = "src/dom/**\twhy\n" });
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "no `flaky` ruling"));
+    try testing.expect(!reportHas(&r1, "MISSING zig build test on linux", "the job exited 1"));
+
+    // 2. main's ruling clears the test step; the four steps the chain skipped
+    // are missing, each saying where the chain stopped.
+    const r2 = try check(ar, g.git(), opts, try flakyAndEvidence(ar, ruling, &.{}), held5, .{ .hot = "src/dom/**\twhy\n" });
+    try testing.expect(reportHas(&r2, "OK zig build test on linux", ""));
+    try testing.expect(reportHas(&r2, "OK   FLAKY tests-devtools " ++ flaky_name[0..40], "[ruling lane1-5]"));
+    try testing.expect(reportHas(&r2, "MISSING zig build test-browser on linux", "the job never ran it: the chain stopped after the `test` step"));
+    try testing.expect(reportHas(&r2, "MISSING zig build wpt-runner on linux", "the job never ran it"));
+    try testing.expect(reportHas(&r2, "MISSING test-verify (plain) on linux", "the job never ran it"));
+    try testing.expect(reportHas(&r2, "MISSING test-verify (-Dsanitize-thread) on linux", "the job never ran it"));
+    try testing.expect(!reportHas(&r2, "NOTE rulings.txt", "matched no finding"));
+    try testing.expectEqual(@as(u32, 4), r2.problems);
+
+    // 3. The skipped steps run in a job of their own: every gate counts.
+    const rest_cmd = "zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+    const rest_body = "Build Summary: 9/9 steps succeeded\nBuild Summary: 97/97 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+    const rest = [_]EvidenceFile{.{ .path = "gate-linux-rest.log", .text = remoteLog("tree " ++ sha_a ++ " clean", "linux", rest_cmd, rest_body, "0") }};
+    const r3 = try check(ar, g.git(), opts, try flakyAndEvidence(ar, ruling, &rest), held5, .{ .hot = "src/dom/**\twhy\n" });
+    printProblems(&r3);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK zig build test-browser on linux", "gate-linux-rest.log"));
 }
 
 // ---------------------------------------------------------------------------
