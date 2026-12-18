@@ -6798,7 +6798,7 @@ fn unloadDocumentTree(document: *runtime.Instance, integration: *IFrameIntegrati
     // recorded by destroyWindowDocuments, can still have made a document
     // unsalvageable: then nothing of it is kept).
     if (kept) |out| if (offer and runtime.SlabAllocator.generationOf(document) == generation and treeKept(documents.items)) {
-        if (keptPageOf(integration, documents.items)) |page| {
+        if (keptPageOf(integration, documents.items, &reasons)) |page| {
             out.* = page;
             return true;
         } else |_| {}
@@ -6925,6 +6925,15 @@ const NotRestoredReasonsStep = struct {
 
     fn deinit(self: *NotRestoredReasonsStep) void {
         if (self.builder) |*b| b.deinit();
+    }
+
+    /// `document`'s node in the tree `finish` kept (dom.bfcache.Builder
+    /// .nodeOf): where a reason the back/forward cache records for it later
+    /// goes (KeptFrame.reasons_node). Null with no tree, or for a document
+    /// whose node the page does not see.
+    fn nodeOf(self: *const NotRestoredReasonsStep, document: *const runtime.Instance) ?u32 {
+        const builder = if (self.builder) |*b| b else return null;
+        return builder.nodeOf(document);
     }
 };
 
@@ -9773,7 +9782,7 @@ const KeptRecord = struct {
     }
 };
 
-const kept_page_steps: dom_module.bfcache.PageSteps = .{ .evict = &evictKeptPage };
+const kept_page_steps: dom_module.bfcache.PageSteps = .{ .evict = &evictKeptPage, .record_reason = &recordKeptPageReason };
 
 /// The page `kept` - the navigable's active document a navigation's unload
 /// kept, its Window and its realm, `realm` - goes to the back/forward cache,
@@ -9821,7 +9830,16 @@ fn storeKeptPage(integration: *IFrameIntegration, kept_in: KeptDocument, realm: 
         .steps = &kept_page_steps,
         .frames = record.frames.items,
     };
-    if (state == null or !dom_module.bfcache.store(page)) evictKeptPage(&page);
+    if (state == null) return evictKeptPage(&page);
+    if (!dom_module.bfcache.store(page)) {
+        // Kept by its unload, then not cached after all (out of memory): it
+        // is destroyed as an evicted page is, and says so the same way -
+        // HTML "destroy a document and its descendants" step 1, "masked"
+        // (GitHub #592).
+        dom_module.bfcache.makeUnsalvageable(page.document, .masked);
+        recordKeptPageReason(&page, 0, .masked);
+        evictKeptPage(&page);
+    }
 }
 
 /// HTML "create and initialize a Document object" steps 5-7 when the
@@ -10007,7 +10025,7 @@ fn destroyKeptTree(integration: *IFrameIntegration, documents: []const dom_modul
 /// navigable's children list (parked: a navigable's children are its active
 /// document's, and the next document has none of these). Fails with no
 /// Window to keep the page with, or out of memory: nothing is parked then.
-fn keptPageOf(integration: *IFrameIntegration, documents: []const dom_module.navigables.DocumentEntry) error{ NoWindow, OutOfMemory }!KeptDocument {
+fn keptPageOf(integration: *IFrameIntegration, documents: []const dom_module.navigables.DocumentEntry, reasons: *const NotRestoredReasonsStep) error{ NoWindow, OutOfMemory }!KeptDocument {
     const allocator = integration.allocator;
     const bc = integration.browsing_context orelse return error.NoWindow;
     const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return error.NoWindow));
@@ -10032,6 +10050,9 @@ fn keptPageOf(integration: *IFrameIntegration, documents: []const dom_module.nav
             .window = frame_window,
             .window_generation = runtime.SlabAllocator.generationOf(frame_window),
             .realm = frame_window.ctx,
+            // Its node in the not restored reasons the unload just built, for
+            // a reason the cache records about it later (GitHub #592).
+            .reasons_node = reasons.nodeOf(entry.document),
         });
     }
     try page.parked.appendSlice(allocator, bc.children.items);
@@ -10091,6 +10112,23 @@ fn evictKeptPage(page: *const dom_module.bfcache.KeptPage) void {
         document_lifecycle.destroy(page.document);
     }
     endLeftRealm(integration, page.realm);
+}
+
+/// dom.bfcache.PageSteps.record_reason: the cache decided `page` will not be
+/// restored, for `reason` (GitHub #592, [ruling nrr1-1]). The reason joins
+/// the not restored reasons of the page's own session history entry's
+/// document state - on the node `node` names, or "masked" on the root for
+/// null (JointHistory.addNotRestoredReason, whose comment states the
+/// deviation from HTML "destroy a document and its descendants" step 1.3) -
+/// so the document a traversal loads for that entry reports it. A page
+/// whose traversable is no longer this integration's (it is closing) has no
+/// entry to come back to.
+fn recordKeptPageReason(page: *const dom_module.bfcache.KeptPage, node: ?u32, reason: dom_module.bfcache.Reason) void {
+    const record: *KeptRecord = @ptrCast(@alignCast(page.data));
+    const bc = record.integration.browsing_context orelse return;
+    if (@as(*anyopaque, @ptrCast(bc)) != page.traversable) return;
+    const history = bc.joint_history orelse return;
+    history.addNotRestoredReason(page.document_state, node, reason);
 }
 
 /// The end of `realm`, a top-level realm the record no longer shows - a page
