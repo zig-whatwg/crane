@@ -121,6 +121,31 @@ pub const RealmSteps = runtime.RealmSteps;
 ///   muted threw; the engine cleared the exception and nothing is pending -
 ///   the host throws a "NetworkError" DOMException (HTML "run a classic
 ///   script" step 8.2; runClassicScriptRethrowingErrors).
+/// - `ScriptAborted`: the host aborted the script the operation ran - HTML
+///   8.1.4.5 "abort a running script", asked through `abortRunningScript`,
+///   `abortInterruptedScript` or `killAgent`, or by the agent's memory limit
+///   [memory_limit] - or the agent is killed and runs no script again, so
+///   the operation ran none ("every later entry into the agent's script
+///   fails as an aborted one does", `killAgent`). Nothing script can catch
+///   was thrown, nothing was reported, and nothing is to be: return without
+///   throwing or reporting anything, as for ExceptionPending, and treat it
+///   as the abort the host asked for, never as a failure (no warning). The
+///   script may have run in part; its caller does not run it again. An
+///   error of its own because the caller cannot ask afterwards: the engine
+///   withdraws the abort as the aborted call ends, before it returns (V8: a
+///   TryCatch at call depth zero clears the termination, and the interrupt's
+///   abort ends at the call's clean up). Gecko's design: CallSetup marks a
+///   call that failed with nothing pending NS_ERROR_UNCATCHABLE_EXCEPTION,
+///   apart from a thrown call's NS_ERROR_UNEXPECTED
+///   (dom/bindings/BindingUtils.cpp ErrorResult::NoteJSContextException,
+///   dom/bindings/CallbackObject.cpp CallSetup::~CallSetup; firefox
+///   2161b67e58b2). Blink's callers ask isolate->IsExecutionTerminating()
+///   inside the call's TryCatch (js_based_event_listener.cc
+///   JSBasedEventListener::Invoke; chromium 28518395e752), and WebKit's
+///   reportException returns for vm.isTerminationException(exception)
+///   (bindings/js/JSDOMExceptionHandling.cpp; WebKit dccd23c08a85): both
+///   ask the engine from inside the call, where a protocol caller is not.
+///   (GitHub #612.)
 pub const Error = error{
     OperationFailed,
     ExceptionReported,
@@ -130,6 +155,7 @@ pub const Error = error{
     DataCloneError,
     NotSupported,
     MutedScriptError,
+    ScriptAborted,
 };
 
 /// A value the caller owns: every operation whose result must be released
