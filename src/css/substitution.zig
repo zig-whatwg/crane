@@ -1020,6 +1020,17 @@ pub const Host = struct {
     base_appearance: ?*const fn (context: *anyopaque) Error!bool = null,
 };
 
+/// CSS Mixins 1 §3 "replace a dashed function" step 1: "dereferencing the
+/// dashed function's name as a tree-scoped reference".
+pub const FunctionLookup = struct {
+    context: *anyopaque,
+    /// The custom function named `name` (decoded) that a reference made in
+    /// tree scope `tree_scope` (opaque, Host.tree_scope) reaches, with its
+    /// body's declaration runs whose conditions hold now, in order (in
+    /// `allocator`); null when no such name exists.
+    find: *const fn (context: *anyopaque, allocator: Allocator, tree_scope: u64, name: []const u8) Allocator.Error!?@import("custom_functions.zig").Function,
+};
+
 /// One substitution: a declaration's value walked once, its functions
 /// replaced. Its allocations belong to `allocator` (an arena the caller
 /// frees).

@@ -347,3 +347,11 @@ pub fn serializeSyntax(definition: *const syntax.Definition, out: *std.ArrayList
         }
     }
 }
+
+/// What a call reads of the custom function it names. TODO(mix1 B2): the
+/// evaluation that reads it.
+pub const Function = struct {
+    definition: *const Definition,
+    tree_scope: u64 = 0,
+    body: []const *const @import("declarations.zig").DeclarationBlock,
+};

@@ -243,6 +243,10 @@ pub const Context = struct {
     /// matched-properties miss path. Null: every custom property is
     /// resolved here.
     custom_store: ?custom_store_cache.StoreCache.Use = null,
+    /// CSS Mixins 1 §3: the custom functions a <dashed-function> can call
+    /// (the style engine's tree-scoped lookup), borrowed for the call. Null:
+    /// none is defined, every call is the guaranteed-invalid value.
+    custom_functions: ?substitution.FunctionLookup = null,
 };
 
 /// What one cascade read beyond its matched declarations, its parent's
