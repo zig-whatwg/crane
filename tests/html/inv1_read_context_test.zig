@@ -480,3 +480,31 @@ test "ancestor oracle 1 of 2: changes on ancestors, each followed by a geometry 
 test "ancestor oracle 2 of 2: the same, from another seed" {
     try helpers.onFreshThread(oracle2);
 }
+
+/// The seed whose step 43 found GitHub #623 at main 9177faac7 (the card
+/// that took .active kept its serial, its .meta its stale outline-color
+/// under `:nth-last-child(2n of .active)`), replayed.
+fn oracleReplay623() !void {
+    try oracle(662139911);
+}
+
+test "ancestor oracle replay: the seed that found a stale style under :nth-last-child(of S)" {
+    try helpers.onFreshThread(oracleReplay623);
+}
+
+fn oracleLong() bool {
+    const value = std.testing.environ.getPosix("CRANE_ORACLE_LONG") orelse return false;
+    return std.mem.eql(u8, value, "1");
+}
+
+/// Forty more seeds, run on request (CRANE_ORACLE_LONG=1): a stale style this
+/// deep in the relations may have neighbours.
+fn oracleLongRun() !void {
+    var n: u64 = 0;
+    while (n < 40) : (n += 1) try oracle(std.testing.random_seed +% (n + 2) *% 0x9e3779b97f4a7c15);
+}
+
+test "ancestor oracle, long (CRANE_ORACLE_LONG=1): forty more seeds" {
+    if (!oracleLong()) return error.SkipZigTest;
+    try helpers.onFreshThread(oracleLongRun);
+}
