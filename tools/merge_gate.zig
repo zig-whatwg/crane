@@ -229,6 +229,22 @@
 //! for its tree (clk574's pair, waived by [ruling clk574-12]); its rows are
 //! checked as the instruction side's are.
 //!
+//! Rows main added after a pair (lane mgtool3, GitHub #619, [ruling
+//! mgtool3-1]): each group is held to tests/perf/suite.json at its own tip,
+//! the state it was drawn from (`groupNeed`). A row the diff needs that the
+//! suite there did not have - main added it after the pair - is required
+//! only when a row-map line of the lane's own diff names it by a glob; a
+//! WIDE line (`*`) and the baseline name no row in particular, and the rows
+//! not required are listed in a NOTE. A whole-suite window measured the
+//! suite at its own tip (`measuredRows`). A row the lane's line does name
+//! is measured by a window over only the rows the older pair's tip lacked:
+//! at a later tip that has it as an ancestor, such a window joins the older
+//! group instead of deciding as the newest (`joinTarget`), so the lane never
+//! re-runs the whole suite for it; a later window that measures a row the
+//! older tip already had joins nothing. With the suite at a pair's tip
+//! unreadable, every row is required, as before. seq1 re-ran its whole
+//! suite for mdperf1's four dump rows ([ruling seq1-12]).
+//!
 //! The A/B's list (lane abfast1, [rulings abfast1-3, -4]; the user's
 //! decision of 2026-12-09, "go 1+2"): the A/B map
 //! (tools/merge_gate_ab_dirs.txt, read at the merge base through
@@ -6166,8 +6182,6 @@ fn runDirs(arena: Allocator, runs: []const CostRun) ![]const u8 {
 /// cannot be read or a window names no workloads (a whole-suite window is
 /// never a join: it is a pair of its own).
 fn joinTarget(arena: Allocator, git: Git, older: []const u8, runs: []const CostRun) !union(enum) { joins, shares: []const u8, not } {
-    // mgtool3 red: no join yet.
-    if (true) return .not;
     const then = (try suiteWorkloadsAt(arena, git, older)) orelse return .not;
     for (runs) |r| {
         if (r.only.len == 0) return .not;
@@ -6214,8 +6228,6 @@ fn laneNamesRow(need: CostNeed, w: []const u8) bool {
 /// NOTE. When the suite at the group's tip cannot be read, every row is
 /// required, as before.
 fn groupNeed(arena: Allocator, git: Git, need: CostNeed, g: CostGroup, what: []const u8, report: *Report) ![]const []const u8 {
-    // mgtool3 red: every row required, as before.
-    if (true) return need.workloads;
     const then = (try suiteWorkloadsAt(arena, git, g.tip)) orelse return need.workloads;
     var required: std.ArrayList([]const u8) = .empty;
     var later: std.ArrayList([]const u8) = .empty;
@@ -6234,8 +6246,6 @@ const Measured = union(enum) { all, rows: []const []const u8, unknown };
 
 fn measuredRows(arena: Allocator, git: Git, run: CostRun) !Measured {
     if (run.only.len > 0) return if (run.workloads) |w| .{ .rows = w } else .unknown;
-    // mgtool3 red: a whole-suite window measured every workload, as before.
-    if (true) return .all;
     const tip = (try git.resolve(arena, run.tip)) orelse return .all;
     return if (try suiteWorkloadsAt(arena, git, tip)) |w| .{ .rows = w } else .all;
 }
