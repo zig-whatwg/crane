@@ -263,3 +263,21 @@ test "em in a typed value follows the property the function is called in" {
     try expectResolved(child, .border_left_width, "40px");
     try expectCustom(child, "--d", "40px");
 }
+
+test "if()'s style() query on a name a caller's frame holds uses that frame's parameter type" {
+    var fixture: Fixture = .{};
+    defer fixture.deinit();
+    // function-parameter-types.tentative.html "A parameter retains its type
+    // (parent stack frame)" and "A parameter type acts as a local
+    // registration (parent stack frame)".
+    try fixture.add("--f()", &.{"result: if(style(--c: red): PASS; else: FAIL)"});
+    try fixture.add("--g(--c <color>)", &.{"result: --f()"});
+    try fixture.add("--h()", &.{"result: if(style(--c: blue): PASS; else: FAIL)"});
+    try fixture.add("--k(--c <color>)", &.{"--c: #00f; result: --h()"});
+    try fixture.add("--local(--c <color>)", &.{"result: if(style(--c: red): PASS; else: FAIL)"});
+    const style = try fixture.style(null, "--a: --g(#f00); --b: --k(#f00); --c2: --local(#f00)");
+    defer style.destroy();
+    try expectCustom(style, "--a", "PASS");
+    try expectCustom(style, "--b", "PASS");
+    try expectCustom(style, "--c2", "PASS");
+}
