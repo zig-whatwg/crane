@@ -511,11 +511,8 @@ pub const WholeBody = struct {
     }
 
     fn streaming(self: *const WholeBody) ?Streaming {
-        // RED (the state before [ruling orb1-17]): the streaming parse
-        // unhooked - step 15 waits for the whole body. Reverted by the next
-        // commit.
-        _ = self;
-        return null;
+        const p = self.parser orelse return null;
+        return p.steps.streaming;
     }
 
     fn settle(self: *WholeBody, allowed: bool) bool {
