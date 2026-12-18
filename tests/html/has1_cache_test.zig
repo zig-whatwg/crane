@@ -446,8 +446,10 @@ fn readerScopeWalksOnce() !void {
         try testing.expectEqual(@as(usize, 1), during.evaluations);
         try testing.expect(during.hits >= 99);
         try page.run(
-            \\const hidden = span.classList.contains('flag');
-            \\if (text.includes('Headline 42') === hidden) throw new Error('innerText with the flag ' + hidden + ': ' + text.slice(0, 80));
+            \\{
+            \\  const hidden = span.classList.contains('flag');
+            \\  if (text.includes('Headline 42') === hidden) throw new Error('innerText with the flag ' + hidden + ': ' + text.slice(0, 80));
+            \\}
         );
     }
 }
