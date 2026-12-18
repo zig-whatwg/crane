@@ -11,8 +11,9 @@
 
 **Fix**:
 1. Look up the removed child's box by its id (`tree.of(child)`), never through the source.
-2. Detach the box only when its level parent is the reported parent's box. Otherwise generate the parent's level again, which frees whatever the child left there.
+2. Have the pass record every box it generates (`Builder.made`). A box that is not in that set is the one the child had at the last layout, so it is in the level the child left, past any display: contents parent, and it goes. A box made in this pass came from the source as it is now, so leave it, and generate the level the child left again, which frees whatever the child had there. When that level is unknown (a second search found this: the parent had no box, and by the read it made none), lay out the whole document.
 3. A child with no box that is alive and a Text node made none. A boxless element alive with no boxed descendant made none. A child freed with no box of its own is unknown, so read the report as a change of the parent's children.
-4. The same rule applies on insertion. A box the child already has in its flat parent's level was made from the current source, so leave it. A box anywhere else is stale.
+4. Insertion follows the same rule. A box the child already has in its flat parent's level was made from the current source, so leave it. A box anywhere else is stale.
+5. Run a long fuzz search (thousands of rounds) before calling it done. Each of the two cases above turned up in a different search, and each seed is now a replay.
 
 **Takeaway**: **A lazy report is read against the source as it is now, not as it was when the change happened: find a removed node's boxes by the id you kept, and act on them only where the removal happened.**
