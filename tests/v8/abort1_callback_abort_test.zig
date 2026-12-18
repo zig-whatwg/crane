@@ -27,7 +27,8 @@
 //!   Isolate::ThrowException replaces it), so the calling script's `catch`
 //!   never runs - as Blink's V8ThrowException::ThrowException and WebKit's
 //!   VM::throwException never throw over a termination;
-//! - an aborted classic script is not reported as if it threw
+//! - an aborted classic script is not reported as if it threw, nor is an
+//!   aborted module script's evaluation a rejection for the host to report
 //!   ([ruling abort1-3]).
 
 const std = @import("std");
@@ -41,7 +42,7 @@ const page_url = "https://example.test/abort1.html";
 
 /// The script that aborts the agent's running script - itself - and then
 /// spins until the termination reaches it.
-const aborts = "abortAgent(); for (;;) {}";
+const abort_then_spin = "abortAgent(); for (;;) {}";
 
 const Reports = struct {
     count: usize = 0,
@@ -177,7 +178,7 @@ test "abort1: a callback the host's abort ends answers ScriptAborted from every 
     var reports: Reports = .{};
 
     // invokeCallbackFunction, under "rethrow" and "report".
-    const spins = try page.function("(() => { " ++ aborts ++ " })");
+    const spins = try page.function("(() => { " ++ abort_then_spin ++ " })");
     defer spins.release();
     try testing.expectError(error.ScriptAborted, protocol.invokeCallbackFunction(page.realm, "", &spins, .undefined, &.{}, .rethrow));
     try page.afterAbort("invoke rethrow");
@@ -186,19 +187,19 @@ test "abort1: a callback the host's abort ends answers ScriptAborted from every 
     try page.afterAbort("invoke report");
 
     // callUserObjectOperation: the operation's call, and its Get (step 10.1).
-    const listener = try page.object("({ handleEvent() { " ++ aborts ++ " } })");
+    const listener = try page.object("({ handleEvent() { " ++ abort_then_spin ++ " } })");
     defer listener.release();
     try testing.expectError(error.ScriptAborted, protocol.callUserObjectOperation(page.realm, "", &listener, "handleEvent", .undefined, &.{}, .{ .report = reports.reporter() }));
     try testing.expectEqual(@as(usize, 0), reports.count);
     try page.afterAbort("operation");
-    const getter = try page.object("({ get handleEvent() { " ++ aborts ++ " } })");
+    const getter = try page.object("({ get handleEvent() { " ++ abort_then_spin ++ " } })");
     defer getter.release();
     try testing.expectError(error.ScriptAborted, protocol.callUserObjectOperation(page.realm, "", &getter, "handleEvent", .undefined, &.{}, .{ .report = reports.reporter() }));
     try testing.expectEqual(@as(usize, 0), reports.count);
     try page.afterAbort("operation get");
 
     // constructCallbackFunction.
-    const constructor = try page.function("(class { constructor() { " ++ aborts ++ " } })");
+    const constructor = try page.function("(class { constructor() { " ++ abort_then_spin ++ " } })");
     defer constructor.release();
     try testing.expectError(error.ScriptAborted, protocol.constructCallbackFunction(page.realm, "", &constructor, &.{}));
     try page.afterAbort("construct");
@@ -207,7 +208,7 @@ test "abort1: a callback the host's abort ends answers ScriptAborted from every 
     // (invoke step 13 reads the dictionary's member through its getter).
     try testing.expectError(error.ScriptAborted, protocol.invokeCallbackFunctionAs(void, .{}, page.realm, &spins, .undefined, .{}, .{ .report = reports.reporter() }, a));
     try page.afterAbort("invoke typed");
-    const converted = try page.function("(() => ({ get offset() { " ++ aborts ++ " } }))");
+    const converted = try page.function("(() => ({ get offset() { " ++ abort_then_spin ++ " } }))");
     defer converted.release();
     try testing.expectError(error.ScriptAborted, protocol.invokeCallbackFunctionAs(Returned, .{}, page.realm, &converted, .undefined, .{}, .{ .report = reports.reporter() }, a));
     try testing.expectEqual(@as(usize, 0), reports.count);
@@ -338,10 +339,10 @@ test "abort1: an aborted classic script is not reported as if it threw - it ends
     defer page.close();
 
     var reports: Reports = .{};
-    try testing.expectError(error.ScriptAborted, protocol.runClassicScript(page.realm, .{ .utf8 = aborts }, page_url, null, reports.reporter()));
+    try testing.expectError(error.ScriptAborted, protocol.runClassicScript(page.realm, .{ .utf8 = abort_then_spin }, page_url, null, reports.reporter()));
     try testing.expectEqual(@as(usize, 0), reports.count);
     try page.afterAbort("run");
-    try testing.expectError(error.ScriptAborted, protocol.evaluateClassicScript(page.realm, .{ .utf8 = aborts }, page_url, null, reports.reporter()));
+    try testing.expectError(error.ScriptAborted, protocol.evaluateClassicScript(page.realm, .{ .utf8 = abort_then_spin }, page_url, null, reports.reporter()));
     try testing.expectEqual(@as(usize, 0), reports.count);
     try page.afterAbort("evaluate");
 
@@ -349,4 +350,65 @@ test "abort1: an aborted classic script is not reported as if it threw - it ends
     try testing.expectError(error.ExceptionReported, protocol.runClassicScript(page.realm, .{ .utf8 = "throw new Error('thrown')" }, page_url, null, reports.reporter()));
     try testing.expectEqual(@as(usize, 1), reports.count);
     try page.expectRuns("'after ' + (6 * 7)", "after 42");
+}
+
+const NoImports = struct {
+    fn resolve(_: ?*anyopaque, _: *protocol.ModuleRecord, _: protocol.ModuleRequest) ?*protocol.ModuleRecord {
+        return null;
+    }
+};
+
+/// `source` parsed and linked as a module script of the page. OWNED
+/// (releaseModuleRecord).
+fn linkedModule(page: Page, source: []const u8) !*protocol.ModuleRecord {
+    const record = switch (try protocol.parseModule(page.realm, source, .{}, "https://example.test/abort1.mjs", null)) {
+        .record => |r| r,
+        .parse_error => |e| {
+            e.release();
+            return error.DidNotParse;
+        },
+    };
+    errdefer protocol.releaseModuleRecord(record);
+    try testing.expect(try protocol.linkModule(page.realm, record, NoImports.resolve, null) == null);
+    return record;
+}
+
+test "abort1: an aborted module script is not reported - its evaluation ends ScriptAborted, never rejected; a module that throws is still rejected for the host to report" {
+    var aborts: Aborts = .{};
+    const page = try Page.open(&aborts);
+    defer page.close();
+
+    // HTML "run a module script" step 8 reports a rejected evaluation: an
+    // aborted one must not be one.
+    const aborted = try linkedModule(page, abort_then_spin);
+    defer protocol.releaseModuleRecord(aborted);
+    var scope = try protocol.prepareToRunScript(page.realm);
+    const evaluation = protocol.evaluateModule(page.realm, aborted);
+    protocol.cleanUpAfterRunningScript(scope);
+    if (evaluation) |result| switch (result) {
+        .completed => return error.AbortedModuleCompleted,
+        .rejected => |reason| {
+            reason.release();
+            return error.AbortedModuleRejected;
+        },
+        .pending => |promise| {
+            promise.release();
+            return error.AbortedModulePending;
+        },
+    } else |err| try testing.expectEqual(error.ScriptAborted, err);
+    try page.afterAbort("module");
+
+    const throws = try linkedModule(page, "throw new Error('thrown');");
+    defer protocol.releaseModuleRecord(throws);
+    scope = try protocol.prepareToRunScript(page.realm);
+    const thrown = try protocol.evaluateModule(page.realm, throws);
+    protocol.cleanUpAfterRunningScript(scope);
+    switch (thrown) {
+        .rejected => |reason| reason.release(),
+        .completed => return error.ThrowingModuleCompleted,
+        .pending => |promise| {
+            promise.release();
+            return error.ThrowingModulePending;
+        },
+    }
 }
