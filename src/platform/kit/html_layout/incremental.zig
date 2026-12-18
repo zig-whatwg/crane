@@ -338,18 +338,61 @@ const Pass = struct {
             // and what the child had in the level it left is unknown - that
             // level is generated again. Past a parent with no box, which
             // level that was is unknown too.
-            if (self.tree.of(parent) == null) return error.Whole;
-            return self.childrenChanged(parent);
+            return self.parentLevel(parent);
         }
         switch (self.reader.kind(child)) {
             // A Text node with no box made none.
             .text => return,
-            // An element with none: display: none, or display: contents with
-            // boxes for its children in its parent's level.
-            .element => if (try self.boxesUnder(child)) return self.childrenChanged(parent),
+            // An element with none: display: none (nothing under it has a
+            // box), or display: contents - its children's boxes are in the
+            // level of its nearest boxed ancestor when it was laid out, which
+            // a box under it names (its parent may have moved since).
+            .element => switch (try self.boxUnder(child)) {
+                .none => return,
+                .found => |boxed| {
+                    const level = self.levelParent(boxed);
+                    if (level == none) return error.Whole;
+                    return self.regenerateLevel(level, none, true);
+                },
+                .unknown => return self.parentLevel(parent),
+            },
             // Gone (freed since): what it made is unknown.
-            else => return self.childrenChanged(parent),
+            else => return self.parentLevel(parent),
         }
+    }
+
+    /// What a removed child with no box of its own left is unknown: its
+    /// parent's level is generated again - the whole document when its
+    /// parent has no box either (where the child's boxes were is unknown).
+    fn parentLevel(self: *Pass, parent: LayoutNode) Error!void {
+        if (parent.id == self.document.id) return error.Whole;
+        const level = self.tree.of(parent) orelse return error.Whole;
+        if (self.tree.get(level).node_kind == .text) return;
+        return self.regenerateLevel(level, none, true);
+    }
+
+    const Under = union(enum) { none, found: Index, unknown };
+
+    /// A box of a node under `node` (which has none): its ids alone are
+    /// read, no style, and past a bound the answer is unknown (as
+    /// `boxesUnder`).
+    fn boxUnder(self: *Pass, node: LayoutNode) Error!Under {
+        var budget: usize = 256;
+        return self.boxUnderBounded(node, &budget, 0);
+    }
+
+    fn boxUnderBounded(self: *Pass, node: LayoutNode, budget: *usize, depth: usize) Error!Under {
+        if (depth > 8) return .unknown;
+        for (try self.reader.children(node)) |child| {
+            if (budget.* == 0) return .unknown;
+            budget.* -= 1;
+            if (self.tree.of(child)) |boxed| return .{ .found = boxed };
+            if (self.reader.kind(child) == .element) switch (try self.boxUnderBounded(child, budget, depth + 1)) {
+                .none => {},
+                else => |answer| return answer,
+            };
+        }
+        return .none;
     }
 
     /// Take box `index` out of its level, its subtree freed - or generate
