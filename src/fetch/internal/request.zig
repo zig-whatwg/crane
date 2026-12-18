@@ -580,6 +580,13 @@ pub const InternalRequest = struct {
     /// clones and redirects; false for a request with no client.
     client_has_cross_site_ancestor: bool = false,
 
+    /// Not a spec field (GitHub #560, [ruling net10-3]): the request's
+    /// client was handling user input when it was populated
+    /// (RequestClient.handling_user_input), so its transfer may take one of
+    /// its destination's spare connections, Firefox's urgent start
+    /// (http_fetch.zig `urgentStart`). Kept across clones and redirects.
+    urgent_start: bool = false,
+
     /// The client is a local document - a file: document, or a srcdoc one
     /// inside it - which may load local files: scheme fetch "file" serves a
     /// file: URL to it, and to a request with no client, and to nothing else

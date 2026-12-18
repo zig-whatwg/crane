@@ -73,6 +73,11 @@ pub const RequestClient = struct {
     /// "determine the same-site mode" step 4 reads. False for a global that
     /// keeps no key.
     has_cross_site_ancestor: bool = false,
+    /// The settings object's global is a Window dispatching a trusted
+    /// user-input event (dom.user_activation_state; GitHub #560): its
+    /// requests take the urgent connection class (`InternalRequest.
+    /// urgent_start`). False for any other global.
+    handling_user_input: bool = false,
     /// Where the settings object's global hears of CSP violations its
     /// requests cause (CSP §5.5). BORROWED: the request keeps it while its
     /// client is there. Null for a global that reports none.
