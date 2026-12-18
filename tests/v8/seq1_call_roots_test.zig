@@ -178,6 +178,44 @@ test "a sequence member's platform object elements keep their wrappers through a
     , "kept");
 }
 
+// The predicate that decides which converted values the call keeps a root
+// for (conversions.mayHoldPlatformObject, holdsPlatformObject): a platform
+// object, and anything that is one through a nullable, an optional or a union
+// arm. Its default - every other type - is "nothing to keep": a dictionary's
+// members, a sequence's elements and a record's values are each kept as they
+// convert, and no other type holds an instance. Pinned so that a new wrapper
+// type that does hold one is added here, not missed.
+test "the call keeps roots for platform objects, through nullables, optionals and union arms, and for nothing else" {
+    const conversions = v8.conversions;
+    const webidl = @import("webidl");
+    const Instance = runtime.Instance;
+    const Union = union(enum) { instance: *Instance, text: []const u8, nothing: void };
+    const Dictionary = struct {
+        pub const webidl_dictionary = true;
+        member: ?*Instance = null,
+    };
+    try testing.expect(conversions.mayHoldPlatformObject(*Instance));
+    try testing.expect(conversions.mayHoldPlatformObject(?*Instance));
+    try testing.expect(conversions.mayHoldPlatformObject(webidl.Opt(?*Instance)));
+    try testing.expect(conversions.mayHoldPlatformObject(Union));
+    try testing.expect(conversions.mayHoldPlatformObject(?Union));
+    // The default.
+    try testing.expect(!conversions.mayHoldPlatformObject(u32));
+    try testing.expect(!conversions.mayHoldPlatformObject(runtime.DOMString));
+    try testing.expect(!conversions.mayHoldPlatformObject([]const *Instance));
+    try testing.expect(!conversions.mayHoldPlatformObject(Dictionary));
+    try testing.expect(!conversions.mayHoldPlatformObject(union(enum) { text: []const u8, number: f64 }));
+    // And at run time, by the value: present, absent, the other arm.
+    var instance: Instance = undefined;
+    try testing.expect(conversions.holdsPlatformObject(?*Instance, &instance));
+    try testing.expect(!conversions.holdsPlatformObject(?*Instance, null));
+    try testing.expect(conversions.holdsPlatformObject(webidl.Opt(?*Instance), .passed(&instance)));
+    try testing.expect(!conversions.holdsPlatformObject(webidl.Opt(?*Instance), .notPassed()));
+    try testing.expect(conversions.holdsPlatformObject(Union, .{ .instance = &instance }));
+    try testing.expect(!conversions.holdsPlatformObject(Union, .{ .text = "x" }));
+    try testing.expect(!conversions.holdsPlatformObject(Union, .nothing));
+}
+
 // The roots go with their call: whether it returns, throws or makes calls of
 // its own, nothing it kept outlives it. 512 rounds that each left one root
 // would leave its handle and its target's weak one - over 16 KB.
