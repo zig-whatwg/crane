@@ -380,7 +380,7 @@ fn getLiveLength(internal: *InternalState) u32 {
         .elements_by_name => {
             if (!prepareCache(internal)) return 0;
             const named = internal.named orelse return 0;
-            var walk = NameWalk.init(root, named.name) orelse return 0;
+            var walk = NameWalk.init(root, named.name);
             return named.items.count(&internal.cache, internal.allocator, &walk);
         },
         .named_controls => {
@@ -440,7 +440,7 @@ fn getLiveItem(internal: *InternalState, index: u32) ?*runtime.Instance {
         .elements_by_name => {
             if (!prepareCache(internal)) return null;
             const named = internal.named orelse return null;
-            var walk = NameWalk.init(root, named.name) orelse return null;
+            var walk = NameWalk.init(root, named.name);
             return named.items.item(&internal.cache, &walk, index);
         },
         .named_controls => {
@@ -534,19 +534,36 @@ const ChildrenWalk = struct {
 /// element - 44% of getElementsByName's reads in getAttributeNS alone
 /// (GitHub #552's profile).
 const NameWalk = struct {
-    root: *dom.NodeBase,
+    root_instance: *runtime.Instance,
     name: []const u8,
-    scope: *runtime.BrowserScope,
+    /// The root's tree node and its Browser's tables, filled on the walk's
+    /// first step (`prepare`): a list whose kept items answer the read never
+    /// walks, and pays for neither (lane gebn1, GitHub #595: two NodeBase
+    /// lookups and a scope read on every `.length` and `[i]` of a counted
+    /// list). The per-node loop reads them from here, as it did when they
+    /// were filled up front.
+    root: *dom.NodeBase = undefined,
+    scope: *runtime.BrowserScope = undefined,
+    prepared: bool = false,
 
-    fn init(root: *runtime.Instance, name: []const u8) ?NameWalk {
-        const base = dom.instance_bridge.getNodeBase(@ptrCast(root)) orelse return null;
-        return .{ .root = base, .name = name, .scope = runtime.BrowserScope.ofInstance(root) };
+    fn init(root: *runtime.Instance, name: []const u8) NameWalk {
+        return .{ .root_instance = root, .name = name };
+    }
+
+    fn prepare(self: *@This()) bool {
+        if (self.prepared) return true;
+        self.root = dom.instance_bridge.getNodeBase(@ptrCast(self.root_instance)) orelse return false;
+        self.scope = runtime.BrowserScope.ofInstance(self.root_instance);
+        self.prepared = true;
+        return true;
     }
 
     pub fn first(self: *@This()) ?*runtime.Instance {
+        if (!self.prepare()) return null;
         return self.seek(self.root.firstChild());
     }
     pub fn next(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
+        if (!self.prepare()) return null;
         const base = dom.instance_bridge.getNodeBase(@ptrCast(node)) orelse return null;
         return self.seek(self.following(base));
     }
