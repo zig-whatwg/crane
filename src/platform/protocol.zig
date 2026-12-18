@@ -2108,8 +2108,8 @@ pub inline fn cssEnvironmentRevision(browser: *BrowserPlatform, tab: TabId) u64 
 /// (`invalidateLayout`; GitHub #547). A renderer that keeps a box tree marks
 /// what the report reaches; one that does not lays out again.
 pub const InvalidationReason = enum(u8) {
-    /// The node's flat-tree children changed: one inserted, removed or
-    /// moved, a slot's assignment, a shadow root attached.
+    /// The node's flat-tree children changed: one moved, a slot's
+    /// assignment, a shadow root attached, an adoption.
     tree,
     /// The element's computed style, or its pseudo-elements', may have
     /// changed (a style invalidation reached it, or a dynamic state of its
@@ -2125,6 +2125,15 @@ pub const InvalidationReason = enum(u8) {
     /// read: read each child's style again (a child whose own style did not
     /// change keeps it).
     inherited,
+    /// `child` was inserted into the node (DOM insert; GitHub #584). A
+    /// renderer may read it as `.tree` on the node.
+    inserted,
+    /// `child` was removed from the node (DOM remove). A renderer may read
+    /// it as `.tree` on the node. Reports are read lazily: by the read,
+    /// `child` may be freed and its id name nothing (LayoutNode's
+    /// generation), so a renderer that keeps boxes finds the removed node's
+    /// by the id it kept, never through the source.
+    removed,
 };
 
 /// The node's box metrics; null: no layout box (offsetWidth 0, offsetParent
@@ -2179,10 +2188,13 @@ pub inline fn viewport(browser: *BrowserPlatform, tab: TabId) Viewport {
     return impl.viewport(browser, tab);
 }
 
-/// Crane reports a change; the implementation lays out lazily.
-pub inline fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: InvalidationReason) void {
+/// Crane reports a change; the implementation lays out lazily. `child`:
+/// for `.inserted` and `.removed`, the node inserted into or removed from
+/// `node`, `.none` when it makes no box (neither an element nor a Text
+/// node); `.none` for every other reason.
+pub inline fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: InvalidationReason, child: LayoutNode) void {
     comptime gate(.layout, "invalidateLayout");
-    return impl.invalidateLayout(browser, document, node, reason);
+    return impl.invalidateLayout(browser, document, node, reason, child);
 }
 
 /// Before a layout-dependent query that must be current.
