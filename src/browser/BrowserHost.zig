@@ -112,6 +112,20 @@ pub const BrowserHost = struct {
         read: *const fn (tid: u64) ?TestThreadState,
         quiet_ms: u64,
         limit_ms: u64,
+        /// Told of each call that gave up, and of each answered after more
+        /// than `quiet_ms` (a starvation census reads them; null: none).
+        note: ?*const fn (TestGiveUpNote) void = null,
+    };
+
+    /// What `TestGiveUp.note` hears.
+    pub const TestGiveUpNote = struct {
+        outcome: enum { answered_late, stopped, limit },
+        waited_ms: u64,
+        /// The longest stretch in which the thread was neither runnable nor
+        /// using CPU.
+        longest_quiet_ms: u64,
+        /// The thread's last reading.
+        state: ?TestThreadState,
     };
 
     pub const TestGaveUp = enum(u8) { no, stopped, limit };
@@ -956,12 +970,14 @@ pub const BrowserHost = struct {
             if (quiet_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
                 if (signal.isSet()) break;
                 self.test_gave_up.store(.stopped, .release);
+                if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
                 log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, quiet_ns / std.time.ns_per_ms, if (last) |l| l.cpu else null });
                 return false;
             }
             if (now - began >= give_up.limit_ms *| std.time.ns_per_ms) {
                 if (signal.isSet()) break;
                 self.test_gave_up.store(.limit, .release);
+                if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
                 log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
                 return false;
             }
@@ -969,9 +985,12 @@ pub const BrowserHost = struct {
         // An answer that came after more than one quiet limit: what the
         // thread's state kept going (the census that proves the give-up
         // reads these).
-        const waited_ns = platform.monotonicNow().ns - began;
+        const answered_at = platform.monotonicNow().ns;
+        const waited_ns = answered_at - began;
         if (waited_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
-            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ waited_ns / std.time.ns_per_ms, give_up.quiet_ms, longest_quiet_ns / std.time.ns_per_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+            const longest_ms = @max(longest_quiet_ns, answered_at - working_at) / std.time.ns_per_ms;
+            if (give_up.note) |note| note(.{ .outcome = .answered_late, .waited_ms = waited_ns / std.time.ns_per_ms, .longest_quiet_ms = longest_ms, .state = last });
+            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ waited_ns / std.time.ns_per_ms, give_up.quiet_ms, longest_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
         }
         return true;
     }
