@@ -55,7 +55,12 @@ pub fn call_gc(ctx: runtime.Context) anyerror!runtime.JSValue {
     const realm = engine.currentRealm() orelse ctx;
 
     // Step 2.1: implementation-defined steps to collect garbage - the whole
-    // heap of the realm's agent, which covers the entry realm.
+    // heap of the realm's agent, which covers the entry realm. This call is a
+    // binding entry, so what the collection finds dead is finalized at its
+    // own exit - the outermost one, from top-level script - or, called from
+    // script a binding's conversion ran, at that binding's: before script
+    // resumes either way, never under a binding that holds a converted
+    // object (engine.requestGarbageCollection; GitHub #505).
     engine.requestGarbageCollection(realm.agent orelse return TestUtilsError.NoAgent);
 
     // Steps 1, 2.2 and 3: p, resolved with undefined (Promise<undefined>).

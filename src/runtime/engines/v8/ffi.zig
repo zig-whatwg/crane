@@ -1199,6 +1199,13 @@ pub extern fn v8_Isolate_GetData(isolate: *Isolate, slot: c_int) ?*anyopaque;
 // Garbage collection (for WHATWG TestUtils Standard)
 // NOTE: Only for testing, not for production use
 pub extern fn v8_Isolate_RequestGarbageCollection(isolate: *Isolate) void;
+/// The collection v8_Isolate_RequestGarbageCollection makes, WITHOUT its
+/// drain: for a collection asked for while a DOM algorithm is on the agent's
+/// stack (engine.requestGarbageCollection), whose finalizers the agent's
+/// queue owes to the outermost binding exit (DeferredTeardown.
+/// oweRequestedCollection; `v8_Isolate_RunEveryQueuedFinalizer`). On the
+/// isolate's thread.
+pub extern fn v8_Isolate_RequestGarbageCollectionOwing(isolate: *Isolate) void;
 
 // Context management
 pub extern fn v8_Context_New(isolate: *Isolate) ?*Context;
@@ -1249,6 +1256,11 @@ pub const MemoryPressureLevel = enum(c_int) { none = 0, moderate = 1, critical =
 /// alive through the collection (v8_wrapper.cpp endConcurrentCompiles, GitHub
 /// #546).
 pub extern fn v8_Isolate_MemoryPressureNotification(isolate: *Isolate, level: MemoryPressureLevel) void;
+/// `v8_Isolate_MemoryPressureNotification` WITHOUT the drain after it: for a
+/// critical notice while a DOM algorithm is on the agent's stack, whose
+/// finalizers the agent's queue owes to the outermost binding exit
+/// (DeferredTeardown.oweRequestedCollection). On the isolate's thread.
+pub extern fn v8_Isolate_MemoryPressureNotificationOwing(isolate: *Isolate, level: MemoryPressureLevel) void;
 /// How many times a critical notice began to end `isolate`'s background
 /// compiles; it is counted before the wait. Any thread. A diagnostic for
 /// tests: one that holds a compile job lets it go once the count moves.
@@ -3285,6 +3297,17 @@ pub extern fn v8_Isolate_RunQueuedFinalizerSlice(isolate: *Isolate, skip: *u32) 
 /// queued finalizer runs, under the same two rules. False when they still
 /// wait.
 pub extern fn v8_Isolate_RunQueuedFinalizers(isolate: *Isolate) bool;
+
+/// The agent's queue owes a WHOLE drain (DeferredTeardown.Owed.whole: a
+/// collection asked for inside a DOM algorithm found these dead) and a
+/// binding returned into script at DOM-algorithm depth zero: the depth-zero
+/// safe point (every record queued so far is cleared, as at
+/// `v8_Isolate_RunQueuedFinalizerSlice`), then EVERY queued finalizer and the
+/// node wrappers' releases - no slice, no pacing - under the slice's two
+/// rules: not beneath a running finalizer, not with the returning binding's
+/// exception pending. False when they still wait. On the isolate's thread,
+/// the isolate entered.
+pub extern fn v8_Isolate_RunEveryQueuedFinalizer(isolate: *Isolate) bool;
 
 /// A slice of the agent's queued finalizers between tasks: at most 5 ms
 /// (Chrome's IncrementalSweepTask). Whether it made progress. The event
