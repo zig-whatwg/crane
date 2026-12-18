@@ -729,6 +729,19 @@ pub fn bindWindowToGlobal(
     // and the realm's end tears it down through it.
     context_manager.setWindowForContext(context, window) catch return error.OperationFailed;
 
+    // What Window's cached accessors read (lane docfast1, GitHub #556):
+    // `window`, `self` and `frames` the global proxy, `document` undefined
+    // until the Window's document is set (windowDocumentChanged; a world
+    // realm's own wrapper of it once the world realm is made,
+    // `refreshCachedDocument`). Set before the accessors are installed below:
+    // V8 CHECKs that a cached accessor's private is there when it is read.
+    // The context was just made around its global proxy, so the proxy is
+    // attached to its global object; anything but `.set` fails the realm
+    // rather than leave an accessor with no private.
+    if (realm_global.setCachedWindowAttribute(context, realm_global.window_proxy_cache_key, @ptrCast(global)) != .set or
+        realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, null) != .set)
+        return error.OperationFailed;
+
     // The realm record - context, agent, global object: cross-realm errors,
     // the realm's intrinsics, and "the realm's global object" - made before
     // the global's cache entry, so that the realm answers for its Window
@@ -775,12 +788,169 @@ pub fn bindWindowToGlobal(
     // wrapped with the realm's anchor (Blink SetupWindowPrototypeChain 434-437).
     _ = window_properties.insertIntoPrototypeChain(isolate, context);
 
+    // A Window that has its document already - set before its global was
+    // bound, which windowDocumentChanged could not follow (the realm did not
+    // answer for its Window yet) - is read from here: its cached `document`
+    // points at it now. A Window with none reads undefined until
+    // Window.setDocument. The main world's only: a world realm's is pointed
+    // once the world realm is registered (protocol_worlds.makeWorldRealm),
+    // when its world can wrap it. Wrapping for the world here, before that,
+    // asked wrapperRealm for a world realm the world did not have yet, which
+    // made it again, and bound it again - a recursion without end (every
+    // isolated world's first realm crashed: tests/devtools, lane docfast1).
+    if (realm.getRealm() != null and @import("protocol_worlds.zig").worldOfContext(context) == engine.main_world)
+        _ = refreshCachedDocument(realm, window);
+
     // `self` and `frames`, like `window`, are own ACCESSORS of the global,
     // registered above (HTML 7.2.2: "[Replaceable] readonly attribute
     // WindowProxy self"; Chrome, Firefox and Safari expose a getter and a
     // setter - html/browsers/the-window-object/window-properties.https.html):
     // their getters answer the global this value (answerWindowGetter), so
     // `self === globalThis` still holds, and a detached frame's still answer.
+}
+
+/// engine.windowDocumentChanged: `window`'s associated Document changed
+/// (Window.setDocument). Each realm of the Window - its own, and each of its
+/// isolated worlds' - reads its `document` from its global (lane docfast1,
+/// GitHub #556: a cached accessor, as Blink's LocalWindowProxy::
+/// UpdateDocumentProperty keeps [CachedAccessor=kWindowDocument]): each is
+/// pointed at the Document's wrapper in that realm. A Window no engine realm
+/// is bound to (a test's own) has nothing to point.
+pub fn windowDocumentChanged(window: *engine.Instance) Error!void {
+    if (!isRealmWindow(window)) return;
+    // The Window's agent current for the calls: on a thread with a second
+    // agent the current isolate may be the other one ([ruling bfh1-4]) -
+    // Window.setDocument runs inside a host step, outside any entry.
+    const agent_entry = AgentEntry.of(window.ctx);
+    defer agent_entry.leave();
+    const main = window.ctx;
+    // A realm whose wrapper could not be made is marked: the next entry into
+    // it tries again (`refreshStaleDocument`), so the Window answers script
+    // with its document once memory is back.
+    var ok = refreshCachedDocument(main, window);
+    var worlds: [16]Context = undefined;
+    const count = @import("protocol_worlds.zig").worldRealmsOf(main, &worlds);
+    if (count > worlds.len) {
+        // More worlds than the buffer: a list of them all.
+        const all = window.ctx.allocator.alloc(Context, count) catch {
+            // None of them pointed: each is marked to try again.
+            for (worlds) |world_realm| markDocumentCacheStale(world_realm);
+            return error.OutOfMemory;
+        };
+        defer window.ctx.allocator.free(all);
+        const listed = @import("protocol_worlds.zig").worldRealmsOf(main, all);
+        for (all[0..@min(listed, all.len)]) |world_realm| {
+            if (!refreshCachedDocument(world_realm, window)) ok = false;
+        }
+    } else for (worlds[0..count]) |world_realm| {
+        if (!refreshCachedDocument(world_realm, window)) ok = false;
+    }
+    if (!ok) return error.OutOfMemory;
+}
+
+/// The wrapper cache of `realm`, an adapter realm's own; null for a realm
+/// that has none.
+fn wrapperCacheOf(realm: Context) ?*WrapperCache {
+    const storage = realm.getV8WrapperCacheStorage() orelse return null;
+    return @ptrCast(@alignCast(storage));
+}
+
+/// `realm`'s cached `document` could not be pointed: its agent's next entry
+/// into any of its realms tries again (`refreshStaleDocuments`).
+fn markDocumentCacheStale(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale != null) return;
+    const agent = realm.agent orelse return;
+    const record = protocol_agents.callbackRecordOf(@ptrCast(@alignCast(agent))) orelse return;
+    record.stale_document_caches += 1;
+    cache.document_cache_stale = &record.stale_document_caches;
+}
+
+fn clearDocumentCacheStale(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale) |count| count.* -|= 1;
+    cache.document_cache_stale = null;
+}
+
+/// realm_entry.enter, while `record`'s agent has a realm whose cached
+/// `document` is stale (AgentRecord.stale_document_caches above 0 - three
+/// loads on every entry otherwise): each such realm - a Window realm or a
+/// world realm of one - pointed at its Window's Document again, now that
+/// memory may be back. Any entry tries, not only one into the stale realm: a
+/// parent reads its frame's `w.document` in its own realm.
+pub fn refreshStaleDocuments(record: *protocol_agents.AgentRecord) void {
+    var it = record.window_realms.iterator();
+    while (it.next()) |kv| {
+        const main = kv.key_ptr.*;
+        refreshStaleDocument(main);
+        var worlds: [16]Context = undefined;
+        const count = @import("protocol_worlds.zig").worldRealmsOf(main, &worlds);
+        for (worlds[0..@min(count, worlds.len)]) |world_realm| refreshStaleDocument(world_realm);
+        if (record.stale_document_caches == 0) return;
+    }
+}
+
+/// `realm`'s stale cached `document`, if it is stale, pointed again: cleared
+/// first - an entry the refresh itself makes (a wrap) finds it clear - and
+/// marked again by a refresh that fails.
+fn refreshStaleDocument(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale == null) return;
+    clearDocumentCacheStale(realm);
+    const realm_record = realm.getRealm() orelse return;
+    if (!realm_record.isWindow()) return;
+    const global = realm_record.global_object orelse return;
+    const window: *engine.Instance = @ptrCast(@alignCast(global));
+    _ = refreshCachedDocument(realm, window);
+}
+
+/// Point `realm`'s cached `document` (realm_global.window_document_cache_key)
+/// at `window`'s associated Document's wrapper in `realm` - its own world's -
+/// or undefined while the Window has none. False when the wrapper could not
+/// be made: the realm reads the Document it read before until its next entry,
+/// which tries again (WrapperCache.document_cache_stale).
+///
+/// A realm whose global proxy a navigation handed on, or detached, has
+/// nothing to point: no path reaches its global object any more, which keeps
+/// the document it last read, and a write through the proxy would land on the
+/// next realm's global (realm_global.setCachedWindowAttribute). True, with no
+/// wrapper made and nothing left to try again.
+pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
+    const context: *ffi.Context = @ptrCast(@alignCast(realm.engine_ctx orelse return true));
+    if (!realm_global.globalIsAttached(context)) {
+        clearDocumentCacheStale(realm);
+        return true;
+    }
+    const isolate = ffi.v8_Isolate_GetCurrent() orelse return false;
+    const document = @import("interfaces").Window.get_document(window) catch null;
+    const wrapper: ?*ffi.Value = if (document) |doc|
+        (conversions.instanceToV8InWorld(isolate, doc, @import("protocol_worlds.zig").worldOfContext(context)) catch {
+            markDocumentCacheStale(realm);
+            return false;
+        })
+    else
+        null;
+    // An undefined the conversion made is ours. For a Document it is a wrap
+    // that failed some other way than OutOfMemory (an anchor or a record that
+    // could not be made - memory still, by another name; no wrapper cache
+    // for the realm yet): the cached value stays as it was and the realm is
+    // marked, so its agent's next entry tries again.
+    const made_undefined = if (wrapper) |w| ffi.v8_Value_IsUndefined(w) else false;
+    defer if (made_undefined) ffi.v8_Value_Dispose(wrapper.?);
+    if (made_undefined) {
+        markDocumentCacheStale(realm);
+        return false;
+    }
+    switch (realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, wrapper)) {
+        .set, .not_attached => {
+            clearDocumentCacheStale(realm);
+            return true;
+        },
+        .failed => {
+            markDocumentCacheStale(realm);
+            return false;
+        },
+    }
 }
 
 /// A Window realm whose end is under way: a stack, one node per `endRealm`

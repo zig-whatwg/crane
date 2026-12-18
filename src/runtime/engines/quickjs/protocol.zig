@@ -177,6 +177,12 @@ pub fn createWindowRealm(_: *const engine.WindowRealmOptions) Error!Context {
 }
 pub fn destroyWindowRealm(_: Context, _: engine.WindowRealmEnd) void {}
 pub fn detachWindowRealm(_: Context) void {}
+/// Nothing to point: this adapter keeps no Window attribute's value on the
+/// global (lane docfast1; the V8 adapter's cached accessors).
+pub fn windowDocumentChanged(_: *engine.Instance) Error!void {}
+/// Nothing to keep: this adapter holds no named property as an own property
+/// of a document's wrapper (lane docfast1; the V8 adapter's named shadows).
+pub fn documentNamedPropertyChanged(_: *engine.Instance, _: []const u8) Error!void {}
 /// TODO (once linked): honour `secure_context` - a realm made with false
 /// exposes no [SecureContext] interface object or member (WebIDL 3.3.13), as
 /// the V8 adapter's does (tests/v8/secure_context_exposure_test.zig).

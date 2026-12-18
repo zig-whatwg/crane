@@ -151,6 +151,8 @@ pub fn createWindowRealm(_: *const engine.WindowRealmOptions) Error!Context {
 }
 pub fn destroyWindowRealm(_: Context, _: engine.WindowRealmEnd) void {}
 pub fn detachWindowRealm(_: Context) void {}
+pub fn windowDocumentChanged(_: *engine.Instance) Error!void {}
+pub fn documentNamedPropertyChanged(_: *engine.Instance, _: []const u8) Error!void {}
 pub fn createWorkerRealm(_: *Agent, _: *const engine.WorkerRealmOptions) Error!engine.WorkerRealm {
     return error.NotSupported;
 }

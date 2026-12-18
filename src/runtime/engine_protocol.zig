@@ -1743,6 +1743,33 @@ pub inline fn detachWindowRealm(realm: Context) void {
     impl.detachWindowRealm(realm);
 }
 
+/// `window`'s associated Document changed (Window.setDocument): set at its
+/// realm's start, or the initial about:blank replaced by a navigation that
+/// reused the Window (HTML "create and initialize a Document object"). An
+/// engine that keeps the value Window's `document` attribute answers on its
+/// realm's global - V8 reads a cached accessor's value without its getter,
+/// as Blink's [CachedAccessor=kWindowDocument] and Gecko's [StoreInSlot] do
+/// (lane docfast1, GitHub #556) - points it at the new Document in each of
+/// the Window's realms: its own and its isolated worlds'. OutOfMemory: the
+/// Document's wrapper could not be made in one of them, which then reads the
+/// Document it read before.
+pub inline fn windowDocumentChanged(window: *Instance) Error!void {
+    return impl.windowDocumentChanged(window);
+}
+
+/// `name` became, or stopped being, one of `document`'s supported property
+/// names (HTML 3.1.7, the document's named elements). An engine that holds a
+/// named property shadowing one of the Document's built-ins
+/// ([LegacyOverrideBuiltIns] on a name its prototype chain has) as an own
+/// property of the document's wrappers - V8 does, as Blink does
+/// (LocalWindowProxy::NamedItemAdded and NamedItemRemoved), so that no read
+/// of a document runs a masking interceptor (lane docfast1, GitHub #559) -
+/// adds or removes it on each wrapper; for any other name, nothing.
+/// OutOfMemory: a wrapper's property could not be changed.
+pub inline fn documentNamedPropertyChanged(document: *Instance, property_name: []const u8) Error!void {
+    return impl.documentNamedPropertyChanged(document, property_name);
+}
+
 /// A worker's realm, in `agent`. OWNED: `destroyWorkerRealm`.
 pub inline fn createWorkerRealm(agent: *Agent, options: *const WorkerRealmOptions) Error!WorkerRealm {
     return impl.createWorkerRealm(agent, options);
