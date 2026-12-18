@@ -70,6 +70,7 @@ const body_pipe = @import("../internal/body_pipe.zig");
 const http_cache = @import("http_cache.zig");
 const HttpCache = http_cache.HttpCache;
 pub const InFlight = http_cache.InFlight;
+const WriteOutcome = http_cache.WriteOutcome;
 const stored_response = @import("stored_response.zig");
 const StoredResponse = stored_response.StoredResponse;
 const HeaderView = @import("header_view.zig").HeaderView;
@@ -105,6 +106,9 @@ pub const Transaction = struct {
     /// writer's reference to the record waiters wait on, settled when its
     /// response is stored or will not be - here, or by the body's `Writer`.
     in_flight: ?*InFlight = null,
+    /// How its write ended, as `afterNetwork` found it: told to the cache
+    /// when the write settles (`endWrite`; GitHub #583's `ReuseMemo`).
+    outcome: WriteOutcome = .unknown,
 
     pub const Method = enum { get, other_safe, unsafe };
 
@@ -219,6 +223,7 @@ pub const Transaction = struct {
         const stored = found.stored orelse {
             if (in_flight) |f| {
                 waiting = true;
+                f.noteWaiter();
                 return .{ .wait = f };
             }
             if (transaction.mode == .only_if_cached) return .network_error;
@@ -236,6 +241,7 @@ pub const Transaction = struct {
             if (in_flight) |f| {
                 stored.release();
                 waiting = true;
+                f.noteWaiter();
                 return .{ .wait = f };
             }
             if (transaction.mode == .only_if_cached) {
@@ -261,6 +267,7 @@ pub const Transaction = struct {
                 if (in_flight) |f| {
                     stored.release();
                     waiting = true;
+                    f.noteWaiter();
                     return .{ .wait = f };
                 }
                 transaction.stored = stored;
@@ -320,7 +327,10 @@ pub const Transaction = struct {
                     const updated = try stored.freshened(self.cache.allocator, response.header_list.iterator(), self.request_time, now);
                     defer updated.release();
                     updated.retain();
-                    self.cache.replace(stored, updated);
+                    // Not if an unsafe request's invalidation doomed this
+                    // revalidation meanwhile (GitHub #571).
+                    self.cache.replaceWrite(stored, updated, self.in_flight);
+                    self.outcome = if (needsValidation(updated, .{}, .default, now)) .not_reusable else .reusable;
                     const validated = try responseOf(allocator, updated, request, .validated);
                     // The 304's body is nobody's: its pipe goes with it.
                     response.deinit();
@@ -339,7 +349,10 @@ pub const Transaction = struct {
         // the "Storing Responses in Caches" chapter of HTTP Caching."
         if (self.mode == .no_store or self.mode == .only_if_cached) return response;
         const headers = response.header_list.iterator();
-        if (!storable(response.status, headers)) return response;
+        if (!storable(response.status, headers)) {
+            self.outcome = .not_reusable;
+            return response;
+        }
         try self.store(sent, response, now);
         return response;
     }
@@ -364,11 +377,14 @@ pub const Transaction = struct {
         self.in_flight = self.cache.beginWrite(self.partition, self.url, self.credentialed, self.owner);
     }
 
-    /// Its registration, if any, settles.
+    /// Its registration, if any, ends, with how its write ended
+    /// (`outcome`: the cache's `ReuseMemo` hears it).
     fn endWrite(self: *Transaction) void {
+        const outcome = self.outcome;
+        self.outcome = .unknown;
         const f = self.in_flight orelse return;
         self.in_flight = null;
-        self.cache.endWrite(f);
+        self.cache.endWriteAs(f, outcome);
     }
 
     fn dropStored(self: *Transaction) void {
@@ -381,6 +397,10 @@ pub const Transaction = struct {
     fn store(self: *Transaction, sent: HeaderView, response: *InternalResponse, now: i64) Allocator.Error!void {
         const cache = self.cache;
         const limit = cache.maxEntryBytes();
+        // Too big to store: a response the key's next request cannot use.
+        self.outcome = .not_reusable;
+        // No memory says nothing of the key's next response.
+        errdefer self.outcome = .unknown;
         if (declaredLength(response)) |length| if (length > limit) return;
         const coding = filteredContentCoding(response.header_list.iterator());
         // A redirect with a Location: HTTP fetch follows it or hands on a
@@ -395,11 +415,17 @@ pub const Transaction = struct {
         // A body made from a file-backed Blob has no bytes here to store (a
         // network response never has one; lane blobsrc2, finding 3c): stored,
         // it would be an empty body under the file's length.
-        if (response.body) |b| if (b.lazy != null) return;
+        if (response.body) |b| if (b.lazy != null) {
+            self.outcome = .unknown;
+            return;
+        };
         const pipe: ?*body_pipe.BodyPipe = if (response.body) |b| b.pipe else null;
         // A pipe that is no longer open at the head failed or was cancelled:
         // there is no whole body to store.
-        if (!bodiless and pipe != null and pipe.?.state != .open) return;
+        if (!bodiless and pipe != null and pipe.?.state != .open) {
+            self.outcome = .unknown;
+            return;
+        }
         const arriving = pipe != null and !bodiless;
         const bytes: []const u8 = if (bodiless or arriving) "" else if (response.body) |b| b.getBytes() else "";
         if (bytes.len > limit) return;
@@ -416,17 +442,29 @@ pub const Transaction = struct {
             .request_time = self.request_time,
             .response_time = now,
         });
-        if (!arriving) return cache.publish(entry);
         // A response a request could not use without validation - no-cache,
-        // stale on arrival (max-age=0), Vary: * - is waited for in vain: its
-        // waiters ask the network now (the deferred `endWrite`), rather than
-        // at its body's end. It is still stored, to be revalidated.
+        // stale on arrival (max-age=0, or no freshness at all), Vary: * - is
+        // waited for in vain: its waiters ask the network now (the deferred
+        // `endWrite`), rather than at its body's end, and its key is
+        // remembered if one did (GitHub #583). It is still stored, to be
+        // revalidated.
         const usable = entry.varyMatches(sent) and !needsValidation(entry, .{}, .default, now);
-        Writer.attach(cache, entry, pipe.?.source, limit, coding, if (usable) self.in_flight else null) catch {
+        if (!arriving) {
+            self.outcome = if (usable) .reusable else .not_reusable;
+            // Not if an unsafe request's invalidation doomed the write.
+            return cache.publishWrite(entry, self.in_flight);
+        }
+        Writer.attach(cache, entry, pipe.?.source, limit, coding, self.in_flight, usable) catch {
+            self.outcome = .unknown;
             return entry.release();
         };
-        // The Writer settles it at the body's end.
-        if (usable) self.in_flight = null;
+        // Unusable: its waiters go now. Either way the Writer keeps the
+        // registration to the body's end - an invalidation meanwhile dooms
+        // what it would store (GitHub #571) - and, usable, says how it
+        // ended.
+        if (self.in_flight) |f| if (!usable) cache.settleWrite(f, .not_reusable);
+        self.in_flight = null;
+        self.outcome = .unknown;
     }
 };
 
@@ -448,17 +486,23 @@ pub const Writer = struct {
     /// The body grew past the entry cap, or a copy failed: nothing is
     /// stored.
     abandoned: bool = false,
-    /// The registration its waiters wait on (the writer's reference), until
-    /// the body ends - or is abandoned, when nothing will be stored.
+    /// Its write's registration (the writer's reference), until the body
+    /// ends - or is abandoned, when nothing will be stored: what its
+    /// waiters wait on, and what an invalidation dooms.
     in_flight: ?*InFlight,
+    /// The response is one a request could use (`Transaction.store`): the
+    /// Writer settles its waiters and tells the cache how its write ended
+    /// (`WriteOutcome`). Otherwise the transaction did at the headers.
+    reports: bool,
 
     /// Observe `source` for `entry` (its reference taken on success), and
-    /// on success take `in_flight`'s reference too, if any.
-    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight) Allocator.Error!void {
+    /// on success take `in_flight`'s reference too, if any. `reports`: the
+    /// Writer tells the cache how the write ended.
+    pub fn attach(cache: *HttpCache, entry: *StoredResponse, source: *body_pipe.PipeSource, limit: usize, content_encoding: []const u8, in_flight: ?*InFlight, reports: bool) Allocator.Error!void {
         std.debug.assert(source.observer == null);
         const self = try cache.allocator.create(Writer);
         cache.retain();
-        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding, .in_flight = in_flight };
+        self.* = .{ .cache = cache, .entry = entry, .limit = limit, .content_encoding = content_encoding, .in_flight = in_flight, .reports = reports };
         source.observer = .{ .context = self, .data = data, .end = end };
     }
 
@@ -473,22 +517,26 @@ pub const Writer = struct {
     fn abandon(self: *Writer) void {
         self.abandoned = true;
         self.bytes.clearAndFree(self.cache.allocator);
-        // Nothing will be stored: its waiters ask the network now.
-        self.endWrite();
+        // Nothing will be stored: its waiters ask the network now, and the
+        // key is remembered if one did - the next body may be as big.
+        self.endWrite(.not_reusable);
     }
 
-    fn endWrite(self: *Writer) void {
+    /// Its registration, if any, ends - with `outcome` when the Writer
+    /// `reports`. Once.
+    fn endWrite(self: *Writer, outcome: WriteOutcome) void {
         const f = self.in_flight orelse return;
         self.in_flight = null;
-        self.cache.endWrite(f);
+        self.cache.endWriteAs(f, if (self.reports) outcome else .unknown);
     }
 
     fn end(context: *anyopaque, complete: bool) void {
         const self: *Writer = @ptrCast(@alignCast(context));
         const cache = self.cache;
         defer {
-            // After the publish: a waiter looking again finds it stored.
-            self.endWrite();
+            // After the publish: a waiter looking again finds it stored. A
+            // write that failed says nothing of the key's next response.
+            self.endWrite(.unknown);
             cache.allocator.destroy(self);
             cache.release();
         }
@@ -504,7 +552,11 @@ pub const Writer = struct {
         self.entry.setBody(owned, .{ .encoded_size = length, .decoded_size = length, .content_encoding = self.content_encoding }) catch {
             return self.entry.release();
         };
-        cache.publish(self.entry);
+        // Not if an unsafe request's invalidation doomed the write (GitHub
+        // #571). The registration ends after the publish, so its waiters
+        // find the response stored.
+        cache.publishWrite(self.entry, self.in_flight);
+        self.endWrite(.reusable);
     }
 };
 
