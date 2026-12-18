@@ -497,6 +497,56 @@ test "a display: contents element removed with no box regenerates the level it w
     try testing.expectEqual(full, f.layout.full_passes);
 }
 
+test "children removed from a display: contents element made display: none in the same batch lose their boxes: its children's level is the one kept for it, not read from its children as they are now" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const contents = try f.tree.element(body, "div", test_tree.contents());
+    const a = try f.tree.text(contents, "XX");
+    const b = try f.tree.text(contents, "YY");
+    _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 4));
+    try f.start();
+    const full = f.layout.full_passes;
+    // Two changes to the body's level (its regeneration's path), then the
+    // element hidden: no report's node has the texts among its children.
+    f.tree.remove(a);
+    f.removed(contents, a);
+    f.tree.remove(b);
+    f.removed(contents, b);
+    f.tree.at(contents).style = test_tree.none();
+    f.restyled(contents);
+    try f.expectWhole();
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
+test "a node moved into an element generated again in the same batch keeps one box and its map entry: a box whose node has a newer one is never linked again" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const contents = try f.tree.element(body, "div", test_tree.contents());
+    const moved = try f.tree.element(contents, "div", sized(test_tree.block(), null, 3));
+    const host = try f.tree.element(body, "div", test_tree.block());
+    try f.start();
+    const full = f.layout.full_passes;
+    // A new child of the host, read first: the host's level, generated again
+    // from the source, gives the moved node (in the host by the read) a new
+    // box while its last one still stands in the body's level.
+    const fresh = try f.tree.create(.{ .kind = .element, .name = "div", .style = sized(test_tree.block(), null, 5) });
+    try f.tree.insertBefore(host, fresh, 0);
+    f.inserted(host, fresh);
+    // The host made again (a structural style change): the body's level,
+    // whose reusable boxes include the moved node's last one.
+    f.tree.at(host).style.position = .relative;
+    f.restyled(host);
+    // The move itself.
+    f.tree.remove(moved);
+    f.removed(contents, moved);
+    try f.tree.insertBefore(host, moved, 0);
+    f.inserted(host, moved);
+    try f.expectWhole();
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
 test "insertions and removals read together: a box whose node a later report moves is never an insertion's anchor" {
     var f = try Fixture.init();
     defer f.deinit();
@@ -1115,4 +1165,13 @@ test "fuzz rounds that once differed (version 3): a child freed after its remova
 
 test "fuzz rounds that once differed (version 3): two children moved in one batch, one into an element that had been display: contents" {
     try fuzzRound(0x13b4a836756c519b, 3);
+}
+
+test "fuzz rounds that once differed (version 3), on the regeneration path too: a display: contents element made display: none in the batch a child of it moved out" {
+    try fuzzRound(0xf49239654e15d506, 3);
+    try fuzzRound(0x845d3186b8e1b069, 3);
+}
+
+test "fuzz rounds that once differed (version 3), on the regeneration path too: a node moved into an element made again, its last box still in a display: contents sibling's level" {
+    try fuzzRound(0x1580fa72d30704e1, 3);
 }
