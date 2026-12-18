@@ -21,3 +21,15 @@ partial namespace console {
   undefined profile(any... data);
   undefined profileEnd(any... data);
 };
+
+// console.table(tabularData, properties): the Console Standard declares
+// `optional sequence<DOMString> properties`, which the binding would convert
+// as a sequence before the call. Chrome (V8's console builtins), Firefox
+// (Console.webidl's `any... data`) and Safari (JavaScriptCore's ConsoleObject)
+// all take the arguments as they are, so Crane keeps `optional any` here
+// (member_overrides.zig; docs/deviations.md; ruling seq1-2): converted,
+// console.table(rows, 5) would throw and console.table(rows, 'name') would
+// read ['n','a','m','e'], in Crane alone.
+partial namespace console {
+  undefined table(optional any tabularData, optional any properties);
+};

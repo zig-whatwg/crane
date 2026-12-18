@@ -1680,6 +1680,7 @@ fn constructorArgMode(comptime Interface: type, comptime index: usize) ArgMode {
         .integer = constructorIntegerConversion(Interface, index),
         .interface = constructorArgumentInterface(Interface, "", index),
         .restricted = restrictedBit(constructorRestrictedFloatMask(Interface, ""), index),
+        .sequence = @hasDecl(Interface, "constructor_sequence_arguments") and restrictedBit(Interface.constructor_sequence_arguments, index),
     };
 }
 
@@ -1735,6 +1736,20 @@ pub fn byteStringMask(comptime Interface: type, comptime fn_name: []const u8) u3
     return 0;
 }
 
+/// WebIDL sequence types (3.2.21): the arguments of `fn_name` - bit i for
+/// argument i - that are ONE sequence argument, the slice of its converted
+/// elements, rather than a variadic `T...`, which is a slice in Zig too.
+/// Codegen writes the table (`sequence_arguments`) from the IDL, as Blink,
+/// Gecko and WebKit read the difference from it (lane seq1, GitHub #505); a
+/// slice parameter with no bit is a variadic, as before.
+pub fn sequenceArgumentMask(comptime Interface: type, comptime fn_name: []const u8) u32 {
+    if (!@hasDecl(Interface, "sequence_arguments")) return 0;
+    inline for (Interface.sequence_arguments) |entry| {
+        if (comptime std.mem.eql(u8, entry[0], fn_name)) return entry[1];
+    }
+    return 0;
+}
+
 /// WebIDL 3.2.15 interface types: the interface argument `index` of
 /// `fn_name` converts to - for an attribute setter, its value is argument 0 -
 /// from codegen's `interface_arguments` table (a nullable, optional or
@@ -1777,6 +1792,9 @@ pub const ArgModes = struct {
     object: u32 = 0,
     enforce_range: u32 = 0,
     clamp: u32 = 0,
+    /// The slice parameters that are one sequence argument, not a variadic
+    /// (`sequenceArgumentMask`).
+    sequence: u32 = 0,
     /// The interface whose `interface_arguments` name each argument's
     /// interface (`argumentInterface`), and the function they are listed
     /// under; `void` for none.
@@ -1792,6 +1810,10 @@ pub const ArgMode = struct {
     object: bool = false,
     integer: conv.IntegerConversion = .modulo,
     interface: ?type = null,
+    /// A slice parameter that is one sequence argument: converted by WebIDL
+    /// 3.2.21 in its place in the argument list, never collected as a
+    /// variadic (`sequenceArgumentMask`).
+    sequence: bool = false,
 };
 
 fn argModesOf(comptime Interface: type, comptime fn_name: []const u8) ArgModes {
@@ -1801,6 +1823,7 @@ fn argModesOf(comptime Interface: type, comptime fn_name: []const u8) ArgModes {
         .object = objectMask(Interface, fn_name),
         .enforce_range = integerConversionMask(Interface, fn_name, .enforce_range),
         .clamp = integerConversionMask(Interface, fn_name, .clamp),
+        .sequence = sequenceArgumentMask(Interface, fn_name),
         .Interface = Interface,
         .fn_name = fn_name,
     };
@@ -1813,6 +1836,7 @@ fn argMode(comptime modes: ArgModes, comptime index: usize) ArgMode {
         .object = restrictedBit(modes.object, index),
         .integer = if (restrictedBit(modes.enforce_range, index)) .enforce_range else if (restrictedBit(modes.clamp, index)) .clamp else .modulo,
         .interface = if (modes.Interface == void) null else argumentInterface(modes.Interface, modes.fn_name, index),
+        .sequence = restrictedBit(modes.sequence, index),
     };
 }
 
@@ -4970,7 +4994,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     const Param1Type = params[1].type.?;
 
                     // Check if this is a variadic parameter (slice type, not []const u8)
-                    if (comptime isVariadicParam(Param1Type)) {
+                    if (comptime isVariadicParam(Param1Type) and !argMode(modes, 0).sequence) {
                         // Collect all JS arguments into a slice
                         const ElemType = @typeInfo(Param1Type).pointer.child;
                         const arg1 = try collectVariadicArgs(ElemType, comptime argMode(modes, 0), allocator, isolate, frame.currentContext() orelse return conv.ConversionError.TypeError, info.raw, 0);
@@ -5019,7 +5043,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     // from its index, as a sole one does: converting the one
                     // value at that index as a slice threw a TypeError for
                     // createHTML("x", "a") and console.assert(c, "m").
-                    if (comptime isVariadicParam(Param2Type)) {
+                    if (comptime isVariadicParam(Param2Type) and !argMode(modes, 1).sequence) {
                         const ElemType = @typeInfo(Param2Type).pointer.child;
                         const rest = try collectVariadicArgs(ElemType, comptime argMode(modes, 1), allocator, isolate, frame.currentContext() orelse return conv.ConversionError.TypeError, info.raw, 1);
                         defer {
@@ -5077,7 +5101,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     defer freeArgument(Param2Type, allocator, arg2);
 
                     // A trailing variadic, as in the two-parameter branch.
-                    if (comptime isVariadicParam(Param3Type)) {
+                    if (comptime isVariadicParam(Param3Type) and !argMode(modes, 2).sequence) {
                         const ElemType = @typeInfo(Param3Type).pointer.child;
                         const rest = try collectVariadicArgs(ElemType, comptime argMode(modes, 2), allocator, isolate, frame.currentContext() orelse return conv.ConversionError.TypeError, info.raw, 2);
                         defer {
@@ -5344,7 +5368,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
                 // A sole variadic `T... args` (CSSMathSum's) collects every
                 // argument, as an operation's does.
-                if (comptime isVariadicParam(Param1Type)) {
+                if (comptime isVariadicParam(Param1Type) and !constructorArgMode(Interface, 0).sequence) {
                     const ElemType = @typeInfo(Param1Type).pointer.child;
                     const rest = try collectVariadicArgs(ElemType, comptime constructorArgMode(Interface, 0), allocator, isolate, v8_context, info, 0);
                     defer {
@@ -5408,7 +5432,7 @@ pub fn V8Interface(comptime Interface: type) type {
                 defer freeArgument(Param1Type, allocator, arg1);
 
                 // A trailing variadic collects every argument from its index.
-                if (comptime isVariadicParam(Param2Type)) {
+                if (comptime isVariadicParam(Param2Type) and !constructorArgMode(Interface, 1).sequence) {
                     const ElemType = @typeInfo(Param2Type).pointer.child;
                     const rest = try collectVariadicArgs(ElemType, comptime constructorArgMode(Interface, 1), allocator, isolate, v8_context, info, 1);
                     defer {

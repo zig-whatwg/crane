@@ -133,3 +133,45 @@ test "a constructor's sequence argument is a slice, and constructor_sequence_arg
     try testing.expect(contains(out, "pub fn call_constructor(ctx: runtime.Context, parts: []const *runtime.Instance, label: webidl.Opt(runtime.DOMString))"));
     try testing.expect(contains(out, "pub const constructor_sequence_arguments: u32 = 0b1;"));
 }
+
+// Ruling seq1-2: console.table(tabularData, properties) keeps `optional any
+// properties`, which specs/supplementary/console-webcompat.idl restates over
+// the Console Standard's `optional sequence<DOMString> properties` - a
+// namespace member member_overrides.zig names, replaced in its place as an
+// interface's is, never added as an overload.
+test "a supplementary file replaces a namespace's member that member_overrides names" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try codegen.idl_parser.Parser.parse(a,
+        \\namespace console {
+        \\  undefined log(any... data);
+        \\  undefined table(optional any tabularData, optional sequence<DOMString> properties);
+        \\};
+    );
+    const restated = try codegen.idl_parser.Parser.parse(a,
+        \\partial namespace console {
+        \\  undefined table(optional any tabularData, optional any properties);
+        \\};
+    );
+    var model = try codegen.ir.IR.init(a);
+    model.overrides = &.{.{ .interface = "console", .member = "table", .file = "console-webcompat.idl", .reason = "test" }};
+    try model.markSupplementary("console-webcompat.idl");
+    for (base.namespaces) |n| try model.addNamespace(n, "console.idl");
+    for (restated.namespaces) |n| try model.addNamespace(n, "console-webcompat.idl");
+
+    const console = model.namespaces.get("console").?;
+    var tables: usize = 0;
+    for (console.members) |member| {
+        const op = member.asOperation() orelse continue;
+        if (!std.mem.eql(u8, op.name orelse "", "table")) continue;
+        tables += 1;
+        try testing.expectEqualStrings("any", op.arguments[1].idlType.type);
+        try testing.expect(sequenceArgument(op.arguments[1], &model) == null);
+    }
+    try testing.expectEqual(@as(usize, 1), tables);
+}
+
+fn sequenceArgument(arg: types.Argument, model: *const codegen.ir.IR) ?types.IDLType {
+    return writer.sequenceArgumentElement(arg, &model.type_registry);
+}
