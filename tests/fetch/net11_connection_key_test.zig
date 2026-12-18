@@ -269,3 +269,43 @@ test "a top-level navigation's three spare connections are its own key's" {
         try testing.expectEqual(@as(?NetworkError, null), o.err);
     }
 }
+
+test "HTTP/2 known for one key's connections lifts no other key's six" {
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: HoldServer = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+
+    var url_buf: [256]u8 = undefined;
+    const url = try server.url(&url_buf, "/hold");
+    // a.test's connections to the host answered over HTTP/2, as a head
+    // records it (Chromium keys what it knows of a server's HTTP/2 support
+    // by NetworkAnonymizationKey too: HttpServerProperties).
+    var group_a: [network.network_context.max_group_key]u8 = undefined;
+    var group_b: [network.network_context.max_group_key]u8 = undefined;
+    const a = network.network_context.connectionGroupOf(&group_a, url, .{ .partition = top_a }).?;
+    const b = network.network_context.connectionGroupOf(&group_b, url, .{ .partition = top_b }).?;
+    try context.noteMultiplexed(a);
+    try testing.expect(context.multiplexes(a));
+    try testing.expect(!context.multiplexes(b));
+
+    // b.test's transfers to the same host keep their six: the seventh waits.
+    const from_b = get(url, &context, top_b, false);
+    var outcomes: [7]Outcome = @splat(.{});
+    for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &from_b, Outcome.record, outcome);
+    try testing.expectEqual(@as(u32, 6), try waitForHolds(&server, 6));
+    try testing.expectEqual(@as(usize, 1), scheduler.waitingForSlot());
+
+    server.release();
+    var all: []Outcome = &outcomes;
+    try pumpUntil(&scheduler, allDone, @ptrCast(&all));
+    for (outcomes) |o| {
+        try testing.expectEqual(@as(usize, 1), o.calls);
+        try testing.expectEqual(@as(?NetworkError, null), o.err);
+    }
+}

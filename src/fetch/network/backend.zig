@@ -159,9 +159,10 @@ pub const NetworkRequest = struct {
     /// What, with the URL's origin, identifies the connections the request
     /// may go out on (Fetch 2.6 "obtain a connection" steps 1.2-1.3): its
     /// network partition key and includeCredentials
-    /// (network_context.ConnectionKey). The default: no key, no
+    /// (network_context.ConnectionKey): the connection pool its transfer
+    /// joins (Transfer.create) and the slot group it counts in
+    /// (network_context.connectionGroupOf). The default: no key, no
     /// credentials - a request made outside Fetch.
-    // TODO(#611): carried, not yet read - the red tests' stub.
     connection_key: @import("network_context.zig").ConnectionKey = .{},
     /// Enable verbose logging (for debugging)
     verbose: bool = false,
