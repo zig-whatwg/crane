@@ -104,7 +104,7 @@ fn freeAll(list: *std.ArrayListUnmanaged([]u8)) void {
 
 /// An MP4 ftyp box of `size` bytes declaring `size_field`, its major brand
 /// and its compatible brands, then `after`.
-fn mp4Box(size_field: u32, size: usize, major: *const [4]u8, compatible: []const [4]u8, after: []const u8) ![]u8 {
+fn mp4Box(size_field: u32, size: usize, major: *const [4]u8, compatible: []const *const [4]u8, after: []const u8) ![]u8 {
     const bytes = try testing.allocator.alloc(u8, size + after.len);
     @memset(bytes, 0);
     std.mem.writeInt(u32, bytes[0..4], size_field, .big);
@@ -113,7 +113,7 @@ fn mp4Box(size_field: u32, size: usize, major: *const [4]u8, compatible: []const
     var at: usize = 16;
     for (compatible) |brand| {
         if (at + 4 > size) break;
-        @memcpy(bytes[at..][0..4], &brand);
+        @memcpy(bytes[at..][0..4], brand);
         at += 4;
     }
     @memcpy(bytes[size..], after);
@@ -186,12 +186,16 @@ test "orb1 prefix twins: a match on a prefix is the algorithm's answer, and no m
     }
 }
 
-test "orb1 prefix twins: text settles at its first bytes - a body of dots is no image, audio, video or font by its fourth byte" {
+test "orb1 prefix twins: text settles at its first bytes - dots are no image, audio or video by their fourth byte, and no font by the 36th" {
     const dots = "....";
     try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchImageTypePatternPrefix(dots, limit));
     try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchAudioOrVideoTypePatternPrefix(dots, limit));
-    try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchFontTypePatternPrefix(dots, limit));
-    const markup = "<!DOCTYPE html>";
+    // Embedded OpenType's signature is 34 bytes of anything, then "LP": a
+    // font is settled only once those two bytes are in.
+    try testing.expectEqual(pm.PrefixMatch.need_more, pm.matchFontTypePatternPrefix(dots, limit));
+    const dots_36: [36]u8 = @splat('.');
+    try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchFontTypePatternPrefix(&dots_36, limit));
+    const markup = "<!DOCTYPE html><html><head><title>secret</title>";
     try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchImageTypePatternPrefix(markup, limit));
     try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchAudioOrVideoTypePatternPrefix(markup, limit));
     try testing.expectEqual(pm.PrefixMatch.no_match, pm.matchFontTypePatternPrefix(markup, limit));
