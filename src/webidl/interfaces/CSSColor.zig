@@ -184,10 +184,14 @@ pub const CSSColor = struct {
 
     pub const constructor_required_arguments: usize = 2;
 
+    /// WebIDL sequence constructor arguments, converted in their place, never a
+    /// variadic (bit i = argument i).
+    pub const constructor_sequence_arguments: u32 = 0b10;
+
     /// WebIDL constructor
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
-    pub fn call_constructor(ctx: runtime.Context, colorSpace: CSSKeywordish, channels: runtime.JSValue, alpha: webidl.Opt(CSSNumberish)) !*runtime.Instance {
+    pub fn call_constructor(ctx: runtime.Context, colorSpace: CSSKeywordish, channels: []const CSSColorPercent, alpha: webidl.Opt(CSSNumberish)) !*runtime.Instance {
         if (comptime !implemented.call_constructor) @compileError("CSSColorImpl declares no call_constructor: CSSColor's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSColorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing

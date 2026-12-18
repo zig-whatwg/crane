@@ -207,7 +207,7 @@ pub const TaskSignal = struct {
     }
 
     /// Extended attributes: [NewObject]
-    pub fn call_static_any(instance: *runtime.Instance, signals: runtime.JSValue, init_data: webidl.Opt(TaskSignalAnyInit)) anyerror!*runtime.Instance {
+    pub fn call_static_any(instance: *runtime.Instance, signals: []const *runtime.Instance, init_data: webidl.Opt(TaskSignalAnyInit)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_static_any) @compileError("TaskSignalImpl declares no call_static_any: TaskSignal.any is not implemented");
         // [NewObject] - Caller owns the returned object
 
@@ -216,6 +216,12 @@ pub const TaskSignal = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onprioritychange"};
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_static_any", 0b1 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

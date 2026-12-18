@@ -110,17 +110,10 @@ pub fn get_lifecycleState(instance: *runtime.Instance) anyerror!enums.ClientLife
 
 /// Operation: postMessage(message, transfer) (4.2.5): postMessage(message,
 /// options) with options["transfer"] = transfer.
-pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
-    const allocator = instance.ctx.allocator;
-    const objects = try engine.convertToSequenceOfObjects(instance.ctx, transfer, allocator);
-    defer {
-        for (objects) |object| object.release();
-        allocator.free(objects);
-    }
-    const list = try allocator.alloc(runtime.JSValue, objects.len);
-    defer allocator.free(list);
-    for (objects, list) |object, *item| item.* = object.value;
-    return service_worker.realm.postMessageToClient(instance, try clientOf(instance), message, list);
+pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: []const runtime.JSValue) anyerror!void {
+    // The binding converted transfer, a sequence<object>, in its place in
+    // the argument list (GitHub #505): its elements, Objects.
+    return service_worker.realm.postMessageToClient(instance, try clientOf(instance), message, transfer);
 }
 
 /// Operation: postMessage(message, options) (4.2.6).

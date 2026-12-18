@@ -2571,7 +2571,7 @@ pub const Window = struct {
         return try WindowImpl.call_captureEvents(instance);
     }
 
-    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, targetOrigin: runtime.USVString, transfer: webidl.Opt(runtime.JSValue)) anyerror!void {
+    pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, targetOrigin: runtime.USVString, transfer: webidl.Opt([]const runtime.JSValue)) anyerror!void {
         if (comptime !implemented.call_postMessage) @compileError("WindowImpl declares no call_postMessage: Window.postMessage is not implemented");
 
         return try WindowImpl.call_postMessage(instance, message, targetOrigin, transfer);
@@ -2740,6 +2740,12 @@ pub const Window = struct {
     /// WebIDL `object` arguments (or sequences of `object`): a value that is
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
+        .{ "call_postMessage", 0b100 },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
         .{ "call_postMessage", 0b100 },
     };
 

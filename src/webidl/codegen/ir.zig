@@ -591,7 +591,24 @@ pub const IR = struct {
                 for (occurrences, 0..) |occurrence, i| {
                     if (i == first or !occurrence.definition.isPartial()) continue;
                     const partial = occurrence.definition.namespace;
-                    try members.appendSlice(arena, try withMemberScopedExtAttrs(arena, partial.members, partial.extAttrs));
+                    for (try withMemberScopedExtAttrs(arena, partial.members, partial.extAttrs)) |member| {
+                        // A member a supplementary file replaces
+                        // (member_overrides.zig) takes the replaced one's
+                        // place, as an interface's does
+                        // (`mergeInterfacePartial`): console.table, whose
+                        // `properties` Crane keeps `any` (ruling seq1-2).
+                        if (replaceableName(member)) |member_name| {
+                            if (member_overrides.find(self.overrides, key, member_name)) |override| {
+                                if (std.mem.eql(u8, override.file, occurrence.file)) {
+                                    if (nthMemberIndex(members.items, member, 0)) |at| {
+                                        members.items[at] = member;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        try members.append(arena, member);
+                    }
                     try appendMissingExtAttrs(arena, &ext_attrs, try withoutMemberScopedExtAttrs(arena, partial.extAttrs));
                 }
                 merged.members = members.items;

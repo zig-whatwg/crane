@@ -35,6 +35,59 @@ const value_operations = @import("value_operations.zig");
 const protocol_engine = @import("engine");
 const protocol_support = @import("protocol_support.zig");
 const protocol_conversions = @import("protocol_conversions.zig");
+const dom_algorithm = @import("dom_algorithm.zig");
+
+/// Whether a converted value of type `T` can be a platform object - itself,
+/// or through a nullable, an optional or a union arm - whose wrapper the
+/// binding call then keeps (dom_algorithm.keepForCall). A dictionary or a
+/// sequence is not: its members and elements are kept as each converts.
+pub fn mayHoldPlatformObject(comptime T: type) bool {
+    return comptime blk: {
+        if (T == *runtime.Instance) break :blk true;
+        const info = @typeInfo(T);
+        if (info == .optional) break :blk mayHoldPlatformObject(info.optional.child);
+        if (info == .@"struct" and @hasField(T, "value") and @hasField(T, "was_passed")) break :blk mayHoldPlatformObject(@FieldType(T, "value"));
+        if (info == .@"union" and info.@"union".tag_type != null) {
+            for (info.@"union".field_types) |field_type| {
+                if (mayHoldPlatformObject(field_type)) break :blk true;
+            }
+        }
+        break :blk false;
+    };
+}
+
+/// Whether converted `value` is a platform object, as `mayHoldPlatformObject`
+/// reads its type: the instance itself, a nullable or optional one that is
+/// there, a union whose arm is one.
+pub fn holdsPlatformObject(comptime T: type, value: T) bool {
+    if (comptime !mayHoldPlatformObject(T)) return false;
+    if (comptime T == *runtime.Instance) return true;
+    switch (comptime @typeInfo(T)) {
+        .optional => |optional| return if (value) |inner| holdsPlatformObject(optional.child, inner) else false,
+        .@"union" => switch (value) {
+            inline else => |payload| return holdsPlatformObject(@TypeOf(payload), payload),
+        },
+        // A webidl.Opt (`mayHoldPlatformObject` takes no other struct).
+        .@"struct" => return value.was_passed and holdsPlatformObject(@FieldType(T, "value"), value.value),
+        else => return false,
+    }
+}
+
+/// A value read through a property or an iteration - a dictionary member, a
+/// sequence element, a record value - has converted, and nothing of `value`
+/// refers to `handle`, the Global its Get made (the copy rule,
+/// `interface.argHandleIsCopied`, or the value itself,
+/// `interface.conversionLeavesInputHandle`, says so). When it converted to a
+/// platform object, `handle` stays alive until the binding call returns, its
+/// call roots' (dom_algorithm.keepForCall: no later conversion of the call
+/// can leave the wrapper to a collection that would finalize the instance or
+/// take what it keeps on traced edges); otherwise it goes now. TAKES `handle`.
+fn releaseOrKeepForCall(comptime T: type, value: T, isolate: *v8.Isolate, handle: *v8.Value) error{OutOfMemory}!void {
+    if (comptime mayHoldPlatformObject(T)) {
+        if (holdsPlatformObject(T, value)) return dom_algorithm.keepForCall(isolate, handle);
+    }
+    v8.v8_Value_Dispose(handle);
+}
 
 /// Type-safe JavaScript value representation
 pub const JSValue = js_value_mod.JSValue;
@@ -764,68 +817,21 @@ pub fn fromV8ValueTyped(
     return JSValue.fromLocal(value);
 }
 
-/// Convert V8 Array to Zig sequence
-///
-/// Allocates memory for the sequence and converts each element.
-/// Caller must free the returned slice when done.
-pub fn fromV8Sequence(
-    comptime T: type,
-    /// The interface each element converts to, for an interface type's
-    /// elements (`fromV8ValueAs`); null for any other element type.
-    comptime Interface: ?type,
-    allocator: std.mem.Allocator,
-    isolate: *v8.Isolate,
-    context: *v8.Context,
-    array: *v8.Array,
-) ConversionError![]T {
-    const length = v8.v8_Array_Length(array);
-    const slice = try allocator.alloc(T, length);
-    errdefer allocator.free(slice);
-    // An element that fails ends the conversion with the ones before it
-    // converted - their strings copied, a buffer source's reference kept -
-    // and they are freed here, before the slice (errdefers run last first).
-    // Kept, every sequence argument that failed part-way leaked them
-    // (docs/lessons/architecture-a-conversion-that-fails-part-way-converted-the-rest.md).
-    var converted: usize = 0;
-    errdefer for (slice[0..converted]) |element| interface_mod.freeSequenceElement(T, allocator, element);
-
-    for (0..length) |i| {
-        // Use v8_Object_Get with integer key instead of v8_Array_Get to properly
-        // walk the prototype chain for holey arrays. Per WebIDL spec, sequence
-        // conversion must use [[Get]] which includes prototype lookup.
-        //
-        // Both handles are this loop's: the key goes once Get has read it,
-        // and the element once its conversion is done with it - by the rule
-        // the binding applies to an argument (`releaseElementHandle`). Kept,
-        // they were two Globals per element of every sequence argument.
-        const index_key = v8.v8_Integer_New(isolate, @intCast(i));
-        defer v8.v8_Value_Dispose(@ptrCast(index_key));
-        // Get fails only when it threw ("? Get"): the exception is pending.
-        const v8_value = v8.v8_Object_Get(@ptrCast(array), context, @ptrCast(index_key)) orelse return ConversionError.ExceptionPending;
-        const element = fromV8ValueAs(T, Interface, allocator, isolate, context, v8_value) catch |err| {
-            if (comptime interface_mod.argHandleIsCopied(T) or interface_mod.argumentHandleIsKeptInValue(T)) v8.v8_Value_Dispose(v8_value);
-            return err;
-        };
-        releaseElementHandle(T, element, v8_value);
-        slice[i] = element;
-        converted += 1;
-    }
-
-    return slice;
-}
-
 /// Release the handle `element` was converted from, when nothing refers to it
 /// any more: always for a conversion that copies (`argHandleIsCopied`), and
 /// for any other type when the value proves it (`conversionLeavesHandle`: an
 /// `any`, an `object` arm or a buffer source that does not refer to it, a
-/// null optional). An element that refers to it keeps it until the sequence
-/// is freed (`interface.freeSequenceElement`). Any other value keeps it - the
-/// conservative answer, as for an argument.
-fn releaseElementHandle(comptime T: type, element: T, handle: *v8.Value) void {
-    if (comptime interface_mod.argHandleIsCopied(T)) {
-        v8.v8_Value_Dispose(handle);
-    } else if (interface_mod.conversionLeavesInputHandle(T, element, handle)) {
-        v8.v8_Value_Dispose(handle);
+/// null optional, a union's copying arm). An element that converted to a
+/// platform object keeps it instead until the binding call returns
+/// (`releaseOrKeepForCall`: a later element's conversion runs script that
+/// can drop the element's last reference). An element that refers to it
+/// keeps it until the sequence is freed (`interface.freeSequenceElement`).
+/// Any other value keeps it - the conservative answer, as for an argument.
+/// Out of memory for the call's roots: the handle is released and the
+/// conversion fails.
+fn releaseElementHandle(comptime T: type, element: T, isolate: *v8.Isolate, handle: *v8.Value) error{OutOfMemory}!void {
+    if (interface_mod.argHandleIsCopied(T) or interface_mod.conversionLeavesInputHandle(T, element, handle)) {
+        try releaseOrKeepForCall(T, element, isolate, handle);
     }
 }
 
@@ -970,7 +976,7 @@ fn iteratorMethodOf(isolate: *v8.Isolate, context: *v8.Context, object: *v8.Valu
 /// turn: the item's conversion runs before the next IteratorStepValue, so
 /// what it observes interleaves with the iterator as the spec says.
 ///
-/// Each item's handle is released by the rule fromV8Sequence applies to an
+/// Each item's handle is released by the rule the binding applies to an
 /// element (`releaseElementHandle`). On failure the items converted so far
 /// are freed (`interface.freeConvertedArg`), and the iterator is not closed:
 /// the spec's conversion does not close it. The result is allocated at its
@@ -1006,7 +1012,11 @@ fn sequenceFromIterable(
                 self.failure.* = err;
                 return error.OperationFailed;
             };
-            releaseElementHandle(T, converted, next);
+            releaseElementHandle(T, converted, self.isolate, next) catch {
+                interface_mod.freeSequenceElement(T, self.allocator, converted);
+                self.failure.* = ConversionError.OutOfMemory;
+                return error.OutOfMemory;
+            };
             self.items.append(self.allocator, converted) catch {
                 interface_mod.freeSequenceElement(T, self.allocator, converted);
                 self.failure.* = ConversionError.OutOfMemory;
@@ -1036,20 +1046,27 @@ fn ItemConversion(comptime T: type, comptime Interface: ?type) type {
 }
 
 /// WebIDL 3.2.21 step 4 for a sequence type `S` (a slice): "create a
-/// sequence from V and method", `method` V's @@iterator (BORROWED). An Array
-/// is read index by index (`fromV8Sequence`), as before: what its own
-/// iterator yields, unless script replaced Array.prototype[@@iterator]. Blink
-/// takes the same fast path for anything IsArray()
-/// (NativeValueTraits<IDLSequence<T>>::NativeValue,
-/// bindings/core/v8/native_value_traits_impl.h, crbug.com/715122). Any other
-/// iterable - a Map, a Set, a generator, a platform object's iterator - is
-/// iterated.
+/// sequence from V and method", `method` V's @@iterator (BORROWED), which
+/// step 2 got once. An Array is iterated like every other iterable
+/// (3.2.21.1): through that method, which script may have replaced - the
+/// array's own @@iterator or Array.prototype's - and with the array iterator
+/// reading the length at each step, so an element's conversion that shrinks
+/// or grows the array changes what follows. Gecko (ForOfIterator, Codegen.py)
+/// and WebKit (forEachInIterable; its fast path only while
+/// isIteratorProtocolFastAndNonObservable, JSDOMConvertSequences.h) do the
+/// same. Blink reads an Array index by index, re-reading its length but never
+/// its @@iterator (NativeValueTraits<IDLSequence<T>>::NativeValue,
+/// native_value_traits_impl.h, crbug.com/715122). Crane read an Array that
+/// way too - and up to its length at the start - until the binding came to
+/// convert every sequence argument itself (GitHub #505): the impls had
+/// iterated (engine.iterate), and webidl/ecmascript-binding/
+/// sequence-conversion.html's replaced iterators and FileAPI's "Changes to
+/// the blobParts array" would have been lost.
 ///
 /// `Interface` is the interface each element converts to, for a sequence of
 /// an interface type (`fromV8ValueAs`); null for any other element type.
 fn sequenceFromMethod(comptime S: type, comptime Interface: ?type, allocator: std.mem.Allocator, isolate: *v8.Isolate, context: *v8.Context, value: *v8.Value, method: *v8.Value) ConversionError!S {
     const Elem = @typeInfo(S).pointer.child;
-    if (v8.v8_Value_IsArray(value)) return fromV8Sequence(Elem, Interface, allocator, isolate, context, @ptrCast(value));
     return sequenceFromIterable(Elem, allocator, isolate, context, value, method, ItemConversion(Elem, Interface).convert);
 }
 
@@ -1174,18 +1191,32 @@ fn recordFrom(comptime Entry: type, comptime Interface: ?type, allocator: std.me
         if (threw) return rethrowCaught(isolate, item);
         const item_value = item orelse return ConversionError.TypeError;
         //    3. Let typedValue be value converted to an IDL value of type V.
-        //       A copying conversion leaves Get's handle to go now; one that
-        //       keeps it (an `any`) holds it until the entry is freed.
+        //       A copying conversion leaves Get's handle to go now - unless
+        //       the value is a platform object, whose handle the call keeps
+        //       (`releaseOrKeepForCall`); one that keeps it (an `any`) holds
+        //       it until the entry is freed.
         const typed_value: V = converted: {
             if (comptime interface_mod.argHandleIsCopied(V)) {
-                defer v8.v8_Value_Dispose(item_value);
-                break :converted try fromV8ValueAs(V, Interface, allocator, isolate, context, item_value);
+                const copied = fromV8ValueAs(V, Interface, allocator, isolate, context, item_value) catch |err| {
+                    v8.v8_Value_Dispose(item_value);
+                    return err;
+                };
+                releaseOrKeepForCall(V, copied, isolate, item_value) catch |err| {
+                    interface_mod.freeArgument(V, allocator, copied);
+                    return err;
+                };
+                break :converted copied;
             }
             const converted_value = fromV8ValueAs(V, Interface, allocator, isolate, context, item_value) catch |err| {
                 v8.v8_Value_Dispose(item_value);
                 return err;
             };
-            if (interface_mod.conversionLeavesInputHandle(V, converted_value, item_value)) v8.v8_Value_Dispose(item_value);
+            if (interface_mod.conversionLeavesInputHandle(V, converted_value, item_value)) {
+                releaseOrKeepForCall(V, converted_value, isolate, item_value) catch |err| {
+                    interface_mod.freeArgument(V, allocator, converted_value);
+                    return err;
+                };
+            }
             break :converted converted_value;
         };
         //    4. Set result[typedKey] to typedValue. Two keys give one typedKey
@@ -1857,6 +1888,13 @@ pub fn unionArmsOf(comptime T: type) []const union_arms.Arm {
 /// of kind `tag`: its own arms, and a nested union's.
 pub fn unionIncludes(comptime T: type, comptime tag: ArmTag) bool {
     comptime {
+        // Every arm, and every nested union's arms, in one evaluation. How
+        // many of them an earlier call already evaluated - Zig memoizes a
+        // comptime call - depends on the order the binding's conversions are
+        // analyzed in: the snapshot generator's build ran past the default
+        // 1,000 backward branches here once the sequence conversion stopped
+        // reading Arrays through a second path (GitHub #505).
+        @setEvalBranchQuota(100_000);
         for (unionArmsOf(T)) |arm| {
             if (std.meta.activeTag(arm.kind) == tag) return true;
             if (arm.kind == .@"union" and unionIncludes(@FieldType(T, arm.field), tag)) return true;
@@ -2864,7 +2902,13 @@ fn convertValueAs(
                 // of their own (v8_Array_Get) - kept, StructuredSerializeOptions'
                 // `transfer` leaked one per postMessage(message, options).
                 const member_handle_released = comptime interface_mod.argHandleIsCopied(field.type) or isSequenceMember(field.type);
-                defer if (member_handle_released) v8.v8_Value_Dispose(field_v8);
+                // A member that converted to a platform object hands the
+                // handle to the binding call's roots instead
+                // (`releaseOrKeepForCall`): a later member's getter can
+                // delete the member and collect, while the call holds it.
+                var member_handle_kept = false;
+                _ = &member_handle_kept;
+                defer if (member_handle_released and !member_handle_kept) v8.v8_Value_Dispose(field_v8);
                 // Step 4.1.4.4: "Otherwise, if jsMemberValue is undefined and
                 // member is required, then throw a TypeError." Codegen emits a
                 // required member as the one kind of field with no default
@@ -2908,8 +2952,9 @@ fn convertValueAs(
                         v8.v8_Value_Dispose(field_v8);
                         return err;
                     };
-                    if (interface_mod.keptArgumentHandle(field.type, member) != @as(?*anyopaque, @ptrCast(field_v8))) v8.v8_Value_Dispose(field_v8);
                     @field(result, field.name) = member;
+                    // A union's platform object arm keeps it for the call.
+                    if (interface_mod.keptArgumentHandle(field.type, member) != @as(?*anyopaque, @ptrCast(field_v8))) try releaseOrKeepForCall(field.type, member, isolate, field_v8);
                 } else if (comptime memberIntegerConversion(T, field.name) != .modulo) {
                     // An [EnforceRange] or [Clamp] member: its branch of
                     // ConvertToInt, on the number before it wraps.
@@ -2939,13 +2984,28 @@ fn convertValueAs(
                             v8.v8_Value_Dispose(field_v8);
                         return err;
                     };
-                    // A member that converted to nothing - absent or null,
-                    // a callback member's included - leaves Get's handle
-                    // referred to by nothing (`conversionLeavesHandle`):
-                    // QueuingStrategy's absent `size` kept one per strategy.
-                    // A handle the copied rule releases is never released here.
-                    if (!member_handle_released and interface_mod.conversionLeavesInputHandle(field.type, member, field_v8)) v8.v8_Value_Dispose(field_v8);
                     @field(result, field.name) = member;
+                    if (member_handle_released) {
+                        // The copied rule's handle, released at the scope's
+                        // end - unless the member is a platform object, whose
+                        // wrapper stays alive until the binding call returns
+                        // (dom_algorithm.keepForCall, which takes the handle
+                        // whether or not it can keep it).
+                        if (comptime mayHoldPlatformObject(field.type)) {
+                            if (holdsPlatformObject(field.type, member)) {
+                                member_handle_kept = true;
+                                try dom_algorithm.keepForCall(isolate, field_v8);
+                            }
+                        }
+                    } else if (interface_mod.conversionLeavesInputHandle(field.type, member, field_v8)) {
+                        // A member that converted to nothing - absent or null,
+                        // a callback member's included - leaves Get's handle
+                        // referred to by nothing (`conversionLeavesHandle`):
+                        // QueuingStrategy's absent `size` kept one per
+                        // strategy. A union's platform object arm keeps it
+                        // for the call.
+                        try releaseOrKeepForCall(field.type, member, isolate, field_v8);
+                    }
                 }
                 converted += 1;
                 // A restricted `double` or `float` member: NaN and the

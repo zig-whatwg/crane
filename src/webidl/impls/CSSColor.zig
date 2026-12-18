@@ -59,7 +59,7 @@ pub fn deinit(instance: *runtime.Instance) void {
 
 /// Constructor implementation
 /// This is called when the interface is constructed from JavaScript
-pub fn call_constructor(instance: *runtime.Instance, colorSpace: typedefs.CSSKeywordish, channels: runtime.JSValue, alpha: webidl.Opt(typedefs.CSSNumberish)) !void {
+pub fn call_constructor(instance: *runtime.Instance, colorSpace: typedefs.CSSKeywordish, channels: []const typedefs.CSSColorPercent, alpha: webidl.Opt(typedefs.CSSNumberish)) !void {
     _ = instance;
     _ = colorSpace;
     _ = channels;

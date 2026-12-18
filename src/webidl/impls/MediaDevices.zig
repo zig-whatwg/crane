@@ -107,7 +107,7 @@ pub fn call_getViewportMedia(instance: *runtime.Instance, options: webidl.Opt(di
 }
 
 /// Operation: setSupportedCaptureActions
-pub fn call_setSupportedCaptureActions(instance: *runtime.Instance, actions: runtime.JSValue) anyerror!void {
+pub fn call_setSupportedCaptureActions(instance: *runtime.Instance, actions: []const runtime.DOMString) anyerror!void {
     _ = instance;
     _ = actions;
     return error.NotImplemented;

@@ -697,7 +697,7 @@ pub const MLGraphBuilder = struct {
         return try MLGraphBuilderImpl.call_split(instance, input, splits, options);
     }
 
-    pub fn call_expand(instance: *runtime.Instance, input: *runtime.Instance, newShape: runtime.JSValue, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
+    pub fn call_expand(instance: *runtime.Instance, input: *runtime.Instance, newShape: []const u32, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_expand) @compileError("MLGraphBuilderImpl declares no call_expand: MLGraphBuilder.expand is not implemented");
 
         return try MLGraphBuilderImpl.call_expand(instance, input, newShape, options);
@@ -739,13 +739,13 @@ pub const MLGraphBuilder = struct {
         return try MLGraphBuilderImpl.call_reduceSum(instance, input, options);
     }
 
-    pub fn call_reshape(instance: *runtime.Instance, input: *runtime.Instance, newShape: runtime.JSValue, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
+    pub fn call_reshape(instance: *runtime.Instance, input: *runtime.Instance, newShape: []const u32, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_reshape) @compileError("MLGraphBuilderImpl declares no call_reshape: MLGraphBuilder.reshape is not implemented");
 
         return try MLGraphBuilderImpl.call_reshape(instance, input, newShape, options);
     }
 
-    pub fn call_slice(instance: *runtime.Instance, input: *runtime.Instance, starts: runtime.JSValue, sizes: runtime.JSValue, options: webidl.Opt(MLSliceOptions)) anyerror!*runtime.Instance {
+    pub fn call_slice(instance: *runtime.Instance, input: *runtime.Instance, starts: []const u32, sizes: []const u32, options: webidl.Opt(MLSliceOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_slice) @compileError("MLGraphBuilderImpl declares no call_slice: MLGraphBuilder.slice is not implemented");
 
         return try MLGraphBuilderImpl.call_slice(instance, input, starts, sizes, options);
@@ -805,7 +805,7 @@ pub const MLGraphBuilder = struct {
         return try MLGraphBuilderImpl.call_ceil(instance, input, options);
     }
 
-    pub fn call_tile(instance: *runtime.Instance, input: *runtime.Instance, repetitions: runtime.JSValue, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
+    pub fn call_tile(instance: *runtime.Instance, input: *runtime.Instance, repetitions: []const u32, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_tile) @compileError("MLGraphBuilderImpl declares no call_tile: MLGraphBuilder.tile is not implemented");
 
         return try MLGraphBuilderImpl.call_tile(instance, input, repetitions, options);
@@ -973,7 +973,7 @@ pub const MLGraphBuilder = struct {
         return try MLGraphBuilderImpl.call_dequantizeLinear(instance, input, scale, zeroPoint, options);
     }
 
-    pub fn call_concat(instance: *runtime.Instance, inputs: runtime.JSValue, axis: u32, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
+    pub fn call_concat(instance: *runtime.Instance, inputs: []const *runtime.Instance, axis: u32, options: webidl.Opt(MLOperatorOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_concat) @compileError("MLGraphBuilderImpl declares no call_concat: MLGraphBuilder.concat is not implemented");
 
         return try MLGraphBuilderImpl.call_concat(instance, inputs, axis, options);
@@ -1057,7 +1057,7 @@ pub const MLGraphBuilder = struct {
         return try MLGraphBuilderImpl.call_resample2d(instance, input, options);
     }
 
-    pub fn call_pad(instance: *runtime.Instance, input: *runtime.Instance, beginningPadding: runtime.JSValue, endingPadding: runtime.JSValue, options: webidl.Opt(MLPadOptions)) anyerror!*runtime.Instance {
+    pub fn call_pad(instance: *runtime.Instance, input: *runtime.Instance, beginningPadding: []const u32, endingPadding: []const u32, options: webidl.Opt(MLPadOptions)) anyerror!*runtime.Instance {
         if (comptime !implemented.call_pad) @compileError("MLGraphBuilderImpl declares no call_pad: MLGraphBuilder.pad is not implemented");
 
         return try MLGraphBuilderImpl.call_pad(instance, input, beginningPadding, endingPadding, options);
@@ -1131,6 +1131,17 @@ pub const MLGraphBuilder = struct {
             .{ .function = "call_constant__1", .implemented = @hasDecl(MLGraphBuilderImpl, "call_constant__1"), .args = &.{ .{ .kinds = &.{.string} }, .{ .kinds = &.{ .bigint, .numeric } } } },
             .{ .function = "call_constant__2", .implemented = @hasDecl(MLGraphBuilderImpl, "call_constant__2"), .args = &.{.{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "MLTensor")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").MLTensor.State) } else .other)} }} },
         } },
+    };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_expand", 0b10 },
+        .{ "call_reshape", 0b10 },
+        .{ "call_slice", 0b110 },
+        .{ "call_tile", 0b10 },
+        .{ "call_concat", 0b1 },
+        .{ "call_pad", 0b110 },
     };
 
     /// WebIDL interface types: the interface each interface-typed argument

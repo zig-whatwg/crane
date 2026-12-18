@@ -595,7 +595,8 @@ pub const AgentOptions = struct {
     /// trees whose counts reached zero (refcount step 7, dom.refcount_teardown).
     /// The host's event loop frees it a slice at a time between tasks, the end
     /// of a realm and the agent's end drain it, `requestGarbageCollection` and
-    /// a `.critical` `notifyMemoryPressure` drain it after collecting. The
+    /// a `.critical` `notifyMemoryPressure` drain it after collecting (inside
+    /// a DOM algorithm, at the outermost binding exit). The
     /// adapter counts every binding entry and every native-to-script callback
     /// invocation on its `algorithm_depth`: nothing is freed while it is not
     /// zero, and what is owed meanwhile runs when the outermost binding exit
@@ -1535,10 +1536,13 @@ pub inline fn nextEngineTaskDelay(agent: *Agent) ?u64 {
 }
 
 /// Collect `agent`'s garbage now, as completely as the engine can - for
-/// TestUtils.gc() only (never in a shipping configuration). The teardowns
-/// queued (AgentOptions.deferred_teardown) run before it returns - unless a
-/// DOM algorithm is on the agent's stack (asked from script: TestUtils.gc() is
-/// itself a binding entry), when they run at the outermost binding exit.
+/// TestUtils.gc() only (never in a shipping configuration). What the
+/// collection found dead is finalized, and the teardowns queued
+/// (AgentOptions.deferred_teardown) run, before it returns - unless a DOM
+/// algorithm is on the agent's stack (asked from script: TestUtils.gc() is
+/// itself a binding entry, and a getter a binding's conversion runs may call
+/// it), when both run at the outermost binding exit, before script resumes:
+/// a frame below may hold an object the collection found dead.
 pub inline fn requestGarbageCollection(agent: *Agent) void {
     impl.requestGarbageCollection(agent);
 }
@@ -1546,9 +1550,10 @@ pub inline fn requestGarbageCollection(agent: *Agent) void {
 /// The host wants `agent`'s memory back: it has just let go of what a page
 /// held (a navigation's old realm, a removed frame's), which is garbage now,
 /// or it is short of memory. The engine collects as `level` asks. No spec
-/// observes it; every engine answers, doing what it can. At `.critical` the
-/// teardowns the collections queued (AgentOptions.deferred_teardown) run
-/// before it returns.
+/// observes it; every engine answers, doing what it can. At `.critical` what
+/// the collections found dead is finalized and the teardowns they queued
+/// (AgentOptions.deferred_teardown) run before it returns - inside a DOM
+/// algorithm at the outermost binding exit, as `requestGarbageCollection`'s.
 pub inline fn notifyMemoryPressure(agent: *Agent, level: MemoryPressure) void {
     impl.notifyMemoryPressure(agent, level);
 }

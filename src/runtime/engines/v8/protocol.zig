@@ -342,15 +342,21 @@ pub fn nextEngineTaskDelay(agent: *Agent) ?u64 {
 /// A realm's agent is its isolate (context_manager records it so).
 /// LowMemoryNotification: a full, synchronous collection.
 pub fn requestGarbageCollection(agent: *Agent) void {
-    protocol_agents.collectGarbageNow(agent);
-    // "As completely as the engine can": the trees the collection queued for
-    // deferred teardown are freed before it returns - unless a DOM algorithm
-    // is on the agent's stack (TestUtils.gc() from script is itself a binding
-    // entry), when they are freed at the outermost binding exit instead
-    // (dom_algorithm.zig; refcount design 9, risk 4).
+    // "As completely as the engine can": what the collection found dead is
+    // finalized, and the trees it queued for deferred teardown are freed,
+    // before it returns - unless a DOM algorithm is on the agent's stack
+    // (TestUtils.gc() from script is itself a binding entry; a getter a
+    // binding's conversion ran may call it), when both run at the outermost
+    // binding exit instead, before script resumes: a frame below may hold an
+    // object the collection found dead (dom_algorithm.zig; refcount design
+    // 9, risk 4; GitHub #505, finalizer_safe_point.zig).
     if (protocol_agents.deferredTeardownOf(isolateOf(agent))) |queue| {
-        if (queue.oweDrainIfInAlgorithm()) return;
+        if (queue.oweRequestedCollection()) {
+            protocol_agents.collectGarbageOwing(agent);
+            return;
+        }
     }
+    protocol_agents.collectGarbageNow(agent);
     protocol_agents.drainDeferredTeardown(agent);
 }
 

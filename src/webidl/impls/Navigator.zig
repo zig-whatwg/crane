@@ -382,7 +382,7 @@ pub fn call_canShare(instance: *runtime.Instance, data: webidl.Opt(dictionaries.
 }
 
 /// Operation: requestMediaKeySystemAccess
-pub fn call_requestMediaKeySystemAccess(instance: *runtime.Instance, keySystem: runtime.DOMString, supportedConfigurations: runtime.JSValue) anyerror!runtime.JSValue {
+pub fn call_requestMediaKeySystemAccess(instance: *runtime.Instance, keySystem: runtime.DOMString, supportedConfigurations: []const dictionaries.MediaKeySystemConfiguration) anyerror!runtime.JSValue {
     _ = instance;
     _ = keySystem;
     _ = supportedConfigurations;

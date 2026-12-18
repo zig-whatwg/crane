@@ -321,7 +321,7 @@ pub const EditContext = struct {
         try event_handlers.setValue(EventHandler, instance, "oncompositionend", value);
     }
 
-    pub fn call_updateCharacterBounds(instance: *runtime.Instance, rangeStart: u32, characterBounds: runtime.JSValue) anyerror!void {
+    pub fn call_updateCharacterBounds(instance: *runtime.Instance, rangeStart: u32, characterBounds: []const *runtime.Instance) anyerror!void {
         if (comptime !implemented.call_updateCharacterBounds) @compileError("EditContextImpl declares no call_updateCharacterBounds: EditContext.updateCharacterBounds is not implemented");
 
         return try EditContextImpl.call_updateCharacterBounds(instance, rangeStart, characterBounds);
@@ -363,6 +363,12 @@ pub const EditContext = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_ontextupdate", "set_ontextformatupdate", "set_oncharacterboundsupdate", "set_oncompositionstart", "set_oncompositionend" };
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_updateCharacterBounds", 0b10 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

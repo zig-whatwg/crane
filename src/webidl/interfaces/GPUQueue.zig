@@ -197,7 +197,7 @@ pub const GPUQueue = struct {
         return try GPUQueueImpl.call_onSubmittedWorkDone(instance);
     }
 
-    pub fn call_submit(instance: *runtime.Instance, commandBuffers: runtime.JSValue) anyerror!void {
+    pub fn call_submit(instance: *runtime.Instance, commandBuffers: []const *runtime.Instance) anyerror!void {
         if (comptime !implemented.call_submit) @compileError("GPUQueueImpl declares no call_submit: GPUQueue.submit is not implemented");
 
         return try GPUQueueImpl.call_submit(instance, commandBuffers);
@@ -220,6 +220,12 @@ pub const GPUQueue = struct {
 
         return try GPUQueueImpl.call_copyExternalImageToTexture(instance, source, destination, copySize);
     }
+
+    /// WebIDL sequence arguments: the slice parameters that are one sequence
+    /// argument, converted in their place, never a variadic (bit i = argument i).
+    pub const sequence_arguments = .{
+        .{ "call_submit", 0b1 },
+    };
 
     /// WebIDL interface types: the interface each interface-typed argument
     /// and attribute value converts to - a TypeError unless the value implements

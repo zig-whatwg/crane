@@ -24,7 +24,7 @@ pub fn installHooks() void {
     }
 }
 
-pub fn call_setPathData(instance: *runtime.Instance, pathData: runtime.JSValue) anyerror!void {
+pub fn call_setPathData(instance: *runtime.Instance, pathData: []const *runtime.Instance) anyerror!void {
     if (comptime !implemented.call_setPathData) @compileError("SVGPathDataImpl declares no call_setPathData: SVGPathData.setPathData is not implemented");
 
     return try SVGPathDataImpl.call_setPathData(instance, pathData);
@@ -35,6 +35,12 @@ pub fn call_getPathData(instance: *runtime.Instance, settings: webidl.Opt(SVGPat
 
     return try SVGPathDataImpl.call_getPathData(instance, settings);
 }
+
+/// WebIDL sequence arguments: the slice parameters that are one sequence
+/// argument, converted in their place, never a variadic (bit i = argument i).
+pub const sequence_arguments = .{
+    .{ "call_setPathData", 0b1 },
+};
 
 /// WebIDL interface types: the interface each interface-typed argument
 /// and attribute value converts to - a TypeError unless the value implements
