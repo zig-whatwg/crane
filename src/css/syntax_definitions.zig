@@ -54,6 +54,17 @@ pub const DataType = enum {
         }
         return null;
     }
+
+    /// The data type's name, as a syntax string spells it inside `<>`.
+    pub fn spelling(self: DataType) []const u8 {
+        return switch (self) {
+            .length_percentage => "length-percentage",
+            .transform_function => "transform-function",
+            .custom_ident => "custom-ident",
+            .transform_list => "transform-list",
+            inline else => |tag| @tagName(tag),
+        };
+    }
 };
 
 /// A component's repetition grammar; transform-list is already repeated.
@@ -106,7 +117,26 @@ pub fn parseTokens(allocator: Allocator, stream: *tokens.Tokenizer) ParseError!D
     return definition;
 }
 
-const ParseError = Allocator.Error || error{InvalidSyntax};
+/// One <syntax-component> - a data type name or an identifier, with its
+/// optional multiplier - from Values 5 tokens, as CSS Mixins 1 §2.1's
+/// `<css-type>` takes one without type() (Blink ConsumeCSSType ->
+/// CSSSyntaxDefinition::ConsumeComponent). The caller checks what follows.
+/// On invalid syntax or OOM, leave the caller's tokenizer unchanged.
+pub fn parseComponentTokens(allocator: Allocator, stream: *tokens.Tokenizer) ParseError!Definition {
+    var input: Input = .{ .stream = stream.*, .front = .token };
+    const components = try allocator.alloc(Component, 1);
+    errdefer allocator.free(components);
+    components[0] = try consumeComponent(allocator, &input);
+    stream.* = input.stream;
+    return .{ .allocator = allocator, .universal = false, .components = components };
+}
+
+/// The universal syntax definition (`*`), owning nothing.
+pub fn universal(allocator: Allocator) Definition {
+    return .{ .allocator = allocator, .universal = true, .components = &.{} };
+}
+
+pub const ParseError = Allocator.Error || error{InvalidSyntax};
 
 /// Two lexical fronts feed one component/multiplier/alternative grammar.
 /// In the string front a comment is invalid before the tokenizer can skip it.
