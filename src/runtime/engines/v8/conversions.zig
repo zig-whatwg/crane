@@ -48,8 +48,8 @@ pub fn mayHoldPlatformObject(comptime T: type) bool {
         if (info == .optional) break :blk mayHoldPlatformObject(info.optional.child);
         if (info == .@"struct" and @hasField(T, "value") and @hasField(T, "was_passed")) break :blk mayHoldPlatformObject(@FieldType(T, "value"));
         if (info == .@"union" and info.@"union".tag_type != null) {
-            for (info.@"union".fields) |field| {
-                if (mayHoldPlatformObject(field.type)) break :blk true;
+            for (info.@"union".field_types) |field_type| {
+                if (mayHoldPlatformObject(field_type)) break :blk true;
             }
         }
         break :blk false;

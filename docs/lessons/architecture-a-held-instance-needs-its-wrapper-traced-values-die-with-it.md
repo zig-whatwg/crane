@@ -1,0 +1,12 @@
+# Architecture: A held instance needs its wrapper - its traced values die with the wrapper
+
+**Date**: 2026-12-18
+**Lesson**: In Crane a platform object keeps the JavaScript values it holds for script on traced edges from its wrapper, so native code that holds the instance across script must keep the wrapper alive too. Delaying the finalizer is not enough.
+
+**Why**: `engine.traceValue` and `engine.traceChild` hang their edges on the owner's wrapper (V8: private properties of the wrapper). When the collector finds the wrapper dead, those values go in the same collection. The instance itself lives until its finalizer runs at the agent's next safe point. In between it is half torn down: its native state is intact and its traced values are gone. Blink traces such values from the C++ object instead (`AbortSignal::Trace` visits `abort_reason_`). Gecko and WebKit keep them on a reference-counted object. In all three engines a live object keeps its values.
+
+**What Happened**: Lane seq1's first design claimed that a converted sequence element survives a later argument's conversion because "finalizers wait for the DOM-algorithm depth". The first run found that a forced collection (TestUtils.gc()) drained every finalizer whatever the depth, and proposed deferring those finalizers as the fix. The red tests ran each case twice, with a forced collection and with a natural one (the getter allocates until the engine has collected twice). The natural case failed on main too: `new Request(url, {signal: AbortSignal.abort('why'), get window() { delete this.signal; ... }})` gave a request whose signal was aborted with reason `undefined`. The signal's finalizer had waited, as designed, but its reason lived only on an edge from its wrapper, and the collection had taken the wrapper.
+
+**Fix**: The binding call keeps the Global of every platform object its conversions reached through a member, an element or a record value until it returns: the agent's call roots (isolate_templates.CallRoots, dom_algorithm.keepForCall). Direct arguments need nothing, because V8's argument slots root them. The design gap for other native holders is GitHub #604.
+
+**Takeaway**: **To keep an instance across script, keep its wrapper: a root for the frame's duration, or a hold. Deferring the finalizer only stops the teardown, and the values traced from the wrapper are already gone. Always test both a forced collection and one the engine runs by itself: they fail differently.**
