@@ -312,7 +312,7 @@ fn typeRetainsContextIn(comptime T: type, comptime walking: []const type) bool {
         // unions out of that count: webidl.Opt(SaveFilePickerOptions)).
         for (walking) |entered| if (entered == T) break :blk false;
 
-        // A sequence converts element by element (fromV8Sequence), a dictionary
+        // A sequence converts element by element (conv.sequenceFromIterable), a dictionary
         // member by member, and a union by trying its arms - each with these
         // same rules, the context used only while it does. So each is inert
         // exactly when every part is: one callback member, function pointer or
@@ -2011,12 +2011,12 @@ pub fn needsArgCleanup(comptime T: type) bool {
     // it for the agent's life: `new ResizeObserver(fn)`, `canvas.toBlob(fn)`,
     // `new Observable(fn)`.
     if (isCallbackValueType(T)) return true;
-    // Generic slice types (sequences) - allocated by fromV8Sequence
+    // Generic slice types (sequences) - allocated by conv.sequenceFromIterable
     // This handles []const JSValue, []const DOMString, etc.
     if (@typeInfo(T) == .pointer) {
         const ptr_info = @typeInfo(T).pointer;
         if (ptr_info.size == .slice) {
-            // All slices from fromV8Sequence are allocated and need cleanup
+            // Every sequence the conversion made is allocated and needs cleanup
             return true;
         }
         // A boxed dictionary member (`isBoxedDictionary`): the box is an
@@ -2078,7 +2078,7 @@ pub fn freeConvertedArg(comptime T: type, allocator: std.mem.Allocator, arg: T) 
         freeConvertedArg(Pointee, allocator, arg.*);
         allocator.destroy(@as(*Pointee, @constCast(arg)));
     } else if (@typeInfo(T) == .pointer and @typeInfo(T).pointer.size == .slice) {
-        // Generic slice types (sequences) - allocated by fromV8Sequence
+        // Generic slice types (sequences) - allocated by conv.sequenceFromIterable
         // First free each element if needed, then free the slice itself
         const ElemType = @typeInfo(T).pointer.child;
         if (comptime needsArgCleanup(ElemType) or anyHandleIsKeptOnlyAsHandle(ElemType)) {

@@ -817,59 +817,6 @@ pub fn fromV8ValueTyped(
     return JSValue.fromLocal(value);
 }
 
-/// Convert V8 Array to Zig sequence
-///
-/// Allocates memory for the sequence and converts each element.
-/// Caller must free the returned slice when done.
-pub fn fromV8Sequence(
-    comptime T: type,
-    /// The interface each element converts to, for an interface type's
-    /// elements (`fromV8ValueAs`); null for any other element type.
-    comptime Interface: ?type,
-    allocator: std.mem.Allocator,
-    isolate: *v8.Isolate,
-    context: *v8.Context,
-    array: *v8.Array,
-) ConversionError![]T {
-    const length = v8.v8_Array_Length(array);
-    const slice = try allocator.alloc(T, length);
-    errdefer allocator.free(slice);
-    // An element that fails ends the conversion with the ones before it
-    // converted - their strings copied, a buffer source's reference kept -
-    // and they are freed here, before the slice (errdefers run last first).
-    // Kept, every sequence argument that failed part-way leaked them
-    // (docs/lessons/architecture-a-conversion-that-fails-part-way-converted-the-rest.md).
-    var converted: usize = 0;
-    errdefer for (slice[0..converted]) |element| interface_mod.freeSequenceElement(T, allocator, element);
-
-    for (0..length) |i| {
-        // Use v8_Object_Get with integer key instead of v8_Array_Get to properly
-        // walk the prototype chain for holey arrays. Per WebIDL spec, sequence
-        // conversion must use [[Get]] which includes prototype lookup.
-        //
-        // Both handles are this loop's: the key goes once Get has read it,
-        // and the element once its conversion is done with it - by the rule
-        // the binding applies to an argument (`releaseElementHandle`). Kept,
-        // they were two Globals per element of every sequence argument.
-        const index_key = v8.v8_Integer_New(isolate, @intCast(i));
-        defer v8.v8_Value_Dispose(@ptrCast(index_key));
-        // Get fails only when it threw ("? Get"): the exception is pending.
-        const v8_value = v8.v8_Object_Get(@ptrCast(array), context, @ptrCast(index_key)) orelse return ConversionError.ExceptionPending;
-        const element = fromV8ValueAs(T, Interface, allocator, isolate, context, v8_value) catch |err| {
-            if (comptime interface_mod.argHandleIsCopied(T) or interface_mod.argumentHandleIsKeptInValue(T)) v8.v8_Value_Dispose(v8_value);
-            return err;
-        };
-        releaseElementHandle(T, element, isolate, v8_value) catch |err| {
-            interface_mod.freeSequenceElement(T, allocator, element);
-            return err;
-        };
-        slice[i] = element;
-        converted += 1;
-    }
-
-    return slice;
-}
-
 /// Release the handle `element` was converted from, when nothing refers to it
 /// any more: always for a conversion that copies (`argHandleIsCopied`), and
 /// for any other type when the value proves it (`conversionLeavesHandle`: an
@@ -1029,7 +976,7 @@ fn iteratorMethodOf(isolate: *v8.Isolate, context: *v8.Context, object: *v8.Valu
 /// turn: the item's conversion runs before the next IteratorStepValue, so
 /// what it observes interleaves with the iterator as the spec says.
 ///
-/// Each item's handle is released by the rule fromV8Sequence applies to an
+/// Each item's handle is released by the rule the binding applies to an
 /// element (`releaseElementHandle`). On failure the items converted so far
 /// are freed (`interface.freeConvertedArg`), and the iterator is not closed:
 /// the spec's conversion does not close it. The result is allocated at its
@@ -1099,20 +1046,27 @@ fn ItemConversion(comptime T: type, comptime Interface: ?type) type {
 }
 
 /// WebIDL 3.2.21 step 4 for a sequence type `S` (a slice): "create a
-/// sequence from V and method", `method` V's @@iterator (BORROWED). An Array
-/// is read index by index (`fromV8Sequence`), as before: what its own
-/// iterator yields, unless script replaced Array.prototype[@@iterator]. Blink
-/// takes the same fast path for anything IsArray()
-/// (NativeValueTraits<IDLSequence<T>>::NativeValue,
-/// bindings/core/v8/native_value_traits_impl.h, crbug.com/715122). Any other
-/// iterable - a Map, a Set, a generator, a platform object's iterator - is
-/// iterated.
+/// sequence from V and method", `method` V's @@iterator (BORROWED), which
+/// step 2 got once. An Array is iterated like every other iterable
+/// (3.2.21.1): through that method, which script may have replaced - the
+/// array's own @@iterator or Array.prototype's - and with the array iterator
+/// reading the length at each step, so an element's conversion that shrinks
+/// or grows the array changes what follows. Gecko (ForOfIterator, Codegen.py)
+/// and WebKit (forEachInIterable; its fast path only while
+/// isIteratorProtocolFastAndNonObservable, JSDOMConvertSequences.h) do the
+/// same. Blink reads an Array index by index, re-reading its length but never
+/// its @@iterator (NativeValueTraits<IDLSequence<T>>::NativeValue,
+/// native_value_traits_impl.h, crbug.com/715122). Crane read an Array that
+/// way too - and up to its length at the start - until the binding came to
+/// convert every sequence argument itself (GitHub #505): the impls had
+/// iterated (engine.iterate), and webidl/ecmascript-binding/
+/// sequence-conversion.html's replaced iterators and FileAPI's "Changes to
+/// the blobParts array" would have been lost.
 ///
 /// `Interface` is the interface each element converts to, for a sequence of
 /// an interface type (`fromV8ValueAs`); null for any other element type.
 fn sequenceFromMethod(comptime S: type, comptime Interface: ?type, allocator: std.mem.Allocator, isolate: *v8.Isolate, context: *v8.Context, value: *v8.Value, method: *v8.Value) ConversionError!S {
     const Elem = @typeInfo(S).pointer.child;
-    if (v8.v8_Value_IsArray(value)) return fromV8Sequence(Elem, Interface, allocator, isolate, context, @ptrCast(value));
     return sequenceFromIterable(Elem, allocator, isolate, context, value, method, ItemConversion(Elem, Interface).convert);
 }
 
