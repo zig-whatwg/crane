@@ -20,6 +20,9 @@ pub const Node = struct {
     children: std.ArrayList(u64) = .empty,
     attributes: std.ArrayList(struct { []const u8, []const u8 }) = .empty,
     natural: platform.NaturalSize = .{},
+    /// Freed (`free`): its id names nothing, as a LayoutNode kept past its
+    /// node's end does in Crane.
+    freed: bool = false,
 };
 
 /// Node 1 is the document; ids are indexes + 1.
@@ -74,6 +77,15 @@ pub const TestTree = struct {
         const position = std.mem.indexOfScalar(u64, list.items, node).?;
         _ = list.orderedRemove(position);
         self.nodes.items[node - 1].parent = 0;
+    }
+
+    /// Free `node` and its subtree (out of every tree: `remove` first): their
+    /// ids name nothing from here on - a report read lazily may name a node
+    /// freed since (protocol 6.9 `.removed`).
+    pub fn free(self: *TestTree, node: u64) void {
+        const n = &self.nodes.items[node - 1];
+        n.freed = true;
+        for (n.children.items) |child| self.free(child);
     }
 
     /// A node made out of any tree, to insert later (insertBefore).
@@ -144,7 +156,9 @@ pub const TestTree = struct {
 
     fn nodeOf(self: *TestTree, node: LayoutNode) ?*Node {
         if (node.id == 0 or node.id > self.nodes.items.len) return null;
-        return &self.nodes.items[node.id - 1];
+        const n = &self.nodes.items[node.id - 1];
+        if (n.freed) return null;
+        return n;
     }
 
     fn childrenOf(context: ?*anyopaque, node: LayoutNode, out: [*]LayoutNode, capacity: u32) callconv(.c) u32 {

@@ -55,6 +55,9 @@ const Allocator = std.mem.Allocator;
 pub const Report = struct {
     node: LayoutNode,
     reason: platform.InvalidationReason,
+    /// `.inserted` and `.removed`: the node inserted into or removed from
+    /// `node`; `.none` for one that makes no box, and for every other reason.
+    child: LayoutNode = .none,
 };
 
 /// One document's layout: its box tree and what it was built from.
@@ -136,11 +139,11 @@ pub const Layout = struct {
     /// Crane reported a change (protocol 6.9 invalidateLayout): the next
     /// read lays out what it reaches. Nothing is kept for a document not
     /// laid out yet: its first read lays it all out.
-    pub fn invalidate(self: *Layout, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
+    pub fn invalidate(self: *Layout, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason, child: LayoutNode) void {
         const doc = self.documents.get(document.id) orelse return;
         if (doc.reports_overflowed) return;
         if (doc.reports.items.len >= doc.reportLimit()) return self.overflow(doc);
-        doc.reports.append(self.allocator, .{ .node = node, .reason = reason }) catch self.overflow(doc);
+        doc.reports.append(self.allocator, .{ .node = node, .reason = reason, .child = child }) catch self.overflow(doc);
     }
 
     fn overflow(self: *Layout, doc: *DocumentLayout) void {
@@ -331,8 +334,8 @@ pub fn Operations(comptime layoutOf: fn (*BrowserPlatform) *Layout) type {
         }
 
         /// Kept for the next read, which lays out what it reaches.
-        pub fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason) void {
-            layoutOf(browser).invalidate(document, node, reason);
+        pub fn invalidateLayout(browser: *BrowserPlatform, document: LayoutNode, node: LayoutNode, reason: platform.InvalidationReason, child: LayoutNode) void {
+            layoutOf(browser).invalidate(document, node, reason, child);
         }
 
         pub fn forceLayout(browser: *BrowserPlatform, document: LayoutNode) void {

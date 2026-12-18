@@ -68,13 +68,35 @@ const Fixture = struct {
     fn mutated(self: *Fixture, node: u64, reason: platform.InvalidationReason) void {
         self.note("{s} {d}; ", .{ @tagName(reason), node });
         self.tree.touch();
-        self.layout.invalidate(TestTree.document, .{ .id = node }, reason);
+        self.layout.invalidate(TestTree.document, .{ .id = node }, reason, .none);
+    }
+
+    /// `child` inserted into `parent` (DOM insert): its report names both,
+    /// `child` none for a node that makes no box (a comment).
+    fn inserted(self: *Fixture, parent: u64, child: u64) void {
+        self.note("inserted {d} {d}; ", .{ parent, child });
+        self.tree.touch();
+        const named: u64 = if (self.tree.at(child).kind == .none) 0 else child;
+        self.layout.invalidate(TestTree.document, .{ .id = parent }, .inserted, .{ .id = named });
+    }
+
+    /// `child` removed from `parent` (DOM remove).
+    fn removed(self: *Fixture, parent: u64, child: u64) void {
+        self.note("removed {d} {d}; ", .{ parent, child });
+        self.tree.touch();
+        const named: u64 = if (self.tree.at(child).kind == .none) 0 else child;
+        self.layout.invalidate(TestTree.document, .{ .id = parent }, .removed, .{ .id = named });
+    }
+
+    /// Source nodes box generation has read so far.
+    fn visits(self: *Fixture) u64 {
+        return self.doc().tree.visits;
     }
 
     /// A style change narrowed to an element: its report alone.
     fn restyled(self: *Fixture, node: u64) void {
         self.note("style {d}; ", .{node});
-        self.layout.invalidate(TestTree.document, .{ .id = node }, .style);
+        self.layout.invalidate(TestTree.document, .{ .id = node }, .style, .none);
     }
 
     fn rect(self: *Fixture, node: u64) !Rect {
@@ -243,6 +265,229 @@ test "a removed element's boxes are freed and what followed it moves up" {
     try testing.expectEqual(boxes - 2, f.doc().tree.liveCount());
     try testing.expectEqual(@as(f64, 10), (try f.rect(c)).y);
     try testing.expectError(error.NoBox, f.rect(b));
+    _ = a;
+}
+
+// ---------------------------------------------------------------------------
+// One child inserted or removed (GitHub #584): the report names the child,
+// and the layout generates its boxes alone - its parent's level is read
+// again only when the change adds, splits or merges an anonymous block.
+// ---------------------------------------------------------------------------
+
+/// A body of `count` blocks 2px high, and the node ids of the first and last.
+fn blocks(f: *Fixture, count: usize) !struct { u64, u64, u64 } {
+    _, const body = try test_tree.page(&f.tree);
+    var first: u64 = 0;
+    var last: u64 = 0;
+    for (0..count) |i| {
+        const div = try f.tree.element(body, "div", sized(test_tree.block(), null, 2));
+        if (i == 0) first = div;
+        last = div;
+    }
+    return .{ body, first, last };
+}
+
+test "an empty Text node appended to a parent of 1,000 blocks generates and lays out nothing" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const body, _, _ = try blocks(&f, 1000);
+    try f.start();
+    const full = f.layout.full_passes;
+    const visits = f.visits();
+    const layouts = f.doc().tree.layouts;
+    for (0..50) |_| {
+        const text = try f.tree.create(.{ .kind = .text, .text = "", .has_style = false });
+        try f.tree.insertBefore(body, text, 0);
+        f.inserted(body, text);
+        try f.expectWhole();
+    }
+    try testing.expectEqual(full, f.layout.full_passes);
+    try testing.expectEqual(visits, f.visits());
+    try testing.expectEqual(layouts, f.doc().tree.layouts);
+}
+
+test "a comment, collapsible white space between blocks and a display: none element inserted generate and lay out nothing" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const body, const first, _ = try blocks(&f, 1000);
+    try f.start();
+    const full = f.layout.full_passes;
+    const visits = f.visits();
+    const layouts = f.doc().tree.layouts;
+    const comment = try f.tree.create(.{ .kind = .none, .has_style = false });
+    try f.tree.insertBefore(body, comment, first);
+    f.inserted(body, comment);
+    try f.expectWhole();
+    const space = try f.tree.create(.{ .kind = .text, .text = " \n\t ", .has_style = false });
+    try f.tree.insertBefore(body, space, first);
+    f.inserted(body, space);
+    try f.expectWhole();
+    const hidden = try f.tree.create(.{ .kind = .element, .name = "div", .style = test_tree.none() });
+    _ = try f.tree.text(hidden, "XX");
+    try f.tree.insertBefore(body, hidden, 0);
+    f.inserted(body, hidden);
+    try f.expectWhole();
+    try testing.expectEqual(full, f.layout.full_passes);
+    try testing.expectEqual(visits, f.visits());
+    try testing.expectEqual(layouts, f.doc().tree.layouts);
+}
+
+test "an element prepended or appended to 1,000 blocks generates itself alone; removing it generates nothing" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const body, const first, const last = try blocks(&f, 1000);
+    try f.start();
+    const full = f.layout.full_passes;
+    for ([_]u64{ first, 0 }) |before| {
+        const div = try f.tree.create(.{ .kind = .element, .name = "div", .style = sized(test_tree.block(), null, 5) });
+        _ = try f.tree.text(div, "XX");
+        const visits = f.visits();
+        const layouts = f.doc().tree.layouts;
+        try f.tree.insertBefore(body, div, before);
+        f.inserted(body, div);
+        try f.expectWhole();
+        // The div and its text: no sibling read again.
+        try testing.expectEqual(visits + 2, f.visits());
+        // The div, its line, the body, the root.
+        try testing.expect(f.doc().tree.layouts - layouts <= 4);
+        try testing.expectEqual(@as(f64, if (before == 0) 1998 else 2003), (try f.rect(last)).y);
+        f.tree.remove(div);
+        f.removed(body, div);
+        try f.expectWhole();
+        try testing.expectEqual(visits + 2, f.visits());
+        try testing.expectEqual(@as(f64, 1998), (try f.rect(last)).y);
+        try testing.expectError(error.NoBox, f.rect(div));
+    }
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
+test "a span inserted into a paragraph's inline content generates itself alone; one taken out frees its boxes" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "p", sized(test_tree.block(), 100, null));
+    const a = try f.tree.text(p, "XX ");
+    _ = try f.tree.text(p, "XX");
+    for (0..200) |_| _ = try f.tree.element(body, "div", sized(test_tree.block(), null, 2));
+    try f.start();
+    const full = f.layout.full_passes;
+    const visits = f.visits();
+    const span = try f.tree.create(.{ .kind = .element, .name = "span", .style = test_tree.inlineBox() });
+    _ = try f.tree.text(span, "XXXXXXX");
+    try f.tree.insertBefore(p, span, f.tree.at(p).children.items[1]);
+    f.inserted(p, span);
+    try f.expectWhole();
+    try testing.expectEqual(visits + 2, f.visits());
+    try testing.expectEqual(@as(f64, 20), (try f.rect(p)).height);
+    f.tree.remove(span);
+    f.removed(p, span);
+    try f.expectWhole();
+    try testing.expectEqual(visits + 2, f.visits());
+    try testing.expectEqual(@as(f64, 10), (try f.rect(p)).height);
+    try testing.expectEqual(full, f.layout.full_passes);
+    _ = a;
+}
+
+test "an insertion or removal that changes a level's anonymous blocks generates the level again, correctly" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const p = try f.tree.element(body, "div", sized(test_tree.block(), 100, null));
+    _ = try f.tree.text(p, " ");
+    const t = try f.tree.text(p, "XX");
+    _ = try f.tree.text(p, " ");
+    const q = try f.tree.element(body, "div", test_tree.block());
+    const b1 = try f.tree.element(q, "div", sized(test_tree.block(), null, 3));
+    _ = try f.tree.text(q, "\n  ");
+    const b2 = try f.tree.element(q, "div", sized(test_tree.block(), null, 3));
+    try f.start();
+    const full = f.layout.full_passes;
+    // A block into inline content: the inline runs are wrapped, the white
+    // space beside the block dropped.
+    const block = try f.tree.create(.{ .kind = .element, .name = "div", .style = sized(test_tree.block(), null, 4) });
+    try f.tree.insertBefore(p, block, t);
+    f.inserted(p, block);
+    try f.expectWhole();
+    // Text into a level of blocks: an anonymous block around it, the white
+    // space beside it in it.
+    const text = try f.tree.create(.{ .kind = .text, .text = "YY", .has_style = false });
+    try f.tree.insertBefore(q, text, b2);
+    f.inserted(q, text);
+    try f.expectWhole();
+    // The block between two inline runs goes: they merge.
+    f.tree.remove(block);
+    f.removed(p, block);
+    try f.expectWhole();
+    // The last blocks go: the white space has boxes again.
+    f.tree.remove(text);
+    f.removed(q, text);
+    try f.expectWhole();
+    f.tree.remove(b1);
+    f.removed(q, b1);
+    try f.expectWhole();
+    f.tree.remove(b2);
+    f.removed(q, b2);
+    try f.expectWhole();
+    // An inline box that holds a block now (block-in-inline).
+    const span = try f.tree.create(.{ .kind = .element, .name = "span", .style = test_tree.inlineBox() });
+    const inner = try f.tree.create(.{ .kind = .element, .name = "div", .style = sized(test_tree.block(), null, 4) });
+    try f.tree.insertBefore(span, inner, 0);
+    try f.tree.insertBefore(p, span, 0);
+    f.inserted(p, span);
+    try f.expectWhole();
+    // A display: contents element's children are the level's.
+    const contents = try f.tree.create(.{ .kind = .element, .name = "div", .style = test_tree.contents() });
+    _ = try f.tree.text(contents, "ZZ");
+    try f.tree.insertBefore(body, contents, q);
+    f.inserted(body, contents);
+    try f.expectWhole();
+    f.tree.remove(contents);
+    f.removed(body, contents);
+    try f.expectWhole();
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
+test "a removed node freed by the read: its boxes still go - by the id kept, or its parent's level read again" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const a = try f.tree.element(body, "div", sized(test_tree.block(), null, 3));
+    const contents = try f.tree.element(body, "div", test_tree.contents());
+    _ = try f.tree.element(contents, "div", sized(test_tree.block(), null, 7));
+    const c = try f.tree.element(body, "div", sized(test_tree.block(), null, 3));
+    try f.start();
+    const full = f.layout.full_passes;
+    f.tree.remove(a);
+    f.tree.free(a);
+    f.removed(body, a);
+    try f.expectWhole();
+    f.tree.remove(contents);
+    f.tree.free(contents);
+    f.removed(body, contents);
+    try f.expectWhole();
+    try testing.expectEqual(@as(f64, 0), (try f.rect(c)).y);
+    try testing.expectEqual(full, f.layout.full_passes);
+}
+
+test "insertions and removals read together: a box whose node a later report moves is never an insertion's anchor" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _, const body = try test_tree.page(&f.tree);
+    const s = try f.tree.element(body, "div", sized(test_tree.block(), null, 3));
+    const a = try f.tree.element(body, "div", sized(test_tree.block(), null, 5));
+    try f.start();
+    const full = f.layout.full_passes;
+    // [s, a] -> append c: [s, a, c] -> move s before c: [a, s, c]; one read.
+    const c = try f.tree.create(.{ .kind = .element, .name = "div", .style = sized(test_tree.block(), null, 7) });
+    try f.tree.insertBefore(body, c, 0);
+    f.inserted(body, c);
+    f.tree.remove(s);
+    f.removed(body, s);
+    try f.tree.insertBefore(body, s, c);
+    f.inserted(body, s);
+    try f.expectWhole();
+    try testing.expectEqual(@as(f64, 8), (try f.rect(c)).y);
+    try testing.expectEqual(full, f.layout.full_passes);
     _ = a;
 }
 
@@ -681,7 +926,7 @@ const Fuzz = struct {
                         if (r.boolean()) f.tree.at(child).style.font_size = f.tree.at(element).style.font_size;
                     }
                     f.note("inherited {d}; ", .{element});
-                    f.layout.invalidate(TestTree.document, .{ .id = element }, .inherited);
+                    f.layout.invalidate(TestTree.document, .{ .id = element }, .inherited, .none);
                 }
             },
             // An element or a text inserted.
@@ -689,17 +934,28 @@ const Fuzz = struct {
                 const parent = self.container();
                 const children = f.tree.at(parent).children.items;
                 const before: u64 = if (children.len == 0 or r.boolean()) 0 else children[r.uintLessThan(usize, children.len)];
-                const node = if (r.uintLessThan(u8, 3) == 0) blk: {
+                const node = if (self.version >= 3 and r.uintLessThan(u8, 10) == 0)
+                    // A comment: a node that makes no box.
+                    try f.tree.create(.{ .kind = .none, .has_style = false })
+                else if (r.uintLessThan(u8, 3) == 0) blk: {
                     const id = try f.tree.create(.{ .kind = .text, .text = self.word(), .has_style = false });
                     try self.texts.append(testing.allocator, id);
                     break :blk id;
                 } else blk: {
                     const id = try f.tree.create(.{ .kind = .element, .name = "div", .style = self.style() });
                     try self.elements.append(testing.allocator, id);
+                    // Now and then with children of its own, made before it
+                    // is inserted (their reports before its own).
+                    if (self.version >= 3 and r.uintLessThan(u8, 3) == 0) {
+                        for (0..1 + r.uintLessThan(usize, 3)) |_| {
+                            const inner = if (r.boolean()) try self.addText(id) else try self.addElement(id);
+                            f.inserted(id, inner);
+                        }
+                    }
                     break :blk id;
                 };
                 try f.tree.insertBefore(parent, node, self.slot(parent, before));
-                f.mutated(parent, .tree);
+                if (self.version >= 3) f.inserted(parent, node) else f.mutated(parent, .tree);
             },
             // A node removed.
             4 => {
@@ -709,7 +965,15 @@ const Fuzz = struct {
                 const parent = f.tree.at(node).parent;
                 if (parent == 0) return;
                 f.tree.remove(node);
-                f.mutated(parent, .tree);
+                if (self.version < 3) return f.mutated(parent, .tree);
+                f.removed(parent, node);
+                // Freed before the read now and then: its id names nothing
+                // when the report is read.
+                if (r.uintLessThan(u8, 4) == 0) {
+                    f.note("free {d}; ", .{node});
+                    self.forget(node);
+                    f.tree.free(node);
+                }
             },
             // A connected node moved elsewhere (never into itself).
             else => {
@@ -720,11 +984,21 @@ const Fuzz = struct {
                 const parent = self.container();
                 if (self.inside(parent, node)) return;
                 f.tree.remove(node);
+                if (self.version >= 3) f.removed(old_parent, node);
                 try f.tree.insertBefore(parent, node, self.slot(parent, 0));
+                if (self.version >= 3) return f.inserted(parent, node);
                 f.mutated(old_parent, .tree);
                 f.mutated(parent, .tree);
             },
         }
+    }
+
+    /// Drop `node`'s subtree from the pools: it is freed.
+    fn forget(self: *Fuzz, node: u64) void {
+        for ([_]*std.ArrayList(u64){ &self.elements, &self.texts, &self.pseudos }) |pool| {
+            if (std.mem.indexOfScalar(u64, pool.items, node)) |i| _ = pool.swapRemove(i);
+        }
+        for (self.f.tree.at(node).children.items) |child| self.forget(child);
     }
 
     /// A read of a random node's box, whatever it answers.
@@ -766,6 +1040,11 @@ fn fuzzRound(seed: u64, version: u8) !void {
 test "fuzz: random mutations, each reported, then reads: every incremental layout equals the whole document's" {
     var prng = std.Random.DefaultPrng.init(testing.random_seed);
     for (0..60) |_| try fuzzRound(prng.random().int(u64), 2);
+}
+
+test "fuzz (version 3): insertions and removals reported with the child - every kind at every position, comments, subtrees built before their insertion, removed nodes freed before the read" {
+    var prng = std.Random.DefaultPrng.init(testing.random_seed ^ 0x584);
+    for (0..60) |_| try fuzzRound(prng.random().int(u64), 3);
 }
 
 test "fuzz rounds that once differed: a float that is a block now, display: contents to none, a chain under a float's context root" {
