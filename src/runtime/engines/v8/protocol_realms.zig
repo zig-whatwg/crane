@@ -785,6 +785,14 @@ pub fn bindWindowToGlobal(
     // wrapped with the realm's anchor (Blink SetupWindowPrototypeChain 434-437).
     _ = window_properties.insertIntoPrototypeChain(isolate, context);
 
+    // A Window that has its document already - set before its global was
+    // bound, which windowDocumentChanged could not follow (the realm did not
+    // answer for its Window yet) - is read from here: its cached `document`
+    // points at it now. A Window with none reads undefined until
+    // Window.setDocument; a world realm's is pointed once the world realm is
+    // made (protocol_worlds.makeWorldRealm), when its world can wrap it.
+    if (realm.getRealm() != null) _ = refreshCachedDocument(realm, window);
+
     // `self` and `frames`, like `window`, are own ACCESSORS of the global,
     // registered above (HTML 7.2.2: "[Replaceable] readonly attribute
     // WindowProxy self"; Chrome, Firefox and Safari expose a getter and a
@@ -904,10 +912,18 @@ pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
         })
     else
         null;
-    // An undefined the conversion made (no realm to wrap it in) is ours.
+    // An undefined the conversion made is ours. For a Document it is a wrap
+    // that failed some other way than OutOfMemory (an anchor or a record that
+    // could not be made - memory still, by another name; no wrapper cache
+    // for the realm yet): the cached value stays as it was and the realm is
+    // marked, so its agent's next entry tries again.
     const made_undefined = if (wrapper) |w| ffi.v8_Value_IsUndefined(w) else false;
     defer if (made_undefined) ffi.v8_Value_Dispose(wrapper.?);
-    const set = realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, if (made_undefined) null else wrapper);
+    if (made_undefined) {
+        markDocumentCacheStale(realm);
+        return false;
+    }
+    const set = realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, wrapper);
     if (set) clearDocumentCacheStale(realm) else markDocumentCacheStale(realm);
     return set;
 }
