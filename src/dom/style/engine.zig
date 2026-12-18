@@ -2146,6 +2146,45 @@ pub fn computedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?Hel
     return try held_style.hold(element.ctx, style);
 }
 
+/// A reader of many elements' computed styles in one tree, in tree order,
+/// while nothing changes between its reads: the HTML engine's document dumps
+/// (GitHub #557: the Markdown walk, fit mode's scoring walk, the link dump),
+/// which run no script. Each read is `computedStyle(element, null)` -
+/// resolved now if its cached style is not valid, and HELD - with the
+/// ancestor filter the style update's walk keeps (ancestor_filter.Walk,
+/// Blink's SelectorFilter, WebKit's SelectorFilter, Stylo's StyleBloom): a
+/// candidate rule whose ancestor compounds name an id, class or type no
+/// ancestor carries is rejected before it is matched. In a document with no
+/// animations no update runs (`recalculate`), so a dump's read is each
+/// element's first resolution, and unfiltered every descendant-combinator
+/// candidate was matched by walking its ancestors: 141 M of a 113 KB page's
+/// 297 M-instruction dump. Resolution is the same either way; the filter
+/// only saves the matching that cannot succeed. The filter follows the
+/// elements read: an element in tree order after the last is answered at
+/// once, any other re-syncs it (`Walk.filterFor`), and an element of a
+/// shadow tree is matched unfiltered - so a flat-tree walk (shadow roots,
+/// slotted nodes) reads correctly in any order. One reader per sequence of
+/// reads with no DOM change between them: its stack names the ancestors of
+/// the last element read.
+pub const TreeStyleReader = struct {
+    filter: ancestor_filter.Walk,
+
+    pub fn init(allocator: Allocator) TreeStyleReader {
+        return .{ .filter = .{ .allocator = allocator } };
+    }
+
+    pub fn deinit(self: *TreeStyleReader) void {
+        self.filter.deinit();
+    }
+
+    /// `computedStyle(element, null)`, resolved with the reader's filter:
+    /// HELD - `defer held.release()` at once.
+    pub fn computedStyle(self: *TreeStyleReader, element: *runtime.Instance) Error!?HeldStyle {
+        const style = (try resolvedStyleIn(element, null, &self.filter)) orelse return null;
+        return try held_style.hold(element.ctx, style);
+    }
+};
+
 /// The style `computedStyle` holds, resolved now (and the style change
 /// events it is starting), kept by no one: for a read that needs the style
 /// resolved and nothing of it - getAnimations()'s and commitStyles()'s
