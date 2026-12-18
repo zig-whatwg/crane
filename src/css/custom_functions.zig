@@ -827,6 +827,24 @@ const Frame = struct {
     fn frameQueryValueMatches(context: *anyopaque, name: []const u8, value_text: []const u8) Error!?substitution.Flagged(bool) {
         const self = of(context);
         if (!custom_properties.isName(name)) return null;
+        const own = switch (self.phase) {
+            .arguments => self.parameterIndex(name) != null,
+            .body => self.locals.contains(name),
+        };
+        if (!own) {
+            // A name this frame does not hold is the calling context's -
+            // queried there, under its parameter type or registration
+            // (function-parameter-types.tentative.html "A parameter retains
+            // its type (parent stack frame)", "if() within @function can
+            // query registered custom property") - with the query value
+            // substituted here ("var() in if() condition's specified value
+            // substitutes locally", local-if-substitution.html).
+            const outer = self.call.outer.query_value_matches orelse return null;
+            if (custom_properties.cssWideKeyword(value_text) != null) return outer(self.call.outer.context, name, value_text);
+            const query = (try self.substituteText(value_text, name)) orelse return .{ .value = false, .tainted = false };
+            const answer = (try outer(self.call.outer.context, name, query.text)) orelse return null;
+            return .{ .value = answer.value, .tainted = answer.tainted or query.taint.len != 0 };
+        }
         if (custom_properties.cssWideKeyword(value_text)) |k| {
             const current = try self.lookupValue(name);
             const expected: ?Computed = switch (k) {
