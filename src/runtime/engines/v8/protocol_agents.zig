@@ -191,7 +191,7 @@ pub const ReadPathCounts = struct {
 /// Count one call on the current agent's `read_path_counts` - in Debug
 /// builds; nothing at all in the others.
 pub inline fn countReadPath(isolate: *ffi.Isolate, comptime field: []const u8) void {
-    if (comptime @import("builtin").mode != .Debug) return;
+    if (comptime @import("builtin").mode != .debug) return;
     const record = callbackRecordOf(isolate) orelse return;
     @field(record.read_path_counts, field) += 1;
 }

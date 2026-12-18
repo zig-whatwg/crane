@@ -4159,9 +4159,9 @@ pub fn V8Interface(comptime Interface: type) type {
         /// Blink's [CachedAccessor=kWindowDocument] and [CachedAccessor=
         /// kWindowProxy] (core/frame/window.idl), Gecko's [StoreInSlot]
         /// (dom/webidl/Window.webidl).
-        fn isWindowCachedAttribute(comptime name: []const u8) bool {
-            return comptime std.mem.eql(u8, name, "document") or std.mem.eql(u8, name, "window") or
-                std.mem.eql(u8, name, "self") or std.mem.eql(u8, name, "frames");
+        fn isWindowCachedAttribute(comptime attribute: []const u8) bool {
+            return comptime std.mem.eql(u8, attribute, "document") or std.mem.eql(u8, attribute, "window") or
+                std.mem.eql(u8, attribute, "self") or std.mem.eql(u8, attribute, "frames");
         }
 
         /// WebIDL 3.7.6 attribute getter and setter step 1: "If O is not a

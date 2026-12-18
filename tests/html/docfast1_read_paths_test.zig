@@ -88,7 +88,7 @@ const Fixture = struct {
 
 fn ignoreReport(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
 
-const counts = builtin.mode == .Debug;
+const counts = builtin.mode == .debug;
 
 test "a built-in read of a document never reaches its named interceptor; a miss and a named item do" {
     if (!counts) return error.SkipZigTest;
