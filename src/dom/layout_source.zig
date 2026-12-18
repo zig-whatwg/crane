@@ -188,7 +188,28 @@ pub fn changed(node: *Instance, reason: platform.InvalidationReason) void {
     const document = document_base.registeredInstance() orelse return;
     if (!refcount.layoutWatched(document)) return;
     const send = style_hooks.layoutChanged() orelse return;
-    send(document, node, reason);
+    send(document, node, reason, null);
+}
+
+/// `child` was inserted into `parent` (`.inserted`) or removed from it
+/// (`.removed`; DOM insert and remove, refcount.linkChild / unlinkChild):
+/// the change told with both, as Blink's ContainerNode::ChildrenChanged and
+/// Gecko's ContentInserted / ContentRemoved name the container and the child
+/// (GitHub #584). A child that makes no box (neither an element nor a Text
+/// node: a comment, a processing instruction) is told as none, and so is one
+/// the source cannot name (no registered instance: the layout never reads
+/// it).
+pub fn childChanged(parent: *NodeBase, child: *NodeBase, reason: platform.InvalidationReason) void {
+    const document_base = if (parent.node_type == NodeBase.DOCUMENT_NODE) parent else parent.getNodeDocument() orelse return;
+    const document = document_base.registeredInstance() orelse return;
+    if (!refcount.layoutWatched(document)) return;
+    const instance = parent.registeredInstance() orelse return;
+    const send = style_hooks.layoutChanged() orelse return;
+    const boxed = switch (child.node_type) {
+        NodeBase.ELEMENT_NODE, NodeBase.TEXT_NODE, NodeBase.CDATA_SECTION_NODE => child.registeredInstance(),
+        else => null,
+    };
+    send(document, instance, reason, boxed);
 }
 
 /// `changed` for a node the caller has as a NodeBase.
@@ -198,7 +219,7 @@ pub fn changedNode(node: *NodeBase, reason: platform.InvalidationReason) void {
     if (!refcount.layoutWatched(document)) return;
     const instance = node.registeredInstance() orelse return;
     const send = style_hooks.layoutChanged() orelse return;
-    send(document, instance, reason);
+    send(document, instance, reason, null);
 }
 
 fn sourceOf(context: ?*anyopaque) *Source {

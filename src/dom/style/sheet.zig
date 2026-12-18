@@ -532,6 +532,24 @@ pub const PropertyRuleData = struct { rule: *Rule, condition: ?u32 };
 /// index borrows it until recompilation.
 pub const KeyframesRuleData = struct { rule: *Rule, condition: ?u32, layer: ?u16 };
 
+/// An @function rule (CSS Mixins 1 §2.1) with its @media condition and its
+/// layer (an index into `Contents.layers`, null unlayered): the style
+/// engine finds the rule a <dashed-function> names by layer order, then
+/// order of appearance (§2.1.1: "the rule in the stronger cascade layer
+/// wins, and rules defined later win within the same layer"). Its body's
+/// declaration runs are `Contents.function_bodies[body_start..body_end]`.
+/// The rule tree owns the rule; this index borrows it until recompilation.
+pub const FunctionRuleData = struct { rule: *Rule, condition: ?u32, layer: ?u16, body_start: u32, body_end: u32 };
+
+/// One CSSFunctionDeclarations run of an @function body, in order, with the
+/// conditional rules around it inside the body (an index into
+/// `Contents.conditions` whose chain stops at the function: the function's
+/// own condition is its rule's). CSS Mixins 1 §4.1: "Conditional group
+/// rules within @function are processed as normal" - evaluated when the
+/// function is called (Blink FlattenFunctionBody; WebKit evaluates its
+/// @container blocks at call time too).
+pub const FunctionBodyEntry = struct { block: *const DeclarationBlock, condition: ?u32 };
+
 /// An @import rule, as the cascade substitutes its sheet.
 pub const ImportRule = struct {
     media: *const MediaQueryList,
@@ -552,6 +570,10 @@ pub const Contents = struct {
     property_rules: std.ArrayList(PropertyRuleData) = .empty,
     /// CSS Animations 1 §3: the @keyframes rules, in order of appearance.
     keyframes_rules: std.ArrayList(KeyframesRuleData) = .empty,
+    /// CSS Mixins 1 §2.1: the @function rules, in order of appearance, and
+    /// their bodies' declaration runs.
+    function_rules: std.ArrayList(FunctionRuleData) = .empty,
+    function_bodies: std.ArrayList(FunctionBodyEntry) = .empty,
     rules: std.ArrayList(RuleData) = .empty,
     conditions: std.ArrayList(Condition) = .empty,
     /// The sheet's layer names, as dotted paths (anonymous layers get a
@@ -699,6 +721,8 @@ pub const Contents = struct {
         self.font_rules.deinit(a);
         self.property_rules.deinit(a);
         self.keyframes_rules.deinit(a);
+        self.function_rules.deinit(a);
+        self.function_bodies.deinit(a);
         self.rules.deinit(a);
         for (self.conditions.items) |c| if (c.container) |compiled| {
             compiled.deinit();
@@ -730,6 +754,18 @@ pub const Contents = struct {
             current = c.parent;
         }
         return true;
+    }
+
+    /// Whether the condition chain ending at `condition` has an @container
+    /// condition: what it holds for depends on the element.
+    pub fn conditionReadsContainer(self: *const Contents, condition: ?u32) bool {
+        var current = condition;
+        while (current) |index| {
+            const c = &self.conditions.items[index];
+            if (c.container != null) return true;
+            current = c.parent;
+        }
+        return false;
     }
 
     /// Whether the condition chain ending at `condition` holds for a style
@@ -987,6 +1023,54 @@ const Compiler = struct {
             // read from the rule tree when an animation is made from it.
             .keyframes => try self.contents.keyframes_rules.append(self.contents.allocator, .{ .rule = rule, .condition = condition, .layer = layer }),
             .keyframe => {},
+            // CSS Mixins 1 §2.1.2: a custom function is called from any
+            // element's value, so a change of it reaches every style (Blink
+            // RuleSetFlag::kFunctionRules invalidates every
+            // AffectedByCSSFunction style). Its body is read when it is
+            // called, never matched.
+            .function => |*f| {
+                self.contents.other_global_rules = true;
+                const start: u32 = @intCast(self.contents.function_bodies.items.len);
+                try self.functionBody(f.children.items, null);
+                try self.contents.function_rules.append(self.contents.allocator, .{
+                    .rule = rule,
+                    .condition = condition,
+                    .layer = layer,
+                    .body_start = start,
+                    .body_end = @intCast(self.contents.function_bodies.items.len),
+                });
+            },
+            .function_declarations => {},
+        };
+    }
+
+    /// CSS Mixins 1 §4.1: an @function body's runs in order, each with the
+    /// conditional rules around it compiled into `Contents.conditions`
+    /// (@media and @container), an @supports decided when parsed
+    /// (Conditional 3 6.1).
+    fn functionBody(self: *Compiler, items: []const *Rule, condition: ?u32) Allocator.Error!void {
+        const a = self.contents.allocator;
+        for (items) |rule| switch (rule.data) {
+            .function_declarations => |*block| try self.contents.function_bodies.append(a, .{ .block = block, .condition = condition }),
+            .media => |*m| {
+                const index: u32 = @intCast(self.contents.conditions.items.len);
+                try self.contents.conditions.append(a, .{ .media = &m.list, .parent = condition });
+                try self.functionBody(m.children.items, index);
+            },
+            .supports => |*s| if (s.holds) try self.functionBody(s.children.items, condition),
+            .container => |*c| {
+                const index: u32 = @intCast(self.contents.conditions.items.len);
+                try self.contents.conditions.ensureUnusedCapacity(a, 1);
+                const compiled = held: {
+                    const made = try a.create(css.container_queries.Compiled);
+                    errdefer a.destroy(made);
+                    made.* = try css.container_queries.compile(a, &c.conditions);
+                    break :held made;
+                };
+                self.contents.conditions.appendAssumeCapacity(.{ .container = compiled, .parent = condition });
+                try self.functionBody(c.children.items, index);
+            },
+            else => {},
         };
     }
 

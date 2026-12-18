@@ -313,7 +313,13 @@ const Lists = struct {
 /// CSS Scoping tree-scoped references).
 pub const Keyframes = struct {
     context: *anyopaque,
-    find: *const fn (context: *anyopaque, declaring_scope: u64, name: []const u8) ?*Rule,
+    find: *const fn (context: *anyopaque, declaring_scope: u64, name: []const u8) ?Found,
+
+    /// A @keyframes rule and the tree scope it was found in (opaque,
+    /// css.cascade.TreeScopeRef.serial): the scope tree-scoped names in its
+    /// keyframes resolve in (GH #609), which is the rule's tree, not the
+    /// animated element's when the rule was found in an outer tree.
+    pub const Found = struct { rule: *Rule, tree_scope: u64 = 0 };
 };
 
 /// What a style change event is given about one element (or pseudo-element).
@@ -378,7 +384,7 @@ const Run = struct {
     lists: Lists,
     changed: bool = false,
 
-    const Wanted = struct { index: usize, name: []const u8, rule: *Rule };
+    const Wanted = struct { index: usize, name: []const u8, rule: *Rule, tree_scope: u64 };
 
     fn update(self: *Run) Allocator.Error!void {
         const allocator = self.allocator;
@@ -393,8 +399,8 @@ const Run = struct {
             const list = names.animation_list;
             for (list.items.items, 0..) |it, index| {
                 if (it != .name) continue;
-                const rule = self.event.keyframes.find(self.event.keyframes.context, list.tree_scope.serial, it.name) orelse continue;
-                try wanted.append(allocator, .{ .index = index, .name = it.name, .rule = rule });
+                const found = self.event.keyframes.find(self.event.keyframes.context, list.tree_scope.serial, it.name) orelse continue;
+                try wanted.append(allocator, .{ .index = index, .name = it.name, .rule = found.rule, .tree_scope = found.tree_scope });
             }
         }
         // The existing animations of (element, pseudo), in list order.
@@ -533,6 +539,9 @@ const Run = struct {
             // The keyframes follow the rule, its edits and the defaults it
             // was built with - until setKeyframes().
             if (!state.overrides.keyframes) {
+                // An adopted sheet's rule can be found from more than one
+                // tree: the scope is the latest finding's.
+                e.tree_scope = w.tree_scope;
                 const easing_text = try self.lists.easingText(self.allocator, index);
                 defer self.allocator.free(easing_text);
                 const composite = self.lists.composite(index);
@@ -616,6 +625,7 @@ const Run = struct {
         effect.composite = compositeOf(composite);
         effect.keyframes.deinit(allocator);
         effect.keyframes = list;
+        effect.tree_scope = w.tree_scope;
         list_owned = false;
 
         // The animation, wrapped at once: its lifetime is its wrapper's, as
