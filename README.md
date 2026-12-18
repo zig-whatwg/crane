@@ -94,7 +94,7 @@ Measured continuously and published at [crane-casa.github.io/crane](https://cran
 |---|---|
 | **[Web Platform Tests](https://crane-casa.github.io/crane/)** | **1,908,694 of 1,916,839 WPT subtests pass (99.58%)** across 15,158 WPT files (98.9% outside `encoding/`; 96.1% mean per file), and **0 files block the 0.1 gate**. Against Lightpanda's nightly of the same day, on the 18,539 test URLs both run, Crane is ahead in 148 of 155 areas. |
 | **[Performance and memory](https://crane-casa.github.io/crane/performance/)** | On Linux, Crane uses 6% of Chrome's steady memory, 4% of Firefox's, 32% of Lightpanda's and 14% of Ladybird's, and 165%, 175%, 618% and 130% of their instructions (geometric means, round 19L). |
-| **[MCP parity](https://crane-casa.github.io/crane/mcp/)** | Against `chrome-devtools-mcp` 1.13.0: 107 of 121 cases equal, 14 differing only where expected; 64 of its 66 tools (WebMCP's two are 0.2). |
+| **[MCP parity](https://crane-casa.github.io/crane/mcp/)** | Against `chrome-devtools-mcp` 1.13.0: 107 of 121 cases equal, 14 differing only where expected; 64 of its 66 tools (WebMCP's two are planned for 0.5). |
 | **[JavaScript frameworks](https://crane-casa.github.io/crane/frameworks/)** | Each framework's own test suite, run in Crane beside Chrome. |
 
 **The 0.1 gate:** no file in the worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt), with its crashtests) times out, errors, crashes, or passes none of its subtests, run by the production WPT runner (Crane exactly as `crane-release` builds it). 408 files are exempt, each under one of six kinds - all three browsers intentionally differ from the spec, a test bug filed upstream, `needs-renderer`, `needs-decoder`, `follows-majority`, `single-shipper` - with its evidence in [`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt). Crane's own tests (2,545 files) are in the gate too, reported apart and never counted as WPT subtests, with 0 blocking.
@@ -107,7 +107,7 @@ Measured continuously and published at [crane-casa.github.io/crane](https://cran
 2. **`crane-lib`:** the Zig module (`crane`) and the C ABI as a static library (`libcrane.a` + [`include/crane.h`](include/crane.h); the `crane-c` module for Zig callers).
 3. **The WebDriver remote end** (`crane-webdriver`, built from source).
 
-**Not in 0.1** ([`docs/roadmap.toml`](docs/roadmap.toml), the 0.2 milestone): layout and pixel rendering - geometry (`getBoundingClientRect`, `elementFromPoint`, scrolling by position) and canvas pixels; media decoders, which are the host's to supply (a file that needs one is exempt as `needs-decoder`); WebMCP's two MCP tools; HTTP/3.
+**Not in 0.1** ([`docs/roadmap.toml`](docs/roadmap.toml), the 0.2 milestone): layout and pixel rendering - geometry (`getBoundingClientRect`, `elementFromPoint`, scrolling by position) and canvas pixels; media decoders, which are the host's to supply (a file that needs one is exempt as `needs-decoder`). Planned for 0.5: WebMCP and its two MCP tools, HTTP/3 and WebTransport, WebRTC, WebGL, WebGPU and the Web Speech API.
 
 ---
 

@@ -2021,9 +2021,11 @@ pub const Browser = struct {
     /// its last tab - it is a browser context, which a client may open a tab
     /// in again (chrome-devtools-mcp never disposes its isolated contexts) -
     /// so it gives that memory back the way the OS's critical memory pressure
-    /// has it given back (`notifyMemoryPressure`, platform_events.zig): a
-    /// full collection at the loop's next task, then the heap's relief and
-    /// the allocator's release. Without it, the closed pages stayed until
+    /// has it given back (platform_events.zig `releaseMemory`): a full
+    /// collection at the loop's next task, then the heap's relief and the
+    /// allocator's release - with no memory-pressure level, which would keep
+    /// the Browser's back/forward cache down for the tabs it opens next
+    /// (GitHub #590). Without it, the closed pages stayed until
     /// V8's memory reducer collected them, 30 s after their contexts were
     /// disposed (GH #138: 87 MB of five closed pages' heap until then). A tab
     /// closed while others stay open is left to the engine's own pacing, as
@@ -2031,7 +2033,8 @@ pub const Browser = struct {
     fn releaseIfNoTabLeft(self: *Browser) void {
         var first: [1]u64 = undefined;
         if (self.traversableIds(&first) != 0) return;
-        self.notifyMemoryPressure(.critical);
+        const events = @import("platform_events.zig").of(self.scope) orelse return;
+        events.releaseMemory();
     }
 
     /// Release tab `tab`'s navigations held before their fetch (CDP
@@ -2711,7 +2714,11 @@ pub const Browser = struct {
     /// handed to the EventSink the platform's observers post through
     /// (platform_events.zig) - so it is answered exactly as the OS's is: at
     /// `.critical` by tasks of the window's loop and of every running
-    /// worker's, at `.warning` and `.normal` by nothing. Chrome's embedders
+    /// worker's, at `.warning` and `.normal` by nothing but the Browser's
+    /// back/forward cache, which keeps the level until the next one (GitHub
+    /// #590: none kept while critical, 3 at a warning; back_forward_cache.zig
+    /// `moderate_pressure_size`) - an embedder that raised it lowers it
+    /// with `.normal`. Chrome's embedders
     /// call base::MemoryPressureListener::NotifyMemoryPressure, which is the
     /// path its own monitor takes (base/memory/memory_pressure_listener.cc,
     /// Chromium 157.0.8103.78). Any thread, while the Browser lives; nothing

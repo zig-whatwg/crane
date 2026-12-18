@@ -1,0 +1,18 @@
+crane-remote: w8-l placed on linux-2 (build slot 1; waited 2s; est 9 min from own history)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 1094025 on linux-2; its output: /home/bcardarella/crane-work/w8-l/tmp/crane-remote-1093006.log (printed when it ends)
+crane-remote: tree bcd235e62a22ad4e28d029c0d8243e91dd177e15 clean
+crane-remote: host linux-2 os linux mirror w8-l job 20261217T005701-80101-13450 at 7:57 PM ET 2026-12-16
+crane-remote: command: zig build test -j2 -Dtest-filter='*GH #395*' -Dlaunch-seed=random --summary line
+[mgred1 fixture: 239 lines of the job's output cut here]
+test
++- test src-xhr stderr
+test_launcher: src-xhr: filter *GH #395*: 2 of 140 tests; seed 0xd9f4a738606d9bc6, batch 10: PASS 2 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s, child CPU 0.0 s, 1 processes, peak child RSS 9 MB
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/f3746f4013252439d627b87d619f3e5b/test --name=src-xhr --batch=10 --launch-seed=random --timeout=300 "--filter=*GH #395*" --out=tmp/test-launch/src-xhr.filtered.jsonl --timings=tmp/test-launch/src-xhr.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0xfa9f21fe --listen=-
+
+[mgred1 fixture: 778 lines of the job's output cut here]
+failed command: cd . && /home/bcardarella/crane-caches/w8-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w8-l/o/f5b4fe789e8a5049115469e579b2fda0/tests-html --name=tests-html --batch=1 --launch-seed=random --timeout=300 "--slow=rangeuaf_live_range_walk_test.test.removing a node after 300,000 ranges were made in it moves every live range it holds" "--slow=rangeuaf_live_range_walk_test.test.splitting text after 300,000 ranges were made in it moves every live range it holds" "--slow=rangeuaf_live_range_walk_test.test.two Browsers on two threads churn live ranges and walk their own lists at once" "--slow=nodeholds_cost_test.test.1,000 dropped querySelectorAll lists that rescued their trees retain nothing past two collections" "--slow=rc9_document_tasks_test.test.documents dropped inside one script stay bounded by the queue's high water, not by their number" "--slow=nd2_name_lifetime_test.test.names made by script and collected leave the Browser's name table where it started" "--slow=mem1_kept_edge_teardown_test.test.a delete-join loop past the undo bound keeps no element.style object past its element" "--slow=perf1_garbage_weight_test.test.3,000 delete-joins in one timer callback peak within 2.5x of the same joins spread over callbacks of 100" "--filter=*GH #395*" --out=tmp/test-launch/tests-html.filtered.jsonl --timings=tmp/test-launch/tests-html.jsonl --cache-dir=/home/bcardarella/crane-caches/w8-l --seed=0xfa9f21fe --listen=-
+
+Build Summary: 1369/1369 steps succeeded; 110/112 tests passed (2 skipped)
+crane-remote: memory: peak 19154 MB resident in the job's processes, the largest 4936 MB, -j16 from the zig shim's memory ledger
+crane-remote: exit 0 at 8:01 PM ET 2026-12-16

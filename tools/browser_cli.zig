@@ -68,6 +68,17 @@ pub const Options = struct {
     no_startup_window: bool = false,
     /// Chrome's `--headless[=new|old]`: Crane always is.
     headless: bool = false,
+    /// Chrome's `--disable-back-forward-cache` (content_switches.cc
+    /// kDisableBackForwardCache, GitHub #591): every Browser the command line
+    /// makes keeps no page in its back/forward cache
+    /// (BrowserConfig.back_forward_cache_size 0) - the default one and each
+    /// browser context's, which CDP and MCP make from the same config. A page
+    /// left is destroyed, a traversal back loads it again, and its not
+    /// restored reasons say "masked", as Chrome reports
+    /// kBackForwardCacheDisabledByCommandLine. Chrome reads it process-wide
+    /// (content_navigation_policy.cc IsBackForwardCacheDisabledByCommandLine);
+    /// Playwright launches Chrome with it.
+    disable_back_forward_cache: bool = false,
     /// A leak-checking allocator (std's DebugAllocator; per-allocation stack
     /// traces with CRANE_LEAK_TRACES=1) instead of libc malloc; what leaked
     /// is reported at exit.
@@ -994,6 +1005,10 @@ pub fn parse(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
             options.headless = true;
         } else if (std.mem.eql(u8, arg, "--no-startup-window")) {
             options.no_startup_window = true;
+        } else if (std.mem.eql(u8, arg, "--disable-back-forward-cache") or valueOf(arg, "--disable-back-forward-cache") != null) {
+            // A switch Chrome reads by its presence (base::CommandLine
+            // HasSwitch), whatever value it is given.
+            options.disable_back_forward_cache = true;
         } else if (std.mem.eql(u8, arg, "--check-leaks")) {
             options.check_leaks = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
@@ -1554,7 +1569,8 @@ pub fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyR
 /// outlives the Browser: --proxy-server is the Browser's proxy, and every
 /// context a CDP client makes (Chrome's off-the-record profiles take the
 /// command line's proxy). --user-data-dir is its profile directory (decision
-/// D6, the user 2026-11-21) unless --isolated forces an in-memory one. Its
+/// D6, the user 2026-11-21) unless --isolated forces an in-memory one.
+/// --disable-back-forward-cache keeps no page in its back/forward cache. Its
 /// general memory is the Browser's heap (`.crane`, allocator hardening batch
 /// B), never the embedder option `.host`: crane is the browser.
 pub fn browserConfig(options: Options, rules: ?*ProxyRules) BrowserConfig {
@@ -1572,6 +1588,7 @@ pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*brows
         .profile = profile,
     };
     if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
+    if (options.disable_back_forward_cache) config.back_forward_cache_size = 0;
     std.debug.assert(config.general_memory == .crane);
     return config;
 }

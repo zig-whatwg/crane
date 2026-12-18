@@ -202,6 +202,23 @@ pub const BrowserOptions = extern struct {
     /// Browser (CRANE_EVENT_CRASHED) or kills its worker, never the
     /// process. 0: the engine's own ceiling. Read when struct_size covers it.
     js_memory_limit: u64 = 0,
+    /// Chrome's --disable-back-forward-cache (GitHub #591): the Browser keeps
+    /// no page in its back/forward cache (BrowserConfig
+    /// .back_forward_cache_size 0) - a traversal back loads the page again,
+    /// whose not restored reasons say "masked". The embedder's switch, as
+    /// Android WebView's WebSettings setBackForwardCacheEnabled. Read when
+    /// struct_size covers it.
+    disable_back_forward_cache: bool = false,
+    /// How many pages the back/forward cache keeps (BrowserConfig
+    /// .back_forward_cache_size); 0: the default, 8. Android WebView's
+    /// BackForwardCacheSettings maxPagesInCache (Chrome's
+    /// SetEmbedderSuppliedCacheSize). Read when struct_size covers it.
+    back_forward_cache_size: u32 = 0,
+    /// How long a page stays in the back/forward cache, in seconds
+    /// (BrowserConfig.back_forward_cache_ttl_seconds); 0: the default, 600.
+    /// Android WebView's BackForwardCacheSettings timeoutInSeconds (Chrome's
+    /// SetEmbedderSuppliedTimeToLive). Read when struct_size covers it.
+    back_forward_cache_ttl_seconds: u32 = 0,
 };
 
 pub const FocusMode = enum(u32) { every_tab = 0, active_tab = 1 };

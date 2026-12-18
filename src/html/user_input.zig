@@ -2068,7 +2068,49 @@ fn defaultKeyDownAction(keyboard: *Keyboard, target: *Instance, key: Key, modifi
         // nothing; javascript-es5/-es6 added no todo). docs/deviations.md,
         // [ruling flk575-4]. The commit is the focus update's own
         // (focus.commitUserEdit), so the blur after it finds nothing pending.
-        if (form_associated.isInput(target)) focus.commitUserEdit(target);
+        if (form_associated.isInput(target)) {
+            // First, in a text field the user may edit, the line break Enter
+            // asks for is announced (GitHub #593): beforeinput
+            // "insertLineBreak", cancelable, data null, no target ranges
+            // (Input Events 2: dispatched "when the user has attempted to
+            // input"; its default action, updating the DOM, inserts nothing
+            // in a single-line field, so no input event follows). A canceled
+            // one ends Enter here - no change, no implicit submission, the
+            // edit left pending for the blur to commit:
+            // - Blink EditorCommand::Execute: the key binding's InsertNewline
+            //   ("insertLineBreak" in plain text, InputTypeFromCommandType)
+            //   dispatches beforeinput first and, canceled, returns handled,
+            //   so its textInput "\n" never reaches HTMLInputElement::
+            //   DefaultEventHandler's change and SubmitImplicitly (chromium
+            //   56cbfe1ed4, editor_command.cc, html_input_element.cc);
+            // - Gecko TextEditor::HandleKeyPressEvent NS_VK_RETURN ->
+            //   InsertLineBreakAsAction dispatches it too ("even if we're a
+            //   single line text editor"), but leaves the keypress
+            //   un-prevented, so HTMLInputElement::PostHandleEvent fires
+            //   change and submits whatever the page did (firefox
+            //   cd555a874a, TextEditor.cpp, HTMLInputElement.cpp);
+            // - WebKit dispatches none: executeInsertNewline's textInput "\n"
+            //   goes straight to HTMLInputElement::defaultEventHandler's
+            //   change and submitImplicitly (WebKit acb7e965fd,
+            //   EditorCommand.cpp, HTMLInputElement.cpp).
+            // Measured (2026-12-17): Chrome 159 and Firefox 161 fire it
+            // before change in every text field, and only Chrome stops on a
+            // canceled one; Safari 27.3 fires none. Crane
+            // takes Chrome's cancel: a page that cancels "insertLineBreak"
+            // to take Enter for itself (a chat input, an editor on an input)
+            // works as tested in Chrome instead of also submitting its form,
+            // a page written for Firefox stops a submission through keydown
+            // or submit, which this honours too, and a canceled beforeinput
+            // means "the page handled this input" in an input as in a
+            // textarea or an editing host ([ruling bin1-1]; HTML leaves the
+            // implicit-submission trigger to the user agent). A readonly
+            // field is no editing host: no beforeinput, and it still submits
+            // (Chrome, Firefox).
+            if (textControlKind(target) != .none and isMutable(target)) {
+                if (!fireInputEvent(target, "beforeinput", "insertLineBreak", null)) return;
+            }
+            focus.commitUserEdit(target);
+        }
         // HTML 4.10.21.2 implicit submission: Enter in a field that blocks
         // implicit submission submits its form - the platform convention
         // every browser follows (the spec leaves the trigger to the user
