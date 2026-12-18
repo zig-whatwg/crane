@@ -478,9 +478,28 @@ What they found, measured as instructions of whole launches (`perf stat`, Linux)
 tree's warm call cost 93-97% of its cold one on every page measured, so its cost was not the
 cascade. It read every element's style 61 times on the documentation page and 183 times on a
 21,000-element article, and each read checked the active sheets again and walked its lineage from
-the root. Every walk now reads through one `TreeStyleReader`, opened on the document's style engine
-for the walk's extent (`TreeStyleReader.open`), so a read from code the walk calls - the host's
-focus and inert answers, AccName's hidden checks, a pseudo-element's style - goes through it too.
+the root. Two changes:
+
+- **Every walk reads through one `TreeStyleReader`**, opened on the document's style engine for the
+  walk's extent (`TreeStyleReader.open`), so a read from code the walk calls - the host's focus and
+  inert answers, AccName's hidden checks, a pseudo-element's style - goes through it too: the
+  active sheets checked once (445,154 checks to 2 on the documentation page), each read starting
+  below the nearest ancestor read, every resolution filtered.
+- **AccName's hidden check makes one read** (`displayNoneInFlatTree`): it read the style of every
+  ancestor of the node it checked, for every check, two thirds of the article's reads.
+
+Measured (Linux, `perf stat`, 7 launches each, cold / warm, M instructions, base to tip):
+
+| reader | documentation page (7,251 elements) | 40-deep page (2,045) | article (20,978) |
+|---|---|---|---|
+| `getFullAXTree` | 3,567/3,314 to 1,796/1,587 | 3,633/3,581 to 1,244/1,196 | 38,145/36,771 to 11,272/10,445 |
+| `take_snapshot` | 4,763/4,542 to 3,009/2,792 | 4,057/4,000 to 1,669/1,618 | 46,724/40,341 to 17,055/14,019 |
+| `innerText` | 328/133 to 256/77 | 120/76 to 60/16 | 551/517 to 249/217 |
+| `DOMSnapshot` | 1,087/546 to 848/434 | 780/528 to 539/407 | 3,933/2,304 to 2,463/1,654 |
+| `window.find` | 315/120 to 242/64 | 112/70 to 51/10 | 565/469 to 186/178 |
+
+Every answer was the same, base against tip, on the four local pages, and the accessibility tree
+also on three live ones (the frame ids, random per process, set aside).
 
 ## Memory per element
 
