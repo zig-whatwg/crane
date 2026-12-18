@@ -210,9 +210,8 @@ test "busy page 3: the address bar navigates away from a page whose every task r
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
     var stream: Stream = undefined;
     try openHeavy(allocator, site, &stream, &fx);
 
@@ -250,9 +249,8 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
 
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
@@ -286,9 +284,8 @@ test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
     var stream: Stream = undefined;
     try openHeavy(allocator, site, &stream, &fx);
 
@@ -359,9 +356,8 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
     try observe(fx.client.?, fx.page_session);
 
     var url_buffer: [128]u8 = undefined;

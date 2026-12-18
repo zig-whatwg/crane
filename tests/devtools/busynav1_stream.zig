@@ -24,9 +24,14 @@ pub const guard_ms: u64 = 30_000;
 /// for `guard_ms`, and fails at give_up.host_call_limit_ms in all. A busy
 /// page's one rendering update can take most of a minute of wall time at
 /// background QoS (lane flk613's census), so the call's own `timeout_ms`,
-/// real time, is not this file's give-up.
+/// real time, is not this file's give-up. A fixture takes it in its options
+/// (f3_worker_fixture.zig `Options.give_up`), so its own navigation waits
+/// that way too.
+pub const host_give_up: BrowserHost.TestGiveUp = .{ .read = readThread, .quiet_ms = guard_ms, .limit_ms = give_up.host_call_limit_ms };
+
+/// `host_give_up`, on a host a test made itself.
 pub fn giveUpWhenStopped(host: *BrowserHost) void {
-    host.test_give_up = .{ .read = readThread, .quiet_ms = guard_ms, .limit_ms = give_up.host_call_limit_ms };
+    host.test_give_up = host_give_up;
 }
 
 fn readThread(tid: u64) ?BrowserHost.TestThreadState {

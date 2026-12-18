@@ -111,10 +111,9 @@ fn browserCommandEnds(kind: @FieldType(Command, "kind"), hang_path: []const u8, 
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     var closed = false;
     defer if (!closed) fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
     try stream_mod.observe(fx.client.?, fx.page_session);
     const host = fx.host;
     const tab = fx.tab;
@@ -172,9 +171,8 @@ test "hung page 4: the address bar of one tab never stops another tab's script t
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
-    stream_mod.giveUpWhenStopped(fx.host);
     try stream_mod.observe(fx.client.?, fx.page_session);
     const host = fx.host;
     // The observed tab is the busy one; the navigated one is another.
