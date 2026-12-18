@@ -4452,8 +4452,11 @@ pub const Context = struct {
                 if (other == null) other = try std.fmt.allocPrint(c.arena, "[ruling {s}] lets {s} stand for evidence at {s} only", .{ r.id, path, named[0..@min(named.len, 10)] });
                 continue;
             }
-            // mgtool3 red: the kinds are read, not yet held to.
-            _ = kinds;
+            if (key.kinds) |k| if (!k.supersetOf(kinds)) {
+                if (other == null) other = try std.fmt.allocPrint(c.arena, "[ruling {s}] lets {s} stand at {s} for {s} only, not for {s}", .{ r.id, path, named[0..@min(named.len, 10)], try kindsText(c.arena, k), try kindsText(c.arena, kinds.differenceWith(k)) });
+                r.used = true;
+                continue;
+            };
             var buf: [256]u8 = undefined;
             if (rulingSource(c.held, r.id, &buf) == null) {
                 if (other == null) other = try std.fmt.allocPrint(c.arena, "ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
@@ -6144,8 +6147,7 @@ fn checkGroupRows(arena: Allocator, ctx: *Context, need: CostNeed, g: CostGroup,
 /// `evidence-stands` ruling naming only that kind does not stand for its
 /// memory pass).
 fn groupStandsFor(ctx: *Context, g: CostGroup, kind: EvidenceKind) !bool {
-    // mgtool3 red: not yet read.
-    _ = .{ ctx, g, kind };
+    for (g.runs) |r| if ((try ctx.standing(r.tip, .build, .initOne(kind))).problem != null) return false;
     return true;
 }
 
