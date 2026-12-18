@@ -270,6 +270,10 @@ pub const InternalState = struct {
     /// first activation notification. Read and written by
     /// src/html/user_activation.zig through dom.user_activation_state.
     user_activation: @import("dom").user_activation_state.Timestamps = .{},
+    /// How many trusted user-input dispatches this Window is inside (GitHub
+    /// #560): read and written by src/html/user_activation.zig through
+    /// dom.user_activation_state, read by dom.global_settings.requestClient.
+    user_input_depth: u32 = 0,
     /// HTML 6.10.2: "Each Window has a close watcher manager." Read and
     /// written by src/html/close_watchers.zig through
     /// dom.close_watcher_manager.
@@ -426,7 +430,7 @@ pub fn installHooks() void {
     @import("dom").auxiliary_navigables.installTopLevelChooser(.{ .choose = &chooseTopLevelTraversable });
     // The user activation algorithms (src/html/user_activation.zig) keep a
     // window's activation timestamps here, on its Browser's clock.
-    @import("dom").user_activation_state.install(.{ .get = &userActivationTimestamps, .set = &setUserActivationTimestamps, .now = &userActivationNow });
+    @import("dom").user_activation_state.install(.{ .get = &userActivationTimestamps, .set = &setUserActivationTimestamps, .now = &userActivationNow, .input_depth = &userInputDepth, .set_input_depth = &setUserInputDepth });
     // The close watcher algorithms (src/html/close_watchers.zig) keep a
     // window's close watcher manager here.
     @import("dom").close_watcher_manager.install(.{ .of = &closeWatcherManager });
@@ -532,6 +536,21 @@ fn setUserActivationTimestamps(window: *runtime.Instance, timestamps: @import("d
     if (!isWindow(window)) return;
     const internal = getInternal(window) orelse return;
     internal.user_activation = timestamps;
+}
+
+/// dom.user_activation_state: how many trusted user-input dispatches
+/// `window` is inside (GitHub #560).
+fn userInputDepth(window: *runtime.Instance) ?u32 {
+    if (!isWindow(window)) return null;
+    const internal = getInternal(window) orelse return null;
+    return internal.user_input_depth;
+}
+
+/// dom.user_activation_state: set that count.
+fn setUserInputDepth(window: *runtime.Instance, depth: u32) void {
+    if (!isWindow(window)) return;
+    const internal = getInternal(window) orelse return;
+    internal.user_input_depth = depth;
 }
 
 /// dom.user_activation_state: now on `window`'s Browser's clock

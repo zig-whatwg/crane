@@ -380,6 +380,11 @@ pub fn requestClient(global: *runtime.Instance) error{OutOfMemory}!Client {
     // (a dedicated worker's copy of its tab's).
     if (std.mem.eql(u8, global.vtable.name, "Window")) {
         if (@import("browser_state.zig").browsingContextOf(global)) |navigable| client.request.traversable = .{ .tab = navigable.getTop().id, .window = @ptrCast(global) };
+        // Not a step (GitHub #560, [ruling net10-3]): a Window dispatching a
+        // trusted user-input event makes urgent requests - Gecko's
+        // UserActivation::IsHandlingUserInput, read when the request is
+        // made. A worker's global never is: no input is dispatched to it.
+        client.request.handling_user_input = @import("user_activation_state.zig").handlingUserInput(global);
     } else client.request.user_agent_client = @ptrCast(global);
     client.request.cookie_jar = cookieJarOf(global);
     // The blob URL store a blob: request's blob is obtained from: the

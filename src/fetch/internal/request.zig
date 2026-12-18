@@ -1272,6 +1272,7 @@ pub const InternalRequest = struct {
             .client = self.client,
             .prohibits_mixed_security_contexts = self.prohibits_mixed_security_contexts,
             .client_has_cross_site_ancestor = self.client_has_cross_site_ancestor,
+            .urgent_start = self.urgent_start,
             .local_file_access = self.local_file_access,
             .reserved_client = self.reserved_client,
             .replaces_client_id = self.replaces_client_id,

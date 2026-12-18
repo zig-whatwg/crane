@@ -149,6 +149,10 @@ pub fn populateRequestFromClient(request: *InternalRequest, client: RequestClien
     // Content's answer is - a redirect or a clone must not ask a later
     // document.
     request.client_has_cross_site_ancestor = client.has_cross_site_ancestor;
+    // Not a step either (GitHub #560, [ruling net10-3]): a client handling
+    // user input makes the request urgent - by value, as the two above, so
+    // a redirect or a clone keeps what the client was doing when it asked.
+    if (client.handling_user_input) request.urgent_start = true;
 
     // Not a step: whether the client may load local files (scheme fetch
     // "file", file_fetch.zig) - a client whose document is a file: one. The
