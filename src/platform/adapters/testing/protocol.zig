@@ -1118,6 +1118,17 @@ pub const protocol = struct {
         return total;
     }
 
+    /// Test control: the changes Crane reported to this Browser's layout for
+    /// `document` since its last layout (kit/html_layout `Report`: the node,
+    /// the reason, the child), in order - what a test reads to see what the
+    /// DOM and the style engine tell the layout (protocol 6.9
+    /// invalidateLayout; GitHub #584). Empty for a document not laid out;
+    /// valid until the next 6.9 call.
+    pub fn layoutPendingReports(browser: *platform.BrowserPlatform, document: platform.LayoutNode) []const html_layout.Report {
+        const doc = State.of(browser).extra.layout.documents.get(document.id) orelse return &.{};
+        return doc.reports.items;
+    }
+
     /// Test control: total calls made to `currentPosition` on this Browser.
     pub fn geolocationRequestCalls(browser: *platform.BrowserPlatform) usize {
         const geo = &State.of(browser).extra.geolocation;
