@@ -731,15 +731,20 @@ pub const StateReads = struct {
 pub const HasCache = struct {
     /// The extents open on it: the outermost close empties it.
     opens: u32 = 0,
-    /// Its owner's allocator, for `overflow`.
+    /// Its owner's allocator, for a table past `inline_slots`.
     allocator: ?std.mem.Allocator = null,
-    /// The first `inline_capacity` entries, in place: an extent that walks
-    /// a few anchors' arguments allocates nothing.
-    entries: [inline_capacity]Entry = undefined,
-    len: u8 = 0,
-    /// The entries past them, made at the first and freed at the outermost
-    /// close: nothing is kept between extents.
-    overflow: std.HashMapUnmanaged(Key, Value, KeyContext, std.hash_map.default_max_load_percentage) = .empty,
+    /// The entries: open addressing, linear probing, at most half full. In
+    /// place until they outgrow `inline_slots` (an extent that walks a few
+    /// anchors' arguments allocates nothing), then in `heap_slots`, four
+    /// times larger at each growth and freed at the outermost close: nothing
+    /// is kept between extents. A table of its own, not std's HashMap: on an
+    /// extent where every evaluation misses (250 cards, each title asking
+    /// its own card) std's growth and probing cost 790 instructions a miss,
+    /// against a walk of the card's twelve elements (lane has1's qsanth
+    /// micro case, branch stacks on linux-2).
+    inline_slots: [inline_capacity]Slot = @splat(.{}),
+    heap_slots: []Slot = &.{},
+    count: u32 = 0,
     /// The DOM tree version and style generation of the read its entries
     /// were made for (`forRead`).
     dom_version: u64 = 0,
@@ -748,12 +753,12 @@ pub const HasCache = struct {
     /// never expected inside an extent.
     resets: u32 = 0,
     /// Debug builds, read by tests (tests/html/has1_cache_test.zig): the
-    /// :has() arguments style matching walked while an extent was open, and
-    /// the evaluations the cache answered instead.
+    /// :has() arguments matching walked while the cache was open, and the
+    /// evaluations the cache answered instead.
     evaluations: usize = 0,
     hits: usize = 0,
 
-    pub const inline_capacity = 8;
+    pub const inline_capacity = 16;
 
     /// One :has() of one rule, evaluated on `anchor` - with `scope` the
     /// scoping root :scope matches (Matcher.scope, `scoped` inside an
@@ -772,11 +777,6 @@ pub const HasCache = struct {
             featureless: bool,
             _: u6 = 0,
         };
-
-        fn eql(a: Key, b: Key) bool {
-            return a.anchor == b.anchor and a.list == b.list and a.scope == b.scope and
-                @as(u8, @bitCast(a.flags)) == @as(u8, @bitCast(b.flags));
-        }
     };
 
     /// The result, and what the walk read that a style's validity depends
@@ -811,30 +811,24 @@ pub const HasCache = struct {
         }
     };
 
-    const Entry = struct { key: Key, value: Value };
+    /// One entry of the table: empty while `anchor` is null. 32 bytes.
+    const Slot = struct {
+        anchor: ?*const NodeBase = null,
+        list: ?*const SelectorList = null,
+        scope: ?*const NodeBase = null,
+        flags: u8 = 0,
+        value: u8 = 0,
 
-    const KeyContext = struct {
-        pub fn hash(_: KeyContext, key: Key) u64 {
-            var h: u64 = @intFromPtr(key.anchor);
-            h = mix(h ^ @intFromPtr(key.list));
-            h = mix(h ^ @intFromPtr(key.scope));
-            return mix(h ^ @as(u8, @bitCast(key.flags)));
+        fn holds(self: *const Slot, key: Key) bool {
+            return self.anchor == key.anchor and self.list == key.list and self.scope == key.scope and
+                self.flags == @as(u8, @bitCast(key.flags));
         }
+    };
 
-        pub fn eql(_: KeyContext, a: Key, b: Key) bool {
-            return a.eql(b);
-        }
-
-        /// MurmurHash3's 64-bit finalizer.
-        fn mix(x: u64) u64 {
-            var h = x;
-            h ^= h >> 33;
-            h *%= 0xff51afd7ed558ccd;
-            h ^= h >> 33;
-            h *%= 0xc4ceb9fe1a85ec53;
-            h ^= h >> 33;
-            return h;
-        }
+    /// `find`'s answer: the kept value, or the empty slot `key` goes in.
+    pub const Found = union(enum) {
+        hit: Value,
+        free: usize,
     };
 
     /// An extent begins: its style reads match with this cache. `allocator`
@@ -856,11 +850,14 @@ pub const HasCache = struct {
         self.* = .{};
     }
 
-    /// Every entry gone, and the overflow table's memory.
+    /// Every entry gone, and the heap table's memory.
     fn drop(self: *HasCache) void {
-        self.len = 0;
-        if (self.allocator) |allocator| self.overflow.deinit(allocator);
-        self.overflow = .empty;
+        if (self.heap_slots.len != 0) {
+            if (self.allocator) |allocator| allocator.free(self.heap_slots);
+            self.heap_slots = &.{};
+        }
+        if (self.count != 0) @memset(&self.inline_slots, .{});
+        self.count = 0;
     }
 
     /// The cache for one style read while an extent is open, the read's
@@ -869,10 +866,9 @@ pub const HasCache = struct {
     pub fn forRead(self: *HasCache, dom_version: u64, generation: u64) ?*HasCache {
         if (self.opens == 0) return null;
         if (self.dom_version != dom_version or self.generation != generation) {
-            if (self.len != 0) {
+            if (self.count != 0) {
                 self.resets += 1;
-                self.len = 0;
-                self.overflow.clearRetainingCapacity();
+                self.drop();
             }
             self.dom_version = dom_version;
             self.generation = generation;
@@ -880,26 +876,95 @@ pub const HasCache = struct {
         return self;
     }
 
-    /// The result of `key`'s walk in this extent, if one was kept.
-    pub fn get(self: *const HasCache, key: Key) ?Value {
-        for (self.entries[0..self.len]) |*entry| {
-            if (entry.key.eql(key)) return entry.value;
-        }
-        // The overflow holds entries only once the inline ones are full.
-        if (self.len < inline_capacity) return null;
-        return self.overflow.get(key);
+    fn table(self: *HasCache) []Slot {
+        return if (self.heap_slots.len != 0) self.heap_slots else &self.inline_slots;
     }
 
-    /// Keep `key`'s result. Out of memory, it is not kept: the next match
-    /// walks the argument again.
-    pub fn put(self: *HasCache, key: Key, value: Value) void {
-        if (self.len < inline_capacity) {
-            self.entries[self.len] = .{ .key = key, .value = value };
-            self.len += 1;
-            return;
+    /// Where `key` starts its probe in a table of `len` slots (a power of
+    /// two): the anchor's and the list's addresses mixed by two multiplies,
+    /// the top bits taken (Fibonacci hashing).
+    fn home(key: Key, len: usize) usize {
+        const a: u64 = @intFromPtr(key.anchor);
+        const l: u64 = @intFromPtr(key.list);
+        const h = (a ^ (l *% 0x9E3779B97F4A7C15)) *% 0xff51afd7ed558ccd;
+        const bits: u6 = @intCast(@ctz(len));
+        return @intCast(h >> @intCast(@as(u7, 64) - bits));
+    }
+
+    /// The kept result of `key`'s walk in this extent, or the slot to keep
+    /// it in (`fill`).
+    pub fn find(self: *HasCache, key: Key) Found {
+        const slots = self.table();
+        const mask = slots.len - 1;
+        var i = home(key, slots.len);
+        while (true) : (i = (i + 1) & mask) {
+            const slot = &slots[i];
+            if (slot.anchor == null) return .{ .free = i };
+            if (slot.holds(key)) return .{ .hit = @bitCast(slot.value) };
         }
-        const allocator = self.allocator orelse return;
-        self.overflow.put(allocator, key, value) catch {};
+    }
+
+    /// The result of `key`'s walk in this extent, if one was kept.
+    pub fn get(self: *HasCache, key: Key) ?Value {
+        return switch (self.find(key)) {
+            .hit => |value| value,
+            .free => null,
+        };
+    }
+
+    /// Keep `key`'s result in the slot `find` gave (no entry made since).
+    /// Out of memory to grow, it is not kept: the next match walks the
+    /// argument again.
+    pub fn fill(self: *HasCache, free: usize, key: Key, value: Value) void {
+        if ((self.count + 1) * 2 > self.table().len) {
+            self.grow() catch return;
+            place(self.table(), key, value);
+        } else {
+            self.table()[free] = slotOf(key, value);
+        }
+        self.count += 1;
+    }
+
+    /// `find` then `fill`: keep `key`'s result, replacing a kept one.
+    pub fn put(self: *HasCache, key: Key, value: Value) void {
+        switch (self.find(key)) {
+            .hit => {
+                const slots = self.table();
+                const mask = slots.len - 1;
+                var i = home(key, slots.len);
+                while (!slots[i].holds(key)) i = (i + 1) & mask;
+                slots[i].value = @bitCast(value);
+            },
+            .free => |free| self.fill(free, key, value),
+        }
+    }
+
+    fn slotOf(key: Key, value: Value) Slot {
+        return .{ .anchor = key.anchor, .list = key.list, .scope = key.scope, .flags = @bitCast(key.flags), .value = @bitCast(value) };
+    }
+
+    /// `key` into the first empty slot of its probe (`key` is not there).
+    fn place(slots: []Slot, key: Key, value: Value) void {
+        const mask = slots.len - 1;
+        var i = home(key, slots.len);
+        while (slots[i].anchor != null) i = (i + 1) & mask;
+        slots[i] = slotOf(key, value);
+    }
+
+    /// A table four times as large, the entries moved into it.
+    fn grow(self: *HasCache) error{OutOfMemory}!void {
+        const allocator = self.allocator orelse return error.OutOfMemory;
+        const old = self.table();
+        const bigger = try allocator.alloc(Slot, old.len * 4);
+        @memset(bigger, .{});
+        for (old) |*slot| {
+            const anchor = slot.anchor orelse continue;
+            const list = slot.list orelse continue;
+            const scope = slot.scope orelse continue;
+            place(bigger, .{ .anchor = anchor, .list = list, .scope = scope, .flags = @bitCast(slot.flags) }, @bitCast(slot.value));
+        }
+        if (self.heap_slots.len != 0) allocator.free(self.heap_slots);
+        self.heap_slots = bigger;
     }
 };
 
@@ -1925,15 +1990,17 @@ const Matcher = struct {
         const root = self.shadow_root orelse return false;
         if (self.shadow_host != subject.node) return false;
         if (self.hasCacheHere()) |cache| return self.matchesHasCached(cache, subject.node, root, list);
-        return self.walkHostHas(root, subject.node, list);
+        return self.walkHostHasWith(root, subject.node, list, self.state_reads);
     }
 
-    /// matchesHostHas's walk of the shadow tree `root` of `host`.
-    fn walkHostHas(self: *const Matcher, root: *NodeBase, host: *NodeBase, list: *const SelectorList) bool {
+    /// matchesHostHas's walk of the shadow tree `root` of `host`, its
+    /// matches' reads recorded in `reads`.
+    fn walkHostHasWith(self: *const Matcher, root: *NodeBase, host: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
         var anchored = self.*;
+        anchored.state_reads = reads;
         anchored.anchor = host;
         anchored.anchor_featureless = true;
         for (list.selectors) |*relative| {
@@ -2333,26 +2400,30 @@ const Matcher = struct {
             .scope = self.scope,
             .flags = .{ .scoped = self.scoped, .featureless = host_root != null },
         };
-        if (cache.get(key)) |value| {
-            if (debug_checks) {
-                cache.hits += 1;
-                self.checkCachedHas(anchor, host_root, list, value);
-            }
-            if (self.state_reads) |reads| value.giveTo(reads);
-            return value.matched;
-        }
+        const free = switch (cache.find(key)) {
+            .hit => |value| {
+                if (debug_checks) {
+                    cache.hits += 1;
+                    self.checkCachedHas(anchor, host_root, list, value);
+                }
+                if (self.state_reads) |reads| value.giveTo(reads);
+                return value.matched;
+            },
+            .free => |free| free,
+        };
         // The walk's own reads, apart from what this match read before it:
-        // what every later match taking the result reads too.
+        // what every later match taking the result reads too. A query reads
+        // none. The walk keeps nothing (no :has() is valid inside :has()),
+        // so `free` is still the key's slot after it.
         var own: StateReads = .{};
-        var walker = self.*;
-        if (self.state_reads) |reads| {
+        const walk_reads: ?*StateReads = if (self.state_reads) |reads| blk: {
             own.non_subject = reads.non_subject;
-            walker.state_reads = &own;
-        }
-        const matched = if (host_root) |root| walker.walkHostHas(root, anchor, list) else walker.walkHas(anchor, list);
+            break :blk &own;
+        } else null;
+        const matched = if (host_root) |root| self.walkHostHasWith(root, anchor, list, walk_reads) else self.walkHasWith(anchor, list, walk_reads);
         const value = HasCache.Value.of(matched, own);
         if (self.state_reads) |reads| value.giveTo(reads);
-        cache.put(key, value);
+        cache.fill(free, key, value);
         return matched;
     }
 
@@ -2362,11 +2433,11 @@ const Matcher = struct {
         var scratch: StateReads = .{};
         var checker = self.*;
         checker.has_cache = null;
-        if (self.state_reads) |reads| {
+        const check_reads: ?*StateReads = if (self.state_reads) |reads| blk: {
             scratch.non_subject = reads.non_subject;
-            checker.state_reads = &scratch;
-        }
-        const matched = if (host_root) |root| checker.walkHostHas(root, anchor, list) else checker.walkHas(anchor, list);
+            break :blk &scratch;
+        } else null;
+        const matched = if (host_root) |root| checker.walkHostHasWith(root, anchor, list, check_reads) else checker.walkHasWith(anchor, list, check_reads);
         if (matched != value.matched) invariant.fail(@src(), "a kept :has() result differs from a walk of its argument now");
         if (self.state_reads != null and @as(u8, @bitCast(HasCache.Value.of(matched, scratch))) != @as(u8, @bitCast(value)))
             invariant.fail(@src(), "a kept :has() result reads other states than a walk of its argument now");
@@ -2377,10 +2448,16 @@ const Matcher = struct {
     /// with a sibling combinator only among its later siblings and their
     /// subtrees.
     fn walkHas(self: *const Matcher, node: *NodeBase, list: *const SelectorList) bool {
+        return self.walkHasWith(node, list, self.state_reads);
+    }
+
+    /// walkHas, its matches' reads recorded in `reads`.
+    fn walkHasWith(self: *const Matcher, node: *NodeBase, list: *const SelectorList, reads: ?*StateReads) bool {
         if (debug_checks) if (self.has_cache) |cache| {
             cache.evaluations += 1;
         };
         var anchored = self.*;
+        anchored.state_reads = reads;
         anchored.anchor = node;
         anchored.anchor_featureless = false;
         for (list.selectors) |*relative| {
@@ -2888,15 +2965,22 @@ test "HasCache: kept results by anchor, argument and scope, past the inline entr
             return .{ .anchor = anchor, .list = list, .scope = scope, .flags = .{ .scoped = scoped, .featureless = false } };
         }
     }.of;
-    // Twice the inline entries: the rest go to the overflow table.
+    // More entries than the inline slots take at half load: a heap table.
     for (&nodes, 0..) |*node, i| {
-        try testing.expect(read.get(key(node, &lists[0], &nodes[0], false)) == null);
-        read.put(key(node, &lists[0], &nodes[0], false), .{ .matched = i % 3 == 0, .any_hover = i == 5 });
+        switch (read.find(key(node, &lists[0], &nodes[0], false))) {
+            .hit => return error.KeptBeforePut,
+            .free => |free| read.fill(free, key(node, &lists[0], &nodes[0], false), .{ .matched = i % 3 == 0, .any_hover = i == 5 }),
+        }
     }
-    try testing.expectEqual(@as(u8, HasCache.inline_capacity), read.len);
+    try testing.expectEqual(@as(u32, nodes.len), read.count);
+    try testing.expect(read.heap_slots.len >= 2 * nodes.len);
+    // A kept result replaced in place.
+    read.put(key(&nodes[4], &lists[0], &nodes[0], false), .{ .matched = true, .any_focus = true });
+    try testing.expectEqual(@as(u32, nodes.len), read.count);
+    try testing.expect((read.get(key(&nodes[4], &lists[0], &nodes[0], false)) orelse return error.NotKept).any_focus);
     for (&nodes, 0..) |*node, i| {
         const value = read.get(key(node, &lists[0], &nodes[0], false)) orelse return error.NotKept;
-        try testing.expectEqual(i % 3 == 0, value.matched);
+        try testing.expectEqual(i % 3 == 0 or i == 4, value.matched);
         try testing.expectEqual(i == 5, value.any_hover);
         // Another argument, scoping root or @scope on the same anchor is
         // another entry.
@@ -2908,10 +2992,10 @@ test "HasCache: kept results by anchor, argument and scope, past the inline entr
     cache.open(testing.allocator);
     cache.close();
     try testing.expect(cache.get(key(&nodes[12], &lists[0], &nodes[0], false)) != null);
-    // The outermost close empties it, and frees the overflow table.
+    // The outermost close empties it, and frees the heap table.
     cache.close();
-    try testing.expectEqual(@as(u8, 0), cache.len);
-    try testing.expectEqual(@as(u32, 0), cache.overflow.capacity());
+    try testing.expectEqual(@as(u32, 0), cache.count);
+    try testing.expectEqual(@as(usize, 0), cache.heap_slots.len);
     cache.open(testing.allocator);
     defer cache.close();
     const again = cache.forRead(1, 1) orelse return error.NoCache;
@@ -2934,7 +3018,7 @@ test "HasCache: a read whose tree version or generation moved under kept results
     // The same inputs keep them.
     try testing.expect((cache.forRead(7, 3) orelse return error.NoCache).get(key(&nodes[10], &list, &nodes[0])) != null);
     try testing.expectEqual(@as(u32, 0), cache.resets);
-    // A moved DOM tree version empties them, the overflow's too.
+    // A moved DOM tree version empties them, the heap table's too.
     try testing.expect((cache.forRead(8, 3) orelse return error.NoCache).get(key(&nodes[10], &list, &nodes[0])) == null);
     try testing.expect(cache.get(key(&nodes[1], &list, &nodes[0])) == null);
     try testing.expectEqual(@as(u32, 1), cache.resets);
