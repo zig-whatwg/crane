@@ -7,8 +7,9 @@
 //! a target in it, a flat session, Emulation.setDeviceMetricsOverride to the
 //! corpus viewport at device scale 1, Page.navigate, the page settled
 //! (page_script.settle), the state's input steps (Input.insertText,
-//! Input.dispatchKeyEvent) and a settle after them, then the page script's
-//! read. In Crane that read is whatever the compiled-in platform's layout
+//! Input.dispatchKeyEvent) paced as a person types - each key followed by a
+//! settle on the document it leaves (`actions`, `settleAfterKey`) - and a
+//! settle after them, then the page script's read. In Crane that read is whatever the compiled-in platform's layout
 //! answers (docs/platform-protocol.md 6.9): today none, so every rect is
 //! empty and every hit null - the zero baseline.
 //!
@@ -98,6 +99,99 @@ pub fn keyEvents(key: []const u8) ?[2][]const u8 {
         "{\"type\":\"keyUp\",\"key\":\"Enter\",\"code\":\"Enter\",\"windowsVirtualKeyCode\":13,\"nativeVirtualKeyCode\":13}",
     };
     return null;
+}
+
+/// One thing `runCase` does to a page after its load settled: a corpus
+/// step, or a settle after a key.
+pub const Action = union(enum) {
+    step: corpus_mod.Step,
+    /// The key just sent.
+    settle: []const u8,
+};
+
+/// The steps as `runCase` sends them, paced as a person types: a key
+/// commits something (Enter adds a todo, or submits a form), and a person
+/// looks at what it did before typing on - so each key is followed by a
+/// settle of the page (`settleAfterKey`); text and focus are not.
+///
+/// Sent back to back, the steps reach a page as fast as the engine answers
+/// CDP, and that speed decides the DOM (GitHub #575): Preact's TodoMVC
+/// re-renders through `setUpdatedAt(Date.now())`, which Preact skips for an
+/// unchanged value, so two Enters committed in one millisecond leave the
+/// second todo out of the DOM - Crane answered keyUp, insertText and the
+/// next keyDown in 0.25-2.4 ms, Chrome 160 in 0.8-1.6 ms. And AngularDart's
+/// TodoMVC submits its form on Enter: the next commands went to whatever
+/// document was loading. The same pacing for every engine makes the case
+/// read each engine's answer to the same input, not its speed.
+pub fn actions(arena: Allocator, steps: []const corpus_mod.Step) ![]const Action {
+    var out: std.ArrayList(Action) = .empty;
+    for (steps) |s| {
+        try out.append(arena, .{ .step = s });
+        switch (s) {
+            .key => |key| try out.append(arena, .{ .settle = key }),
+            .focus, .text => {},
+        }
+    }
+    return out.items;
+}
+
+/// Whether a settle ended on the document it began on: the two time
+/// origins (`performance.timeOrigin`, one per document) are the same.
+pub fn sameDocument(before: []const u8, after: []const u8) bool {
+    return std.mem.eql(u8, before, after);
+}
+
+/// How many documents a key may bring before the case fails.
+const max_documents_after_key = 4;
+
+/// A read of the page's document, or that it went away under the read (a
+/// navigation replaced it: the evaluation's context was destroyed).
+const Read = union(enum) { value: []const u8, failed: []const u8, gone };
+
+fn readOrGone(arena: Allocator, b: *Browser, session_id: []const u8, expression: []const u8) !Read {
+    return switch (evaluate(arena, b, session_id, expression) catch |err| switch (err) {
+        error.CdpCommandFailed => return .gone,
+        else => return err,
+    }) {
+        .value => |v| .{ .value = v },
+        .failed => |why| .{ .failed = why },
+    };
+}
+
+/// The time origin of the document the page shows once one answers: a
+/// navigation in flight holds the command until it commits (Chrome's
+/// DevToolsSession, Crane's devtools/held_commands.zig), and a context
+/// destroyed under it is asked again. Null: none answered in 20 s.
+fn documentOrigin(arena: Allocator, io: Io, b: *Browser, session_id: []const u8) !?[]const u8 {
+    var waited: u32 = 0;
+    while (waited <= 20_000) : (waited += 50) {
+        switch (try readOrGone(arena, b, session_id, "String(performance.timeOrigin)")) {
+            .value => |v| return v,
+            .failed, .gone => {},
+        }
+        try Io.sleep(io, .fromMilliseconds(50), .awake);
+    }
+    return null;
+}
+
+/// After a key step: the page settled (page_script.settle) on the document
+/// it then shows. A key may navigate - Enter submits a form - and a session's
+/// commands wait for that navigation and go to the document it commits, so
+/// the settle is repeated until it begins and ends on one document. Null:
+/// settled; otherwise why not.
+fn settleAfterKey(arena: Allocator, io: Io, b: *Browser, session_id: []const u8) !?[]const u8 {
+    var documents: u32 = 0;
+    while (documents < max_documents_after_key) : (documents += 1) {
+        const before = (try documentOrigin(arena, io, b, session_id)) orelse return "no document answered in 20 s";
+        switch (try readOrGone(arena, b, session_id, page_script.settle)) {
+            .value => {},
+            .failed => |why| return why,
+            .gone => continue,
+        }
+        const after = (try documentOrigin(arena, io, b, session_id)) orelse return "no document answered in 20 s";
+        if (sameDocument(before, after)) return null;
+    }
+    return try std.fmt.allocPrint(arena, "the page changed documents {d} times", .{max_documents_after_key});
 }
 
 /// What Runtime.evaluate answered: the value of a string result, or why
@@ -299,27 +393,31 @@ fn runCase(arena: Allocator, io: Io, b: *Browser, url: []const u8, case: corpus_
         .failed => |why| return .{ .failed = try std.fmt.allocPrint(arena, "settle: {s}", .{why}) },
     }
     if (case.state.steps.len != 0) {
-        for (case.state.steps) |step| switch (step) {
-            // An app that renders after its load event (Ember, cujo) gets
-            // up to 10 s to put its input in the page.
-            .focus => |selector| {
-                const expression = try page_script.focusExpression(arena, selector);
-                var tried: u32 = 0;
-                while (true) : (tried += 100) {
-                    switch (try evaluate(arena, b, session_id, expression)) {
-                        .value => |v| {
-                            if (std.mem.eql(u8, v, "focused")) break;
-                            if (!std.mem.eql(u8, v, "not-found") or tried >= 10_000) return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, v }) };
-                        },
-                        .failed => |why| return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, why }) },
+        for (try actions(arena, case.state.steps)) |action| switch (action) {
+            .settle => |key| if (try settleAfterKey(arena, io, b, session_id)) |why|
+                return .{ .failed = try std.fmt.allocPrint(arena, "settle after {s}: {s}", .{ key, why }) },
+            .step => |step| switch (step) {
+                // An app that renders after its load event (Ember, cujo) gets
+                // up to 10 s to put its input in the page.
+                .focus => |selector| {
+                    const expression = try page_script.focusExpression(arena, selector);
+                    var tried: u32 = 0;
+                    while (true) : (tried += 100) {
+                        switch (try evaluate(arena, b, session_id, expression)) {
+                            .value => |v| {
+                                if (std.mem.eql(u8, v, "focused")) break;
+                                if (!std.mem.eql(u8, v, "not-found") or tried >= 10_000) return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, v }) };
+                            },
+                            .failed => |why| return .{ .failed = try std.fmt.allocPrint(arena, "focus {s}: {s}", .{ selector, why }) },
+                        }
+                        try Io.sleep(io, .fromMilliseconds(100), .awake);
                     }
-                    try Io.sleep(io, .fromMilliseconds(100), .awake);
-                }
-            },
-            .text => |text| _ = try call(arena, b, "Input.insertText", try std.fmt.allocPrint(arena, "{{\"text\":{f}}}", .{std.json.fmt(text, .{})}), session_id),
-            .key => |key| {
-                const events = keyEvents(key) orelse return .{ .failed = "unknown key" };
-                for (events) |e| _ = try call(arena, b, "Input.dispatchKeyEvent", e, session_id);
+                },
+                .text => |text| _ = try call(arena, b, "Input.insertText", try std.fmt.allocPrint(arena, "{{\"text\":{f}}}", .{std.json.fmt(text, .{})}), session_id),
+                .key => |key| {
+                    const events = keyEvents(key) orelse return .{ .failed = "unknown key" };
+                    for (events) |e| _ = try call(arena, b, "Input.dispatchKeyEvent", e, session_id);
+                },
             },
         };
         switch (try evaluate(arena, b, session_id, page_script.settle)) {
@@ -515,6 +613,36 @@ test "Enter is a keyDown with its text and a keyUp; no other key is known" {
     try testing.expectEqual(@as(?[2][]const u8, null), keyEvents("Tab"));
     // Every key the corpus may name has its events.
     for (corpus_mod.known_keys) |k| try testing.expect(keyEvents(k) != null);
+}
+
+test "the steps are paced as a person types: each key is followed by a settle, text and focus are not" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const steps = [_]corpus_mod.Step{
+        .{ .focus = ".new-todo" },
+        .{ .text = "Buy milk" },
+        .{ .key = "Enter" },
+        .{ .text = "Walk the dog" },
+        .{ .key = "Enter" },
+    };
+    const planned = try actions(arena, &steps);
+    try testing.expectEqual(@as(usize, 7), planned.len);
+    try testing.expectEqualStrings(".new-todo", planned[0].step.focus);
+    try testing.expectEqualStrings("Buy milk", planned[1].step.text);
+    try testing.expectEqualStrings("Enter", planned[2].step.key);
+    try testing.expectEqualStrings("Enter", planned[3].settle);
+    try testing.expectEqualStrings("Walk the dog", planned[4].step.text);
+    try testing.expectEqualStrings("Enter", planned[5].step.key);
+    try testing.expectEqualStrings("Enter", planned[6].settle);
+    // No steps, nothing to pace.
+    try testing.expectEqual(@as(usize, 0), (try actions(arena, &.{})).len);
+}
+
+test "a settle after a key is on one document only when the document it began on is the one it ended on" {
+    try testing.expect(sameDocument("1797537603317.125", "1797537603317.125"));
+    // A navigation the key began brought another document (its time origin).
+    try testing.expect(!sameDocument("1797537603317.125", "1797537603342.5"));
 }
 
 test "Runtime.evaluate's answer: a string value, an exception's description, another type" {

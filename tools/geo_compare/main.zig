@@ -185,3 +185,27 @@ test "check: the cases whose page is missing under its root" {
     try testing.expectEqual(@as(usize, 1), missing.len);
     try testing.expectEqualStrings("g/css/a/y.html#loaded", missing[0]);
 }
+
+test "the committed Chrome reference is the committed corpus's: its corpus hash, a record for every case, read with the paced steps" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const reference = try record.parse(arena, @embedFile("reference/chrome.jsonl"));
+    try testing.expectEqualStrings("chrome", reference.run.engine);
+    // A change to corpus.zon collects the reference again in the same commit.
+    const corpus_text = @embedFile("corpus.zon");
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(corpus_text, &digest, .{});
+    try testing.expectEqualStrings(&std.fmt.bytesToHex(digest, .lower), reference.run.corpus_sha256);
+    var failure: corpus_mod.Failure = .{};
+    const corpus = try corpus_mod.parse(testing.allocator, arena, corpus_text, &failure);
+    const cases = try corpus_mod.cases(arena, corpus);
+    try testing.expectEqual(cases.len, reference.cases.len);
+    for (cases, reference.cases) |c, r| try testing.expectEqualStrings(c.id, r.case);
+    // Collected with the paced steps (GitHub #575): AngularDart's form, which
+    // navigates on each Enter, reads with its three todos, not a failure.
+    const angular_dart = for (reference.cases) |r| {
+        if (std.mem.eql(u8, r.case, "todomvc/todomvc-ff43b02e59df/examples/angular-dart/web/index.html#three-todos")) break r;
+    } else return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("ok", angular_dart.status);
+}

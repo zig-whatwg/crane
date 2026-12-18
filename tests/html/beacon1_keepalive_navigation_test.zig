@@ -81,8 +81,12 @@ const Fixture = struct {
         self.server = try http.Server.start(testing.allocator, &routes);
         errdefer self.server.stop();
         const proxy = try self.server.proxyUrl(&self.proxy_buf);
+        // No back/forward cache: this test's premise is a host page that is
+        // destroyed when it is navigated away from (since GitHub #534 a host
+        // page is kept as a popup's is - [ruling bfh1-16]).
         self.browser = try Browser.init(testing.allocator, .{
             .snapshot_path = "",
+            .back_forward_cache_size = 0,
             .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
         });
         errdefer self.browser.deinit();

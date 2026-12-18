@@ -195,7 +195,7 @@ docker run --rm -it ubuntu:20.04 bash -c '
   timeout -s INT 20 ~/.local/bin/crane "data:text/html,<script>console.log(\"ran\", 6*7)</script>" --remote-debugging-port=0 --mcp-port=0 | grep "ran 42"'
 ```
 
-(and `--platform linux/arm64` on an arm64 host for linux-arm64). Both also: `sha256sum -c` of a hand download against `SHA256SUMS.txt`, and a C program linked against the library asset as [README.md, "Embedding Crane from C"](../README.md#embedding-crane-from-c) shows, printing `ran 42`.
+(and `--platform linux/arm64` on an arm64 host for linux-arm64). Both also: `sha256sum -c` of a hand download against `SHA256SUMS.txt`, and a C program linked against the library asset as [docs/embedding.md, "Embedding Crane from C"](embedding.md#embedding-crane-from-c) shows, printing `ran 42`.
 
 ## README, CHANGELOG and crane-www
 
@@ -265,6 +265,24 @@ The one-line installer at the repository's root ([`install`](../install)) instal
 | library (`lib`) | `libcrane-<tag>-<target>.tar.gz` (the `libcrane-<tag>` release, its own `SHA256SUMS.txt`) | `lib/libcrane.a` (its snapshot inside), `lib/crane-link.txt`, `include/crane.h`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt` |
 
 A change to these asset names or layouts is a change to the installer too. On a terminal the installer's menu chooses the parts; `--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`) chooses them for CI and Docker; with neither, and no terminal for the menu, it installs nothing and prints the flags.
+
+### The release notes
+
+The "## Changes since <previous>" section is built at publish time ([`tools/release/changes.zig`](../tools/release/changes.zig), `render`) from the first-parent commits of the window, and the notes are the merge commits' own trailers, written by the integrator at merge time ([docs/agents/working-on-crane.md](agents/working-on-crane.md), "The release note on every merge"):
+
+```
+Release-note-category: New|Breaking|Performance|Correctness|Fixes|Internal
+Release-note: **Short bold lead** (#123): one plain sentence a user can read.
+ - or sub-bullets, each on a line that starts with a space
+```
+
+- Keys are read in any case, at the start of a line; a note's continuation lines start with a space or tab, and a blank line or any other line ends it. The first line is the entry's bullet (a leading `- ` is dropped); the other lines are de-indented by their common indent and printed under it. A `Release-note` belongs to the `Release-note-category` line before it, and a message may carry several of each.
+- The section prints a heading per category that has an entry, in the order New, Breaking, Performance, Correctness, Fixes; then "### Other changes" (below); then "### Issues closed" and the Full diff line, as before. Entries run in merge order, oldest first. Entries of one category whose first lines are identical are one entry, their other lines in merge order: a lane that merges in batches gives each the same lead and each its own sub-bullets.
+- `Internal` leaves a merge out and takes no note. A category with no `Release-note`, a `Release-note` before any category, an unknown category, an empty note or an `Internal` with a note makes the trailers unusable.
+- **The public-text guard** is the one that cleans commit subjects (`changes.leaks`): no lane name, ruling id, host, local path, queue number, warm slot or process word, and no note line that starts with `#`. A note that fails it is **refused at publish**: it is never printed, and its merge falls back as an untrailered one.
+- **A merge with no usable trailer** (every merge before 2026-12-17, and any the integrator forgets) falls back to its cleaned subject under "### Other changes", and the publish step prints `WARNING release notes: commit <sha> (<subject>): <why>` for each one in the nightly's log, so a gap is never silently flat. A direct commit that cleans to tooling (docs, tests, merge-gate and the like) is left out without a warning.
+- A window with no trailer at all still asks the written-summary seam (`prose.zig`, the model on OpenRouter) for the summary above the lines, as before; one trailered merge turns the seam off for that nightly. The seam stays only for those old windows.
+- **The check before a merge**: `merge_gate --check-message=<file>` on the drafted merge message (tools/merge_gate.zig). It uses `changes.checkMessage`, the code the publish step runs.
 
 ### Release host prerequisites
 

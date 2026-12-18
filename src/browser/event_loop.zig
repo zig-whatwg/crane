@@ -1814,17 +1814,19 @@ pub const EventLoop = struct {
         defer self.running_source = null;
         // HTML 8.1.7.3 steps 2.2 and 2.4: taskStartTime, and "record task
         // start time" given it and the task's document (Long Animation
-        // Frames §3.2.1), for a task that has one.
+        // Frames §3.2.1), for a task that has one. Both moments are on the
+        // loop's clock, the Browser's, which the window realm's HR-Time
+        // reads (GH #573); the throttling below keeps real time.
         const document = if (!self.documents_are_real) null else if (task.document) |named| dom.frame_timing.documentOfTask(named, task.document_generation) else null;
         const document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0;
-        if (document) |d| dom.frame_timing.recordTaskStartTime(d, realMonotonicNs());
+        if (document) |d| dom.frame_timing.recordTaskStartTime(d, self.nowNs());
         defer if (document) |d| {
             // Steps 3 and 4.4: taskEndTime, after the task's microtask
             // checkpoint, and "record task end time" - which ends the frame
             // here when no rendering update is coming (§3.2.1 step 8). Not
             // for a document the task destroyed.
             if (runtime.SlabAllocator.generationOf(d) == document_generation)
-                dom.frame_timing.recordTaskEndTime(d, realMonotonicNs(), self.frameArmed());
+                dom.frame_timing.recordTaskEndTime(d, self.nowNs(), self.frameArmed());
         };
         if (self.cpu_throttling_rate > 1.0) {
             @branchHint(.unlikely);

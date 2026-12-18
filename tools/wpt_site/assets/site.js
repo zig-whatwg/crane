@@ -169,8 +169,8 @@
           // A generation is every commit since the one before it, not its head
           // alone: link the range, and name what merged in it (detail, below).
           g.head && g.since
-            ? el("a", { href: `https://github.com/zig-whatwg/crane/compare/${g.since}...${g.head}` }, el("code", { text: g.since }), "…", el("code", { text: g.head }))
-            : g.head ? el("a", { href: `https://github.com/zig-whatwg/crane/commit/${g.head}` }, el("code", { text: g.head })) : null,
+            ? el("a", { href: `https://github.com/crane-casa/crane/compare/${g.since}...${g.head}` }, el("code", { text: g.since }), "…", el("code", { text: g.head }))
+            : g.head ? el("a", { href: `https://github.com/crane-casa/crane/commit/${g.head}` }, el("code", { text: g.head })) : null,
           // Where it was swept (tools/wpt_generation_hosts.txt), when recorded.
           g.swept ? ` · swept on ${g.swept}` : null),
         el("p", { class: "ro-detail" }, ...detail(g, prev)));

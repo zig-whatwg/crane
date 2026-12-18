@@ -7290,8 +7290,9 @@ pub fn build(b: *std.Build) void {
     // tools/lint_product_names.zig fails on any such name coming back: a path
     // under include/, bindings/, examples/ or tests/c_abi/, a name in code
     // there, an exported Zig symbol, a build product or module name. The
-    // standards body's addresses (whatwg.org) and the zig-whatwg organization
-    // are not product names. Not a ratchet: any name fails.
+    // standards body's addresses (whatwg.org) are not product names; the
+    // GitHub organization's old name (zig-whatwg, crane-casa since
+    // 2026-12-17) is. Not a ratchet: any name fails.
     const lint_product_names_module = b.createModule(.{
         .root_source_file = b.path("tools/lint_product_names.zig"),
         // Build-time tool: runs on the host, as codegen does. Optimized with

@@ -1132,8 +1132,12 @@ fn changesInner(c: *Context, channel: Channel, this_tag: []const u8, this_sha: [
     };
     c.log.line("changes: {s} -> {s}: {d} first-parent commits, {d} issues closed", .{ prev_tag, this_tag, commits.len, facts.issues_closed.len });
 
-    // The written summary: facts alone when there is no key or any guard fails.
-    if (c.env.get("OPENROUTER_API_KEY")) |key| {
+    // The notes come from the merges' own trailers (changes.zig, #589). The
+    // written summary stays only for a window with none, facts alone when
+    // there is no key or any guard fails.
+    if (try changes.anyTrailers(a, commits)) {
+        c.log.line("changes: the notes are the merges' Release-note trailers; no written summary is asked for", .{});
+    } else if (c.env.get("OPENROUTER_API_KEY")) |key| {
         var curl: CurlTransport = .{ .c = c, .key = key };
         switch (changes.prose.generate(a, .{ .ctx = &curl, .post = CurlTransport.post }, facts, issues, changes.previousProse(info.body))) {
             .prose => |text| {
@@ -1143,8 +1147,12 @@ fn changesInner(c: *Context, channel: Channel, this_tag: []const u8, this_sha: [
             .dropped => |why| c.log.line("changes: no written summary ({s}); the section carries its facts alone", .{why}),
         }
     } else c.log.line("changes: no OPENROUTER_API_KEY: the section carries its facts alone", .{});
+    const rendered = try changes.render(a, repo_slug, facts);
+    // A merge with no usable trailer is named here, in the log of the nightly, never silently flat.
+    for (rendered.warnings) |warning| c.log.line("{s}", .{warning});
+    if (rendered.warnings.len == 0) c.log.line("changes: every merge of the window carries its release note", .{});
     return .{
-        .section = try changes.section(a, repo_slug, facts),
+        .section = rendered.text,
         .pointer = try changes.libraryPointer(a, repo_slug, prev_tag, this_tag),
     };
 }

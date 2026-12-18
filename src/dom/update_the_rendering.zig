@@ -24,6 +24,7 @@ const std = @import("std");
 const invariant = @import("invariant");
 const refcount = @import("refcount.zig");
 const runtime = @import("runtime");
+const platform = @import("platform");
 const Hook = @import("hook.zig").Hook;
 
 /// The per-document steps of "update the rendering", numbered as the spec
@@ -158,6 +159,12 @@ pub const Loop = struct {
     /// loop's own task end asks it directly. An opportunity only Event
     /// Timing asked for (`request_event_timing_dispatch`) is not one.
     rendering_expected: ?*const fn (document: *runtime.Instance) bool = null,
+    /// The clock of `realm`'s event loop: its Browser's (platform.
+    /// browserClock - the testing platform's opt-in virtual clock), the one
+    /// the window realm's HR-Time reads, so Long Animation Frames times every
+    /// moment on it (dom.frame_timing; GH #573). Null for a realm no Browser
+    /// loop runs.
+    clock: ?*const fn (realm: runtime.Context) ?platform.BrowserClock = null,
 };
 
 const animations = @import("animations/registry.zig");
@@ -183,6 +190,14 @@ pub fn renderingExpected(document: *runtime.Instance) bool {
     const impl = loop.get() orelse return false;
     const expected = impl.rendering_expected orelse return false;
     return expected(document);
+}
+
+/// Loop.clock for `realm`: its event loop's clock, the Browser's; the
+/// platform's own clocks for a realm no Browser loop runs.
+pub fn loopClock(realm: runtime.Context) platform.BrowserClock {
+    const impl = loop.get() orelse return .real;
+    const clock = impl.clock orelse return .real;
+    return clock(realm) orelse .real;
 }
 
 const step_count = @typeInfo(Step).@"enum".field_names.len;
