@@ -2969,6 +2969,7 @@ fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, sta
     };
     var container_context: ContainerContext = .{ .node = node, .inclusive = pseudo != null };
     var container_note: css.math_values.UnavailableNote = .{};
+    var function_lookup: FunctionLookup = .{ .res = res, .node = node };
     const ctx: css.cascade.Context = .{
         .allocator = element.ctx.allocator,
         .parent = parent,
@@ -2996,6 +2997,8 @@ fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, sta
         .selector_check = &style_rules.selectorSupported,
         // Properties and Values API 1: the registrations; null when none.
         .registered = res.registered,
+        // CSS Mixins 1 §3: the custom functions, tree-scoped.
+        .custom_functions = .{ .context = &function_lookup, .find = FunctionLookup.find },
         // HTML 15.5.16: a select and its picker support base appearance.
         .appearance_support = appearanceSupport(element, pseudo),
         // A legend's computed display is blockified (css.cascade adjust).
@@ -3280,6 +3283,88 @@ fn keyframesIn(res: *Resolution, sheets: []const ActiveSheet, name: []const u8) 
         }
     };
     return best;
+}
+
+/// The custom function lookup a resolution gives the cascade
+/// (css.cascade.Context.custom_functions; CSS Mixins 1 §3).
+const FunctionLookup = struct {
+    res: *Resolution,
+    node: *NodeBase,
+
+    fn find(context: *anyopaque, allocator: std.mem.Allocator, declaring_scope: u64, name: []const u8) std.mem.Allocator.Error!?css.custom_functions.Function {
+        const self: *FunctionLookup = @ptrCast(@alignCast(context));
+        return findFunction(self.res, self.node, allocator, declaring_scope, name);
+    }
+};
+
+/// CSS Mixins 1 §3 "replace a dashed function" step 1: "dereferencing the
+/// dashed function's name as a tree-scoped reference" (§2.1.1: "The name of
+/// a @function rule is a tree-scoped name"; CSS Scoping 3 tree-scoped
+/// references) - the declaring tree first, then outward through each host's
+/// tree to the document, as findKeyframes walks (Blink
+/// StyleEngine::FindFunctionAcrossScopes; WebKit d0f53b880e1 and
+/// 50e6a9b7f52 for :host rules).
+fn findFunction(res: *Resolution, node: *NodeBase, allocator: std.mem.Allocator, declaring_scope: u64, name: []const u8) std.mem.Allocator.Error!?css.custom_functions.Function {
+    if (declaring_scope == 0) return functionIn(res, res.active.sheets.items, allocator, name, 0);
+    var root: *NodeBase = start: {
+        for (res.active.scopes.items) |*scope| {
+            if (scopeSerial(scope.root) == declaring_scope) break :start scope.root;
+        }
+        var r = node;
+        while (r.parent_node) |p| r = p;
+        break :start r;
+    };
+    var hops: usize = 0;
+    while (hops < 64) : (hops += 1) {
+        if (root.node_type == NodeBase.DOCUMENT_NODE) return functionIn(res, res.active.sheets.items, allocator, name, 0);
+        if (res.active.scopeOf(root)) |scope| if (try functionIn(res, scope.sheets.items, allocator, name, scopeSerial(root))) |found| return found;
+        if (!isShadowRoot(root)) return null;
+        const host = interfaces.ShadowRoot.get_host(instanceOf(root) orelse return null) catch return null;
+        var next = instance_bridge.getNodeBase(host) orelse return null;
+        while (next.parent_node) |p| next = p;
+        root = next;
+    }
+    return null;
+}
+
+/// The @function rule named `name` among one tree's active `sheets`: "If
+/// more than one @function exists for a given name, then the rule in the
+/// stronger cascade layer wins, and rules defined later win within the same
+/// layer" (§2.1.1; Blink AddNameDefiningRules). Its body's declaration runs
+/// whose conditional rules hold now - @media against the document's media
+/// values, @container for this element's query container (§3.1 "resolve
+/// function styles" step 3: values that refer to the element refer to the
+/// calling context's root element) - in order, in `allocator`.
+fn functionIn(res: *Resolution, sheets: []const ActiveSheet, allocator: std.mem.Allocator, name: []const u8, scope: u64) std.mem.Allocator.Error!?css.custom_functions.Function {
+    var best_sheet: ?*const ActiveSheet = null;
+    var best: sheet_mod.FunctionRuleData = undefined;
+    var best_layer: u16 = 0;
+    for (sheets) |*s| for (s.contents.function_rules.items) |entry| {
+        if (!std.mem.eql(u8, entry.rule.data.function.definition.name, name)) continue;
+        if (!s.contents.conditionHolds(entry.condition, &res.active.media)) continue;
+        const layer: u16 = if (entry.layer) |l| s.layer_order[l] else s.import_layer orelse css.cascade.unlayered;
+        if (best_sheet == null or layer >= best_layer) {
+            best_sheet = s;
+            best = entry;
+            best_layer = layer;
+        }
+    };
+    const sheet = best_sheet orelse return null;
+    const contents = sheet.contents;
+    const queries = res.containerQueries();
+    var body: std.ArrayList(*const css.declarations.DeclarationBlock) = .empty;
+    var container = false;
+    for (contents.function_bodies.items[best.body_start..best.body_end]) |item| {
+        if (contents.conditionReadsContainer(item.condition)) container = true;
+        if (!contents.conditionHoldsFor(item.condition, &res.active.media, queries)) continue;
+        try body.append(allocator, item.block);
+    }
+    return .{
+        .definition = best.rule.data.function.definition,
+        .tree_scope = scope,
+        .body = try body.toOwnedSlice(allocator),
+        .container = container,
+    };
 }
 
 /// Conditional 5 §7: borrowed for one resolution. Ordinary units never
