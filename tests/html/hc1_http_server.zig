@@ -13,6 +13,7 @@ pub const Route = struct {
     path: []const u8,
     body: []const u8 = "",
     content_type: []const u8 = "text/plain",
+    /// Empty: no Cache-Control line at all (a response with no freshness).
     cache_control: []const u8 = "max-age=600",
     etag: ?[]const u8 = null,
     /// More header lines, each ending "\r\n" (a Clear-Site-Data, ...).
@@ -74,6 +75,12 @@ pub const Server = struct {
     /// The held routes answer, now and from now on.
     pub fn release(self: *Server) void {
         self.released.store(true, .release);
+    }
+
+    /// The held routes hold again: the answers that come from now on wait
+    /// for the next `release` (lane hc2: a second round of held requests).
+    pub fn rehold(self: *Server) void {
+        self.released.store(false, .release);
     }
 
     /// How many requests the route for `path` has answered.
@@ -170,13 +177,13 @@ pub const Server = struct {
     }
 
     fn replyHead(writer: *std.Io.Writer, status: u16, route: Route, length: usize) !void {
-        try writer.print("HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nCache-Control: {s}\r\nConnection: close\r\n", .{
+        try writer.print("HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nConnection: close\r\n", .{
             status,
             if (status == 200) "OK" else "Not Modified",
             route.content_type,
             length,
-            route.cache_control,
         });
+        if (route.cache_control.len != 0) try writer.print("Cache-Control: {s}\r\n", .{route.cache_control});
         if (route.etag) |etag| try writer.print("ETag: {s}\r\n", .{etag});
         try writer.writeAll(route.headers);
         try writer.writeAll("\r\n");
