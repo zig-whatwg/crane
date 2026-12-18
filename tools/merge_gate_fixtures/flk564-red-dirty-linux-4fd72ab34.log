@@ -12,7 +12,13 @@ test_launcher: tests-devtools: filter flk564_computed_style_order_test*: 2 of 65
 error: 'flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when a starved rendering task runs ahead of the revalidation task' failed:
        FAIL flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when a starved rendering task runs ahead of the revalidation task (first run: fail, batch 0 position 1, seed 0xbc69fe44a9aacf58; alone: fail fail)
        
-[mgred1 fixture: 69 lines of the job's output cut here]
+[mgred1 fixture: 31 lines of the job's output cut here]
+           return result;
+           ^
+error: 'flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when far more than 50 ms pass after the style step, before the revalidation task runs' failed:
+       FAIL flk564_computed_style_order_test.test.computedStyleUpdated follows both styleSheetChanged events when far more than 50 ms pass after the style step, before the revalidation task runs (first run: fail, batch 0 position 0, seed 0xbc69fe44a9aacf58; alone: fail fail)
+       
+[mgred1 fixture: 33 lines of the job's output cut here]
 failed command: cd . && /home/bcardarella/crane-caches/w7-l/o/7ae2acf27ea0e15e6d1aa5286d52bb22/test_launcher /home/bcardarella/crane-caches/w7-l/o/c53b4344405f4733f46b76ddd83ed065/tests-devtools --name=tests-devtools --batch=10 --launch-seed=digest --timeout=300 "--filter=flk564_computed_style_order_test*" --out=tmp/test-launch/tests-devtools.filtered.jsonl --timings=tmp/test-launch/tests-devtools.jsonl --cache-dir=/home/bcardarella/crane-caches/w7-l --seed=0x55abbfb7 --listen=-
 
 Build Summary: 567/570 steps succeeded (2 failed); 0/2 tests passed (2 failed)
