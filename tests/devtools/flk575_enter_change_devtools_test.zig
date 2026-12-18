@@ -105,8 +105,8 @@ test "CDP: Input.insertText then Enter commits an input's edit before its form's
     const result = try page.evaluate("seen.join(',') + ' / ' + [a.value, b.value, JSON.stringify(t.value)].join(' ')");
     defer a.free(result);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"" ++
-        "beforeinput(insertText):a,input(insertText):a,keydown:a,keypress:a,change:a,submit:f,keyup:a,|," ++
-        "beforeinput(insertText):b,input(insertText):b,keydown:b,keypress:b,change:b,keyup:b,|," ++
+        "beforeinput(insertText):a,input(insertText):a,keydown:a,keypress:a,beforeinput(insertLineBreak):a,change:a,submit:f,keyup:a,|," ++
+        "beforeinput(insertText):b,input(insertText):b,keydown:b,keypress:b,beforeinput(insertLineBreak):b,change:b,keyup:b,|," ++
         "beforeinput(insertText):t,input(insertText):t,keydown:t,keypress:t,beforeinput(insertLineBreak):t,input(insertLineBreak):t,keyup:t" ++
         " / Buy milk Walk \\\"x\\\\n\\\"\"}", result);
 }

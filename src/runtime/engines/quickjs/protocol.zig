@@ -177,6 +177,12 @@ pub fn createWindowRealm(_: *const engine.WindowRealmOptions) Error!Context {
 }
 pub fn destroyWindowRealm(_: Context, _: engine.WindowRealmEnd) void {}
 pub fn detachWindowRealm(_: Context) void {}
+/// Nothing to point: this adapter keeps no Window attribute's value on the
+/// global (lane docfast1; the V8 adapter's cached accessors).
+pub fn windowDocumentChanged(_: *engine.Instance) Error!void {}
+/// Nothing to keep: this adapter holds no named property as an own property
+/// of a document's wrapper (lane docfast1; the V8 adapter's named shadows).
+pub fn documentNamedPropertyChanged(_: *engine.Instance, _: []const u8) Error!void {}
 /// TODO (once linked): honour `secure_context` - a realm made with false
 /// exposes no [SecureContext] interface object or member (WebIDL 3.3.13), as
 /// the V8 adapter's does (tests/v8/secure_context_exposure_test.zig).
@@ -548,6 +554,30 @@ pub fn regExpCreateCheck(_: Context, _: []const u8, _: bool) error{ InvalidPatte
 pub fn regExpBuiltinExecCaptures(_: Context, _: []const u8, _: bool, _: []const u8, _: Allocator) error{ InvalidPattern, NotSupported, OutOfMemory }!?[]?[]u8 {
     return error.NotSupported;
 }
+/// ORB's ParseText(sourceText, Script): TODO(protocol): implement (QuickJS:
+/// JS_Eval with JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY in a context
+/// of the adapter's own, the function freed unrun; an exception is a list of
+/// errors).
+pub fn parseTextAsScript(_: *Agent, _: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return error.NotSupported;
+}
+
+/// engine.scriptStream*: no streaming parse here - Fetch parses the whole
+/// text with parseTextAsScript ([ruling orb1-18]). TODO(GH #569): QuickJS parses whole texts only (JS_Eval with JS_EVAL_FLAG_COMPILE_ONLY).
+pub fn scriptStreamBegin(_: *Agent) error{ NotSupported, Busy, OutOfMemory }!*engine.ScriptStream {
+    return error.NotSupported;
+}
+// No stream is ever begun here: the rest answer as a parse that found
+// errors would, and hold nothing.
+pub fn scriptStreamPush(_: *engine.ScriptStream, _: []const u8) error{OutOfMemory}!void {}
+pub fn scriptStreamEnd(_: *engine.ScriptStream) void {}
+pub fn scriptStreamState(_: *engine.ScriptStream) engine.ScriptStreamState {
+    return .rejected;
+}
+pub fn scriptStreamFinish(_: *Agent, _: *engine.ScriptStream, _: []const u8) error{OutOfMemory}!bool {
+    return false;
+}
+pub fn scriptStreamRelease(_: *Agent, _: *engine.ScriptStream) void {}
 
 // 4.6 WebIDL: ECMAScript to IDL
 pub fn convertToDOMString(_: Context, _: JSValue, _: Allocator) Error![]u8 {

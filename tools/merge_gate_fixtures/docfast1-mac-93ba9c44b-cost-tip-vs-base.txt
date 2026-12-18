@@ -1,0 +1,16 @@
+perf_bench: 2226 records from 2 journals
+perf_bench: 2226 records from 2 journals
+perf_bench cost: tip 93ba9c44beecd797944ef4e1df65867b991a1fea against base 0c5f60e3143e79053fcf0e07ea393dedf4bc9c66; the bar is 1.03 (tip / base)
+  default pass: none - TIME AND INSTRUCTIONS ARE NOT JUDGED (a memory pass alone: its times are not read)
+  memory pass /Users/bcardarella/crane-work/w7-c-bins/costpair-93ba9c44b-mac/memory: 257 rows, 9 launches of the tip and 9 of the base; the collected figure was read; the peak is the kernel's high-water mark in 2190 of its 2220 peak readings (the 50 ms sampler's in the rest)
+GEOMETRIC MEANS (tip / base, over the headline's workloads)
+  default pass: none
+  memory pass:  steady 0.9976 (n=215) peak 0.9979 (n=215) collected 0.9991 (n=209)
+TIME AND INSTRUCTIONS: not judged - no default pass
+MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+  none
+MEMORY ABOVE THE BAR ON THE DEFAULT PASS: not read - no default pass
+[mgpair1 fixture: 303 lines of the report cut here]
+SPREAD (mean / median |tip / base - 1| over the headline's rows): memory pass steady 0.0038 / 0.0014 (n=215), peak 0.0034 / 0.0012 (n=215), collected 0.0030 / 0.0015 (n=209)
+SUMMARY: time 0 and instructions 0 rows over the bar (0 and 0 above it, cleared level against level); memory (the memory pass) 0 steady or peak figures above it - 0 cleared by (a) common levels within the bar, 0 cleared by (b) the collected figure, 0 NOT CLEARED; 5 memory figures whose sides share no level; 0 default-pass memory figures above the bar, for information
+VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)

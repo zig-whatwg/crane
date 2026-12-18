@@ -157,6 +157,15 @@ has to end right before the samples.)
 | `dom.event-ctor-dict` | `new Event('x', {bubbles, cancelable})` (a dictionary argument) | dict-loop |
 | `dom.set-get-attribute` | `setAttribute` then `getAttribute` | |
 | `dom.class-list` | `classList.toggle` | |
+| `dom.document-read` | `document` alone: a Window attribute of the global object (GitHub #556; workloads/document-reads.html) | |
+| `dom.document-body` | `d.body` with `d = document` hoisted: a Document attribute read through Document's named-property handling (GitHub #559) | |
+| `dom.document-get-element-by-id` | `document.getElementById(id)`, 16 ids in turn: the global read, the method's lookup and the call (GitHub #551) | |
+| `dom.document-get-element-by-id-hoisted` | the same with `d = document` hoisted | |
+| `dom.window-location` | `window.location`: a Window attribute through the WindowProxy | |
+| `dom.self-read` | `self` | |
+| `dom.document-named-item` | `d.namedform` and `d.namedimage` in turn: a Document named property (a form, an img) | |
+| `dom.document-named-miss` | `d.notNamedA` and `d.notNamedB` in turn: a name the document and its prototype chain lack | |
+| `dom.document-named-shadow` | `d.cookie` beside `<form name="cookie">`: a named property that shadows a Document attribute ([LegacyOverrideBuiltIns]) | |
 | `dom.build-tree` | a 1,000-node tree built with createElement/appendChild/createTextNode, attached and removed | |
 | `dom.insert-remove` | `removeChild` + `insertBefore` in a 100-item list | |
 | `dom.text-content` | reading a subtree's `textContent` and replacing a child's | |
@@ -1895,12 +1904,16 @@ split pair), and only the collected figure reads within a Mac's spread. A second
 (`dom.event-ctor-dict` steady 1.159, cleared by (b), its collected launches in two modes) and steady .0059 / .0022,
 peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 
-**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window of the same tip and base with
-the memory pass alone (`--steps=M,C`); merge_gate reads the two as one pair.
+**A memory-relevant lane: the split pair.** Its memory verdict is a Mac window with the memory pass alone
+(`--steps=M,C`); merge_gate reads it with the Linux window as one pair. Since lane mgpair1 (GitHub #582,
+[ruling mgpair1-1]) each side may be several windows of one tip and base over disjoint workloads (a pair too
+long for one window), each judged by its own verdict, their rows together covering what the diff needs; and
+the memory window need not share the Linux window's tip: it stands for the lane's tip on its own, so a file
+of the lane's changed after it needs main's `evidence-stands` ruling for its tree.
 
 **What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): `accepted` since 2026-12-13 ([ruling shadow2-2]):
 a Linux instruction window is the pair for time and instructions where no Mac pair is, and a memory-relevant diff
-takes its memory pass from a Mac window of the same tip and base (the split pair). Through the shadow week it was
+takes its memory pass from Mac memory windows that stand for the tip (the split pair). Through the shadow week it was
 `shadow` - a Linux instruction window was noted (`cost (shadow): ...`) and never read as the pair; the mode stays
 in the code (`Options.linux_verdicts`) for the tests and for a spot check.
 

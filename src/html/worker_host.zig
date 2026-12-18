@@ -468,8 +468,12 @@ pub fn fetchClassicWorkerImportedScriptWithEntry(ctx: runtime.Context, url: []co
     // import, and its page's sessions may hold it (Chrome pauses a dedicated
     // worker's importScripts on its page's session: lane cdp2 F3c2b, probe7
     // step 3), as a service worker's (Service Workers' hook, F3c2a).
-    const agent_observer: ?*const ?fetch_mod.network.observer.Observer = if (@import("dom").agent_fetches.of(ctx)) |fetches| &fetches.observer else null;
-    var fetched = fetch_mod.algorithms.fetch(allocator, request, .{ .agent_observer = agent_observer }) catch |err| return switch (err) {
+    const fetches = @import("dom").agent_fetches.of(ctx);
+    const agent_observer: ?*const ?fetch_mod.network.observer.Observer = if (fetches) |f| &f.observer else null;
+    // The worker agent's engine parses for Fetch's opaque-response-safelist
+    // check (its step 15): a cross-origin import is a no-cors request.
+    const script_parser = if (fetches) |f| f.script_parser else null;
+    var fetched = fetch_mod.algorithms.fetch(allocator, request, .{ .agent_observer = agent_observer, .script_parser = script_parser }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.NetworkError,
     };

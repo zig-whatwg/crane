@@ -1,0 +1,37 @@
+# The code whose change needs a red: a test that failed before the fix and
+# passes at the tip (lane mgred1, GitHub #594; the user's approval of 2026-12-17
+# 9:20 AM ET). Read by tools/merge_gate.zig at merge-base(tip, main), as
+# tools/merge_gate_macos_paths.txt is; main edits it. A merge base without this
+# file reads no red rule: the red is checked by hand there, as before.
+#
+# A branch whose diff (from its merge base with main) changes a path a pattern
+# here matches, and no `!` line takes out, needs in its evidence a crane-remote
+# log on a CLEAN tree, at a commit before the fix (a proper ancestor of the tip
+# that still differs from it in one of those paths), in which a test fails by
+# name - `error: '<name>' failed:` or verify mode's `VERIFY FAIL <name>` - and
+# that test passing at the tip by name. Or main's `red-waived` ruling.
+#
+# Never counted, whatever matches below (merge_gate decides these itself):
+#   - docs (docs/**, .claude/rules/**, *.md outside specs/, src/ and tests/wpt*,
+#     and Markdown under src/ that no build step reads);
+#   - test files (tests/**/*_test.zig): a branch that changes only tests needs no
+#     red - the tests are the change;
+#   - gate data (the worklist, the build differences, the handle lists, the
+#     exemptions, the loss dispositions).
+#
+# Two kinds of line:
+#   <path pattern> TAB why    code: a change to a matching path needs a red
+#                             (`**` any run with `/`, `*` any run without);
+#   !<path pattern> TAB why   taken out: never needs a red, whatever else matches.
+
+src/**	product code: the engine, the platform, the bindings, the crane binary
+tools/**	the tools and the gates: their tests live in their own files
+tests/wpt_runner/*.zig	the WPT runner's own modules (its *_test.zig files are test files)
+build.zig	the build graph
+build.zig.zon	the dependency pins
+include/**	the C ABI's public headers
+examples/**	the examples the release builds and runs
+
+!tools/**.txt	lint baselines, lists and policy data: a data change, ruled where it needs a ruling
+!tools/**.json	data
+!tools/merge_gate_fixtures/**	merge_gate's fixtures: copies of real logs

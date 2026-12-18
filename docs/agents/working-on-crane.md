@@ -104,6 +104,15 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
   on USE, merge the pinned base (not a newer main) at the start of the gate round, and queue the pair `--share`
   against the store's console, so up to four lanes share one window (docs/performance.md "The cost base of the
   day").
+- **A pair too long for one window may run as several** over disjoint workloads, of one tip and one base
+  (lane mgpair1, GitHub #582): merge_gate judges each window's verdict and needs their rows together to
+  cover the diff's. Keep only one window per workload in evidence/ (move a superseded one to superseded/).
+  A Mac memory window from an earlier tip still pairs with a later Linux window when every file of yours
+  changed since stands by main's `evidence-stands` ruling for the memory window's tree: ask for the ruling
+  instead of re-running the Mac window.
+- **A merge of main that only adds worklist files does not void your A/B** (lane mgpair1, GitHub #600):
+  merge_gate reads the sample at the A/B's own tip, and a file main added outside your mapped directories
+  is not required. Re-run only for files added inside your areas.
 - **Merge current main into your branch before you report.** If your gated tip's tree is the tree the
   integrator would merge, your gates stand and the merge needs no re-run.
 
@@ -180,6 +189,27 @@ merge_gate never counts a run of these kinds from a train.
 4. A known flake in a train's run clears only when each member's rulings.txt has the `flaky` ruling, and only when no member changes the test's file.
 
 **Measure it.** Count macOS gate jobs per merge and red trains. If red trains pass 15%, stay at pairs and fix the flakes first (the research's rule).
+
+### The red in every merge report (the user, 2026-12-17, GH #594)
+
+The user approved this at 9:20 AM ET on 2026-12-17. "Failing test first" was a claim in a merge report, which the integrator checked by reading the logs. On 2026-12-16 and 17 two lanes' red logs came from dirty trees, and only a reading caught them: one commit was made while crane-remote copied the tree, and one edit was never committed. merge_gate now checks the red itself (tools/AGENTS.md, merge_gate's paragraph, has the rule in full).
+
+- **Which branches need a red.** A branch needs one when its diff changes code that `tools/merge_gate_red_paths.txt` names: src/, tools/ (but not its data files), the WPT runner's modules, build.zig, build.zig.zon, include/ and examples/. Docs, test files and gate data never need a red. A test-only branch needs none, because its tests are the change.
+- **What counts as a red.** It is a crane-remote log, copied whole into evidence/, that meets all of these:
+  - its header says `tree <sha> clean`;
+  - it ran at a commit that is an ancestor of the tip, holds the new test and lacks the fix;
+  - its output names the failing test, either as `error: '<name>' failed:` or, for a flake, as verify mode's `VERIFY FAIL <name>: batched a/b ..., alone c/d` (the failures in the repeat runs).
+- **How to run one.** Run it from a detached worktree pinned at the red commit (`git worktree add --detach <dir> <commit>`). Never run it from a worktree you go on editing. A queued job copies the tree when it is placed, so an edit made while it waits ends up in the run. A DIRTY red is refused with "re-run it clean at <commit>". A red at a commit that already holds the whole fix is refused too, because the test failed with the fix in. So is a red from an earlier batch: once that batch has merged, its commit reached main through a merge, and its test passes because of that batch's own fix. A red run at a commit of main's own, such as a flake shown on main before the branch, still counts.
+- **The same test must pass at the tip, by name.** The launcher prints a passing test's name only in verify mode (`VERIFY PASS <name>`). Otherwise the pass must come from a batch line of the test's suite, at a tree that stands for the tip. That line must select the test, with no filter or a `-Dtest-filter` that matches its name, and every selected test must pass with none skipped. The tip's whole `zig build test` gate does this when its suite skipped nothing, and so does a green run filtered to the test.
+- **What the merge report shows.** merge_gate's PASS block quotes each red it accepted: the failing line, with its commit, and the passing line. Paste those lines into the merge report and the merge message.
+- **When to ask main for `red-waived` instead.** The ruling's line is `<id>\tred-waived\t<why>\t<tree>`. Ask for it when no test can fail before the change:
+  - a pure refactor with no behaviour change;
+  - a performance-only change with no behaviour to fail (its cost pair is its proof);
+  - coverage that already exists (name the test that pins the behaviour);
+  - a deletion.
+
+  The ruling must say why, and it binds to the tree main ruled it for, as every waiver does.
+- **A main merge without the policy.** If the branch's merge base predates `tools/merge_gate_red_paths.txt`, merge_gate notes that and reads no red rule. Merge current main into the branch, as you do before reporting anyway, and the rule applies.
 
 ### The release note on every merge (the user, 2026-12-17, GH #589)
 

@@ -42,6 +42,7 @@ const clear_site_data = @import("clear_site_data.zig");
 const fetch_metadata = @import("fetch_metadata.zig");
 const user_agent = @import("../internal/user_agent.zig");
 const http_cache = @import("../cache/transaction.zig");
+const orb = @import("orb.zig");
 
 // URL Standard, for a redirect's location URL. The same three modules `xhr`
 // takes for `open()` - `url`'s root re-exports neither the serializer nor a
@@ -134,18 +135,128 @@ pub fn httpFetchFinish(
     options: HttpFetchOptions,
     response: *InternalResponse,
 ) HttpFetchError!HttpFetchNext {
+    // Step 3 - a service worker - ran before the network was asked
+    // (`handleFetchStart`); this response is the network's. Step 4.4, the
+    // opaque-response-safelist check, ran before this too: the caller asks
+    // `safelistCheckFor` - which may need the body still arriving - and
+    // comes here once it allowed the response (`safelistBlocked` when not).
+    _ = options;
+    return safelistChecked(allocator, params, response);
+}
+
+/// HTTP fetch step 4.4 for `response` (whatwg/fetch#1755 at dacc8c933b;
+/// orb.zig says what the check is and what the engines do):
+///
+/// "If request's response tainting is "opaque", request's destination is not
+/// "webidentity", and either response's status is not a redirect status or
+/// response's location URL given request's current URL's fragment is null,
+/// then:
+///   1. If request's initiator type is "beacon" or "ping", then set
+///      response's body to null and disregard any enqueuing toward it (if
+///      any).
+///   2. Otherwise, if the opaque-response-safelist check given request and
+///      response returns false, then: [fetch(): a null body; else a network
+///      error - `safelistBlocked`]."
+///
+/// `.allowed` where the step does not apply. A body that is all there - a
+/// stored response's, the blocking driver's, none - is checked through;
+/// one still arriving is checked as far as its head, and `.first_bytes`
+/// asks the caller for the rest (orb.checkFirstBytes, orb.checkWholeBody).
+/// Then `httpFetchFinish` (allowed) or `safelistBlocked`.
+pub fn safelistCheckFor(allocator: Allocator, request: *const InternalRequest, response: *InternalResponse, parser: ?orb.ScriptParser) HttpFetchError!orb.Next {
+    if (isNetworkError(response)) return .allowed;
+    if (!safelistCheckMayApply(request)) {
+        // 1 for beacon and ping, below: their bodies go unchecked.
+        if (request.response_tainting == .@"opaque" and request.destination != .webidentity) dropIgnoredBody(request, response);
+        return .allowed;
+    }
+    // "A redirect that will be followed is not checked here, as the
+    // response it leads to will be": a location URL (or a failure, which
+    // HTTP-redirect fetch turns into a network error) leaves it to that.
+    if (internal_response.isRedirectStatus(response.status)) {
+        const location = locationUrl(allocator, response, request.currentUrl()) catch |err| switch (err) {
+            error.OutOfMemory => return HttpFetchError.OutOfMemory,
+            else => return .allowed,
+        };
+        if (location) |l| {
+            allocator.free(l);
+            return .allowed;
+        }
+    }
+    // 2. The check.
+    if (response.body) |body| if (body.pipe != null) {
+        return orb.checkHead(allocator, request, response) catch return HttpFetchError.OutOfMemory;
+    };
+    const bytes: ?[]const u8 = if (response.body) |body| body.getBytes() else null;
+    const allowed = orb.checkWhole(allocator, request, response, bytes, parser) catch return HttpFetchError.OutOfMemory;
+    return if (allowed) .allowed else .blocked;
+}
+
+/// Whether step 4.4 may block a response of `request` - so whether the HTTP
+/// cache holds its store for the answer (cache/transaction.zig
+/// `AfterNetwork.hold`): its response tainting is "opaque", its destination
+/// is not "webidentity", and its initiator type is neither "beacon" nor
+/// "ping". A redirect the request follows is not checked; its held store is
+/// committed as HTTP fetch goes on.
+pub fn safelistCheckMayApply(request: *const InternalRequest) bool {
+    if (request.response_tainting != .@"opaque" or request.destination == .webidentity) return false;
+    if (request.initiator_type) |initiator| if (initiator == .beacon or initiator == .ping) return false;
+    return true;
+}
+
+/// Step 4.4.1: "If request's initiator type is "beacon" or "ping", then set
+/// response's body to null and disregard any enqueuing toward it (if any)" -
+/// "The response bodies of beacon and hyperlink auditing requests are
+/// ignored, so there is no need to block them." Letting the body go stops
+/// its transfer.
+fn dropIgnoredBody(request: *const InternalRequest, response: *InternalResponse) void {
+    const initiator = request.initiator_type orelse return;
+    if (initiator == .beacon or initiator == .ping) dropBody(response);
+}
+
+/// Step 4.4.2's block of `response` (taken): "1. If request's initiator type
+/// is "fetch", then set response's body to null and disregard any enqueuing
+/// toward it (if any). 2. Otherwise, return a network error." - for
+/// `fetch()`, "so that the returned promise does not reject where it would
+/// have resolved before". Either way the body goes, and with it the transfer
+/// bringing it: its HTTP cache store, held for this answer, is the caller's
+/// to drop (cache/transaction.zig).
+///
+/// STATED DEVIATION ([ruling orb1-12], docs/deviations.md): step 4.4.2.1
+/// takes every request whose destination is the empty string, not fetch()'s
+/// alone - a `<link rel=prefetch>`'s too. Chrome handles a blocked response
+/// of a destination-"" request so (orb_impl.cc ShouldHandleBlockedResponseAs:
+/// kEmptyResponse, still aborting the load), Firefox loads a prefetch out of
+/// ORB's reach; both fire a cross-origin prefetch's load event
+/// (preload/prefetch-events.html), where a network error would fire error.
+pub fn safelistBlocked(allocator: Allocator, params: *FetchParams, response: *InternalResponse) HttpFetchError!HttpFetchNext {
+    const fetch_initiated = if (params.request.initiator_type) |t| t == .fetch else false;
+    if (fetch_initiated or params.request.destination == .empty) {
+        dropBody(response);
+        return safelistChecked(allocator, params, response);
+    }
+    response.deinit();
+    return .{ .response = internal_response.networkErrorWith(allocator, .blocked_by_orb) catch return HttpFetchError.OutOfMemory };
+}
+
+/// "Set response's body to null and disregard any enqueuing toward it": its
+/// pipe goes, and with no reader left the transfer stops.
+fn dropBody(response: *InternalResponse) void {
+    if (response.body) |body| body.deinit();
+    response.body = null;
+}
+
+/// HTTP fetch steps 4.5-6 for `response` (taken), once step 4.4 let it
+/// through.
+fn safelistChecked(allocator: Allocator, params: *FetchParams, response: *InternalResponse) HttpFetchError!HttpFetchNext {
     const request = params.request;
     const final_response = response;
 
-    // Step 3 - a service worker - ran before the network was asked
-    // (`handleFetchStart`); this response is the network's.
-
-    // Step 4.4: If request's response tainting is "cors" and a CORS check
+    // Step 4.5: If request's response tainting is "cors" and a CORS check
     // for request and response returns failure, then return a network
     // error. Here, not in HTTP-network fetch, because it covers a 304 the
     // cache revalidated too - and before step 8's redirect handling, since a
     // redirect is checked like any response.
-    _ = options;
     if (request.response_tainting == .cors and !isNetworkError(final_response)) {
         const cors_result = corsCheck(allocator, request, final_response) catch return HttpFetchError.OutOfMemory;
         if (cors_result == .failure) {
@@ -154,7 +265,7 @@ pub fn httpFetchFinish(
         }
     }
 
-    // Step 4.5: If the TAO check for request and response returns failure,
+    // Step 4.6: If the TAO check for request and response returns failure,
     // then set request's timing allow failed flag - every response of a
     // redirect chain is checked, and one failure fails the rest.
     if (!isNetworkError(final_response) and !taoCheckPasses(request, final_response)) {

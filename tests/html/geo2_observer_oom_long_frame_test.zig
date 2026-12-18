@@ -181,6 +181,9 @@ fn sweep(kind: Kind, rounds: usize) !void {
         // rendering update on, and every one after it, until that work has
         // run (oom_round: the turn in which the failure was induced ends the
         // round; what the loop still holds runs with memory again).
+        // Rounds that left a callback, or a request for a frame, waiting once
+        // the loop went idle with memory back (GitHub #574).
+        var unarmed: usize = 0;
         var round: usize = 0;
         while (round < rounds) : (round += 1) {
             // The last round's chain has ended, run out or died: nothing is
@@ -205,15 +208,25 @@ fn sweep(kind: Kind, rounds: usize) !void {
                     return error.RoundRanNothing;
                 }
             }
-            // Whatever the round left pending runs now, with memory. A frame
-            // clock whose timer or rendering task could not be made under out
-            // of memory stays unarmed, and the chain's next callback - with
-            // any observation waiting for a rendering update - waits for the
-            // next request for a frame (GitHub #574: most rounds leave it
-            // so). One frame asked for here runs it in its own round, so no
-            // round's chain runs into the next one's.
-            try expectAnswer(realm, allocator, "typeof requestAnimationFrame(() => {})", "number");
+            // Whatever the round left pending runs now, with memory, in its
+            // own round, so no round's chain runs into the next one's. A
+            // frame clock whose timer or rendering task could not be made
+            // under out of memory waits to arm, which the loop counts as
+            // pending work and arms on its next turn (GitHub #574). Before
+            // that fix it stayed unarmed and the chain's next callback - with
+            // any observation waiting for a rendering update - waited for
+            // the next request for a frame: a probe frame asked for here ran
+            // it, and 1,183 of the ResizeObserver sweep's 1,398 rounds and
+            // 130 of the IntersectionObserver sweep's 180 needed it. Now the
+            // settle alone must leave nothing waiting: a round that does is
+            // counted (the sweep fails on any), and its probe frame keeps the
+            // rounds after it apart.
             try loop_settle.settle(browser);
+            if (try leftWaiting(event_loop)) {
+                unarmed += 1;
+                try expectAnswer(realm, allocator, "typeof requestAnimationFrame(() => {})", "number");
+                try loop_settle.settle(browser);
+            }
             try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
             // A sweep past the last allocation fails nothing.
             if (!induced) break;
@@ -221,6 +234,10 @@ fn sweep(kind: Kind, rounds: usize) !void {
         if (round < 3) {
             std.debug.print("the sweep ended after {d} rounds\n", .{round});
             return error.SweepFailedNothing;
+        }
+        if (unarmed != 0) {
+            std.debug.print("{d} of {d} rounds left work waiting for a frame once the loop went idle\n", .{ unarmed, round + 1 });
+            return error.FrameClockLeftUnarmed;
         }
 
         // After the sweep, a fresh observer still delivers every entry, over
@@ -230,6 +247,22 @@ fn sweep(kind: Kind, rounds: usize) !void {
     }
     leaked = debug.deinit() == .leak;
     if (leaked) return error.Leaked;
+}
+
+/// The window event loop (Browser.event_loop's type).
+const EventLoop = std.meta.Child(std.meta.Child(@FieldType(Browser, "event_loop")));
+
+/// Whether the loop, idle, still has work waiting for a frame: an animation
+/// frame callback, or a document's request, on a frame clock with no timer
+/// and no rendering task - a clock that did not arm and that nothing will
+/// (GitHub #574).
+fn leftWaiting(event_loop: *EventLoop) !bool {
+    if (event_loop.hasPendingWork()) return error.LoopNeverSettled;
+    for (event_loop.frame_clocks.items) |frames| {
+        if (frames.timer_id != null or frames.rendering_task != null) continue;
+        if (frames.pending.items.len != 0 or frames.requests.items.len != 0) return true;
+    }
+    return false;
 }
 
 /// Whether the round from `before` to `now` (each "calls,frames") delivered
