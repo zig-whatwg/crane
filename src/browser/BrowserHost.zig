@@ -26,6 +26,7 @@
 //! would wait for itself).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -89,6 +90,31 @@ pub const BrowserHost = struct {
     /// How another thread stops a tab's script that will not return (GH
     /// #130). Any thread, under its lock.
     script_abort: ScriptAbort = .{},
+    /// A test's give-up for this host's calls (GH #616), test builds only:
+    /// null, each call's `timeout_ms` is real time, as in every build. Set
+    /// before the calls, by the test that made the host.
+    test_give_up: if (builtin.is_test) ?TestGiveUp else void = if (builtin.is_test) null else {},
+    /// Why the last call that gave up did (test builds only).
+    test_gave_up: if (builtin.is_test) std.atomic.Value(TestGaveUp) else void = if (builtin.is_test) .init(.no) else {},
+
+    /// What the Browser's thread is doing, read from outside it
+    /// (`TestGiveUp.read`): its CPU time so far, in the OS's units, and
+    /// whether it runs or is ready to.
+    pub const TestThreadState = struct { cpu: u64, runnable: bool };
+
+    /// A test's give-up on a Browser that STOPPED, not one that is slow (GH
+    /// #616): a call fails once the Browser's thread has been neither
+    /// runnable nor using CPU for `quiet_ms`, or once `limit_ms` have passed
+    /// in all.
+    pub const TestGiveUp = struct {
+        /// The state of thread `tid` (std.Thread.getCurrentId on it), or
+        /// null where it cannot be read.
+        read: *const fn (tid: u64) ?TestThreadState,
+        quiet_ms: u64,
+        limit_ms: u64,
+    };
+
+    pub const TestGaveUp = enum(u8) { no, stopped, limit };
 
     /// The tab-scoped abort (`ScriptAbort`), for a host that drives a
     /// Browser without a BrowserHost, and for tests that read its bounds.
