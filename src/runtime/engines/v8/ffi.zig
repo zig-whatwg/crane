@@ -4675,6 +4675,40 @@ pub extern fn v8_RegExpCreateCheck(isolate: *Isolate, matcher: ?*PatternMatcher,
 pub extern fn v8_RegExpBuiltinExecCaptures(isolate: *Isolate, matcher: ?*PatternMatcher, pattern: [*]const u16, pattern_len: c_int, ignore_case: bool, input: [*]const u16, input_len: c_int, out: *?[*]u8, out_len: *usize) c_int;
 // ---- end lane: regexop ----
 
+// ---- lane: orb1 ----
+/// engine.parseTextAsScript: ECMAScript ParseText(`source`, Script), the
+/// source `source_len` bytes of UTF-8 (WTF-8), in `matcher`'s utility context
+/// (a new context for the call when null). 1 a Parse Node; 0 a list of errors
+/// (a SyntaxError, discarded); -2 no context or string could be made; -3 the
+/// isolate is terminating. A native step.
+pub extern fn v8_ParseTextAsScript(isolate: *Isolate, matcher: ?*PatternMatcher, source: [*]const u8, source_len: c_int) c_int;
+
+/// engine.scriptStream*: one streaming parse (v8_wrapper.cpp
+/// CraneScriptStream), OWNED: v8_ScriptStream_Delete, once its parse stopped
+/// and its thread is joined - or it never ran.
+pub const ScriptStream = opaque {};
+/// A streaming parse in `isolate` (entered). `status`: 1 made; -1 busy (the
+/// process's four slots are held); -2 out of memory.
+pub extern fn v8_ScriptStream_New(isolate: *Isolate, status: *c_int) ?*ScriptStream;
+/// The parse, start to stop, on its own thread - never the agent's.
+pub extern fn v8_ScriptStream_Run(stream: *ScriptStream) void;
+/// More text, copied. 1 queued (or dropped: the input ended); -2 out of memory.
+pub extern fn v8_ScriptStream_Push(stream: *ScriptStream, data: [*]const u8, len: usize) c_int;
+/// The input's end after what was queued; `drop_queued`: at once, the text V8
+/// has not taken dropped (a cancel).
+pub extern fn v8_ScriptStream_EndInput(stream: *ScriptStream, drop_queued: bool) void;
+/// 0 parsing; 1 rejected; 2 ended.
+pub extern fn v8_ScriptStream_State(stream: *ScriptStream) c_int;
+/// Whether the parse stopped, waiting up to `ms` for it.
+pub extern fn v8_ScriptStream_WaitReturned(stream: *ScriptStream, ms: u32) bool;
+/// Once ended: 1 a Script; 0 a list of errors; -2 no context or string; -3
+/// the isolate is terminating. A native step.
+pub extern fn v8_ScriptStream_Finish(isolate: *Isolate, matcher: ?*PatternMatcher, stream: *ScriptStream, source: [*]const u8, source_len: c_int) c_int;
+pub extern fn v8_ScriptStream_Delete(stream: *ScriptStream) void;
+/// The process's slots held (tests).
+pub extern fn v8_ScriptStream_SlotsInUse() c_int;
+// ---- end lane: orb1 ----
+
 // ---- lane: wasmweb1 (WebAssembly Web API 2: compileStreaming, instantiateStreaming) ----
 
 /// One compilation V8 handed the embedder (v8_wrapper.cpp

@@ -3478,6 +3478,91 @@ pub inline fn regExpBuiltinExecCaptures(realm: Context, pattern: []const u8, ign
     return impl.regExpBuiltinExecCaptures(realm, pattern, ignore_case, input, allocator);
 }
 
+/// ECMAScript ParseText(`source_text`, Script), for its answer only: true
+/// when it is a Parse Node, false when it is a list of errors (an early error
+/// included). Fetch's opaque-response-safelist check, step 15 ("determine if
+/// response is JavaScript and not JSON" step 11; whatwg/fetch#1755, GitHub
+/// #569, [ruling orb1-1]). `source_text` is UTF-8 (WTF-8). Nothing is
+/// evaluated, nothing the page can reach is made or retained, no script runs,
+/// and the call is no microtask checkpoint: callable from native code with no
+/// script on the stack - the agent's event loop's network step - and it
+/// leaves nothing pending, not even a SyntaxError the page could see. Only
+/// `agent` is used; no realm of it need exist. V8: compiled unbound in the
+/// agent's utility context (the regexp operations'), the script discarded.
+/// NotSupported where the adapter cannot parse (JavaScriptCore with no engine
+/// linked, QuickJS, the test adapter) - fetch then answers as its fallback
+/// says.
+pub inline fn parseTextAsScript(agent: *Agent, source_text: []const u8) error{ NotSupported, OutOfMemory }!bool {
+    return impl.parseTextAsScript(agent, source_text);
+}
+
+/// A streaming ParseText(sourceText, Script): `parseTextAsScript` on a text
+/// that arrives in pieces - Fetch's check, step 15, over a body still
+/// arriving ([rulings orb1-17, orb1-18]). The whole-body parse never answers
+/// a body that never ends (web-platform-tests/wpt#66863); this one answers a
+/// list of errors as soon as the parser reaches one, and a Parse Node at the
+/// text's end. OWNED by the caller from `scriptStreamBegin` until
+/// `scriptStreamRelease`.
+///
+/// Threading: every operation on the agent's thread. The parse itself runs
+/// on a thread of the adapter's own (V8: ScriptStreamingTask::Run on a
+/// platform thread, which waits for text inside V8's parked region, so a
+/// parse waiting for text never holds up a collection), and at most four run
+/// in the process: a fifth `scriptStreamBegin` is Busy until one is
+/// released. No stream outlives its agent: the agent's end ends every parse
+/// still running and waits for it, a bounded wait; a stream its owner holds
+/// past that is a shell, rejected, that only `scriptStreamRelease` frees.
+pub const ScriptStream = opaque {};
+
+pub const ScriptStreamState = enum(u8) {
+    /// It waits for text, or is still parsing what it has.
+    parsing,
+    /// The parser stopped before the text's end: a list of errors, which the
+    /// whole text has too (the parser reads only what it needs). Final.
+    rejected,
+    /// The parser read the end: `scriptStreamFinish` answers.
+    ended,
+};
+
+/// Start a streaming parse of a classic Script for `agent`. Busy: the
+/// process runs as many as it allows (four) - ask again later.
+/// NotSupported where the adapter has none (JavaScriptCore with no engine
+/// linked, QuickJS, the test adapter): the caller parses the whole text with
+/// `parseTextAsScript`.
+pub inline fn scriptStreamBegin(agent: *Agent) error{ NotSupported, Busy, OutOfMemory }!*ScriptStream {
+    return impl.scriptStreamBegin(agent);
+}
+
+/// More text: UTF-8 in whole code points, copied. Never blocks.
+pub inline fn scriptStreamPush(stream: *ScriptStream, utf8: []const u8) error{OutOfMemory}!void {
+    return impl.scriptStreamPush(stream, utf8);
+}
+
+/// The text's end: the parser reads it after what was pushed. Idempotent.
+pub inline fn scriptStreamEnd(stream: *ScriptStream) void {
+    impl.scriptStreamEnd(stream);
+}
+
+/// Where the parse is. Never blocks.
+pub inline fn scriptStreamState(stream: *ScriptStream) ScriptStreamState {
+    return impl.scriptStreamState(stream);
+}
+
+/// Once `.ended`: whether `source_text` - exactly the text pushed - is a
+/// Script (a Parse Node). Nothing is evaluated, nothing the page can reach is
+/// made, as with `parseTextAsScript`.
+pub inline fn scriptStreamFinish(agent: *Agent, stream: *ScriptStream, source_text: []const u8) error{OutOfMemory}!bool {
+    return impl.scriptStreamFinish(agent, stream, source_text);
+}
+
+/// Done with `stream`, in any state; never blocks. A parse still running is
+/// ended (the text's end, at once) and the agent keeps it until it stops:
+/// its thread is joined and its slot freed on the agent's turn
+/// (`runEngineTasks`), or by the agent's end.
+pub inline fn scriptStreamRelease(agent: *Agent, stream: *ScriptStream) void {
+    impl.scriptStreamRelease(agent, stream);
+}
+
 // ============================================================================
 // 4.6 WebIDL: ECMAScript to IDL
 // ============================================================================
