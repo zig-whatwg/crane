@@ -756,6 +756,18 @@ pub const Contents = struct {
         return true;
     }
 
+    /// Whether the condition chain ending at `condition` has an @container
+    /// condition: what it holds for depends on the element.
+    pub fn conditionReadsContainer(self: *const Contents, condition: ?u32) bool {
+        var current = condition;
+        while (current) |index| {
+            const c = &self.conditions.items[index];
+            if (c.container != null) return true;
+            current = c.parent;
+        }
+        return false;
+    }
+
     /// Whether the condition chain ending at `condition` holds for a style
     /// rule matched against the element `queries` answers for: every @media
     /// list matches, and every @container condition is true for that
