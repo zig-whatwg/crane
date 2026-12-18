@@ -1363,7 +1363,8 @@ pub fn setDocument(instance: *runtime.Instance, document: *runtime.Instance) voi
     // updated by LocalWindowProxy::UpdateDocumentProperty): each now reads
     // this one - the initial about:blank's replacement included.
     engine.windowDocumentChanged(instance) catch |err| {
-        log.err("the Window's realms could not read its new document: {s}", .{@errorName(err)});
+        // Only memory: the engine tries again before the realm's next script.
+        log.warn("the Window's realms read their new document from their next script on: {s}", .{@errorName(err)});
     };
 }
 

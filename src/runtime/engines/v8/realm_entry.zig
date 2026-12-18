@@ -49,7 +49,20 @@ pub fn enter(realm: runtime.Context) EngineError!Entered {
     const engine_ctx = realm.engine_ctx orelse return EngineError.OperationFailed;
     const context: *ffi.Context = @ptrCast(@alignCast(engine_ctx));
     const isolate = agentOf(realm) orelse return EngineError.OperationFailed;
-    return enterContext(isolate, context);
+    const entered = try enterContext(isolate, context);
+    // A Window realm of the agent whose cached `document` could not be
+    // pointed at its Document (memory ran out in Window.setDocument; lane
+    // docfast1) is pointed again before script runs: three loads otherwise
+    // (the realm's cache, its agent's live caches - a field of the agent's
+    // record - and the record's count).
+    if (realm.getV8WrapperCacheStorage()) |storage| {
+        const cache: *@import("wrapper_cache.zig").WrapperCache = @ptrCast(@alignCast(storage));
+        if (cache.peers) |peers| {
+            const record: *@import("protocol_agents.zig").AgentRecord = @fieldParentPtr("caches", peers);
+            if (record.stale_document_caches != 0) @import("protocol_realms.zig").refreshStaleDocuments(record);
+        }
+    }
+    return entered;
 }
 
 /// Enter `context`, a context of `isolate`'s: the isolate first when it is

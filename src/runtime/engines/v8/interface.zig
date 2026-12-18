@@ -3374,6 +3374,17 @@ pub fn V8Interface(comptime Interface: type) type {
                     // read ran the getter through the runtime; Blink's
                     // [CachedAccessor] and Gecko's [StoreInSlot] read a stored
                     // value the same way.
+                    // STATED DEVIATION ([ruling docfast1-4] D4; docs/
+                    // deviations.md): HTML's WindowProxy [[Get]] step 2 checks
+                    // a same-origin read of `window`, `self` or `frames` from
+                    // another realm for an access report, and the report is
+                    // in these getters (reportWindowAccess), which a read no
+                    // longer runs. Chrome is the same: its report is in the
+                    // getter its [CachedAccessor=kWindowProxy] bypasses
+                    // (bind_gen/interface.py make_report_coop_access);
+                    // Firefox and Safari report no access. A cross-origin
+                    // read still reports (V8's access check sends it down the
+                    // cross-origin path), and so does every other member.
                     if (comptime std.mem.eql(u8, interface_name, "Window") and isWindowCachedAttribute(prop_name)) {
                         const realm_global = @import("realm_global.zig");
                         const cache_key = comptime if (std.mem.eql(u8, prop_name, "document")) realm_global.window_document_cache_key else realm_global.window_proxy_cache_key;
@@ -7067,6 +7078,13 @@ pub fn V8Interface(comptime Interface: type) type {
             if (comptime !shadows_as_own_properties) return;
             if (!shadow_names.has(property_name)) return;
             const present = isSupportedPropertyName(document, property_name);
+            // The document's agent current for the calls: a tree changes in a
+            // host step too (the parser's), where on a thread with a second
+            // agent the current isolate may be the other one ([ruling bfh1-4]).
+            const isolate: ?*v8.Isolate = if (document.ctx.agent) |agent| @ptrCast(@alignCast(agent)) else null;
+            const enter_isolate = if (isolate) |own| v8.v8_Isolate_GetCurrent() != own else false;
+            if (enter_isolate) v8.v8_Isolate_Enter(isolate.?);
+            defer if (enter_isolate) v8.v8_Isolate_Exit(isolate.?);
             var failed = false;
             if (@import("node_wrappers.zig").wrapperOfInstance(document)) |wrapper| {
                 if (v8.v8_Object_SyncNamedShadow(wrapper, property_name.ptr, @intCast(property_name.len), present, namedShadowGetter) < 0) failed = true;

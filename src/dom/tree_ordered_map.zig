@@ -732,7 +732,7 @@ fn namedPropertyChanged(root: *NodeBase, key: []const u8) void {
     engine.documentNamedPropertyChanged(document, key) catch |err| {
         // Only memory: the shadow of a built-in's name could not be made or
         // taken away on one of the document's wrappers.
-        log.err("the engine could not follow document named property \"{s}\": {s}", .{ key, @errorName(err) });
+        log.warn("the engine could not follow document named property \"{s}\": {s}", .{ key, @errorName(err) });
     };
 }
 

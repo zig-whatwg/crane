@@ -498,9 +498,11 @@ fn makeWorldRealm(worlds: *AgentWorlds, main: Context, facts: protocol_realms.Wi
     noteActive(worlds, isolate, main);
     // Its cached `document` (lane docfast1): the Window's Document as this
     // world wraps it, which only a registered world realm can (`wrapperRealm`).
-    // A wrapper that could not be made (memory) leaves it undefined: the
-    // realm is complete by now, and nothing here undoes it.
-    if (!protocol_realms.refreshCachedDocument(realm, facts.window)) log.err("a world realm's document could not be wrapped: it reads undefined", .{});
+    // A wrapper that could not be made (memory) leaves it undefined until
+    // the next entry: the realm is complete by now, and nothing here undoes
+    // it.
+    // (refreshCachedDocument marks it to try again at its next entry.)
+    _ = protocol_realms.refreshCachedDocument(realm, facts.window);
     ffi.v8_Context_Exit(context);
 
     if (worlds.observer) |observer| observer.created(worlds.observer_host, realm);

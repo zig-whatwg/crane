@@ -237,6 +237,11 @@ pub const AgentRecord = struct {
     /// where a test asks that an ordinary read made no such call and that the
     /// call still happens where it must.
     read_path_counts: ReadPathCounts = .{},
+    /// How many of the agent's realms have a stale cached `document`
+    /// (WrapperCache.document_cache_stale, lane docfast1): above 0, an entry
+    /// into any realm of the agent points them again (realm_entry.enter).
+    /// Read and written on the agent's own thread.
+    stale_document_caches: u32 = 0,
     /// The agent's ShadowRealms (shadow_realm.zig): made with the agent,
     /// freed by its end. Null when ShadowRealm support was not installed.
     shadow_realms: ?*shadow_realm.ShadowRealmCallbackData = null,

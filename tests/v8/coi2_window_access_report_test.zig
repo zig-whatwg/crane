@@ -164,10 +164,12 @@ test "a same-origin page's use of a frame's cross-origin accessible members is r
     // Each use in its own try: the report comes before the member's steps,
     // which a frame with no browsing context may refuse.
     try Pair.run(pair.page, attempt ++ "[() => w.self, () => w.window, () => w.frames, () => w.closed, () => w.length, () => w.top, () => w.parent, () => w.opener].forEach(attempt)");
-    // A same-origin Window's `self` and `frames` are accessors like
-    // `window` (lane maj5: HTML's [Replaceable] attributes), so their getters
-    // report as `window`'s does.
-    try expectReported(&host, pair, "self,window,frames,closed,length,top,parent,opener");
+    // A same-origin read of `self`, `window` and `frames` is not reported:
+    // V8 reads their value from the global without the getter (cached
+    // accessors, lane docfast1 - Blink's [CachedAccessor=kWindowProxy], whose
+    // report is in the same bypassed getter); [ruling docfast1-4] D4. Every
+    // other member still reports.
+    try expectReported(&host, pair, "closed,length,top,parent,opener");
     try Pair.run(pair.page, attempt ++ "[() => w.blur(), () => w.focus(), () => w.postMessage('x', '*'), () => { w.opener = null; }, () => w.location].forEach(attempt)");
     try expectReported(&host, pair, "blur,focus,postMessage,opener,location");
     // Members outside CrossOriginProperties, and an index naming no child:
@@ -205,8 +207,10 @@ test "a Browser's realms ask the host only once its access monitoring has starte
     const pair = try Pair.openIn(&host, &scope);
     defer pair.close();
     host.calls.clearRetainingCapacity();
-    // Same origin: the attributes, the operation and the opener setter.
-    // Cross origin: the cross-origin [[Get]] of self and frames.
+    // Same origin: the attributes, the operation and the opener setter (not
+    // `window`, whose same-origin read is a cached accessor's: [ruling
+    // docfast1-4] D4). Cross origin: the cross-origin [[Get]] of self and
+    // frames.
     const same_origin = attempt ++ "[() => w.window, () => w.closed, () => w.blur(), () => { w.opener = null; }].forEach(attempt)";
     const cross_origin = attempt ++ "[() => w.self, () => w.frames].forEach(attempt)";
     // No virtual browsing context group has split in the Browser: no access
@@ -219,7 +223,7 @@ test "a Browser's realms ask the host only once its access monitoring has starte
     // dom.coop_reporting.startMonitoring's store: every use is asked again.
     scope.window_access_monitored.store(true, .monotonic);
     try Pair.run(pair.page, same_origin);
-    try expectReported(&host, pair, "window,closed,blur,opener");
+    try expectReported(&host, pair, "closed,blur,opener");
     host.same_origin = false;
     try Pair.run(pair.page, cross_origin);
     host.same_origin = true;

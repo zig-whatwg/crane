@@ -478,7 +478,7 @@ pub fn wrapInstanceAsV8Object(
             // first wrap. The length first: every wrap passes here.
             if (interface_name.len >= "Document".len and std.mem.endsWith(u8, interface_name, "Document") and isDocumentInterface(interface_name)) {
                 @import("interface_bindings.zig").Document.installNamedShadows(instance, held) catch |err| {
-                    log.err("a document's wrapper has not every named property shadow: {s}", .{@errorName(err)});
+                    log.warn("a document's wrapper has not every named property shadow: {s}", .{@errorName(err)});
                 };
             }
             return held;

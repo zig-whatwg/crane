@@ -802,40 +802,114 @@ pub fn bindWindowToGlobal(
 /// is bound to (a test's own) has nothing to point.
 pub fn windowDocumentChanged(window: *engine.Instance) Error!void {
     if (!isRealmWindow(window)) return;
+    // The Window's agent current for the calls: on a thread with a second
+    // agent the current isolate may be the other one ([ruling bfh1-4]) -
+    // Window.setDocument runs inside a host step, outside any entry.
+    const agent_entry = AgentEntry.of(window.ctx);
+    defer agent_entry.leave();
     const main = window.ctx;
-    var failed = !refreshCachedDocument(main, window);
+    // A realm whose wrapper could not be made is marked: the next entry into
+    // it tries again (`refreshStaleDocument`), so the Window answers script
+    // with its document once memory is back.
+    var ok = refreshCachedDocument(main, window);
     var worlds: [16]Context = undefined;
     const count = @import("protocol_worlds.zig").worldRealmsOf(main, &worlds);
     if (count > worlds.len) {
         // More worlds than the buffer: a list of them all.
-        const all = window.ctx.allocator.alloc(Context, count) catch return error.OutOfMemory;
+        const all = window.ctx.allocator.alloc(Context, count) catch {
+            // None of them pointed: each is marked to try again.
+            for (worlds) |world_realm| markDocumentCacheStale(world_realm);
+            return error.OutOfMemory;
+        };
         defer window.ctx.allocator.free(all);
         const listed = @import("protocol_worlds.zig").worldRealmsOf(main, all);
         for (all[0..@min(listed, all.len)]) |world_realm| {
-            if (!refreshCachedDocument(world_realm, window)) failed = true;
+            if (!refreshCachedDocument(world_realm, window)) ok = false;
         }
     } else for (worlds[0..count]) |world_realm| {
-        if (!refreshCachedDocument(world_realm, window)) failed = true;
+        if (!refreshCachedDocument(world_realm, window)) ok = false;
     }
-    if (failed) return error.OutOfMemory;
+    if (!ok) return error.OutOfMemory;
+}
+
+/// The wrapper cache of `realm`, an adapter realm's own; null for a realm
+/// that has none.
+fn wrapperCacheOf(realm: Context) ?*WrapperCache {
+    const storage = realm.getV8WrapperCacheStorage() orelse return null;
+    return @ptrCast(@alignCast(storage));
+}
+
+/// `realm`'s cached `document` could not be pointed: its agent's next entry
+/// into any of its realms tries again (`refreshStaleDocuments`).
+fn markDocumentCacheStale(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale != null) return;
+    const agent = realm.agent orelse return;
+    const record = protocol_agents.callbackRecordOf(@ptrCast(@alignCast(agent))) orelse return;
+    record.stale_document_caches += 1;
+    cache.document_cache_stale = &record.stale_document_caches;
+}
+
+fn clearDocumentCacheStale(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale) |count| count.* -|= 1;
+    cache.document_cache_stale = null;
+}
+
+/// realm_entry.enter, while `record`'s agent has a realm whose cached
+/// `document` is stale (AgentRecord.stale_document_caches above 0 - three
+/// loads on every entry otherwise): each such realm - a Window realm or a
+/// world realm of one - pointed at its Window's Document again, now that
+/// memory may be back. Any entry tries, not only one into the stale realm: a
+/// parent reads its frame's `w.document` in its own realm.
+pub fn refreshStaleDocuments(record: *protocol_agents.AgentRecord) void {
+    var it = record.window_realms.iterator();
+    while (it.next()) |kv| {
+        const main = kv.key_ptr.*;
+        refreshStaleDocument(main);
+        var worlds: [16]Context = undefined;
+        const count = @import("protocol_worlds.zig").worldRealmsOf(main, &worlds);
+        for (worlds[0..@min(count, worlds.len)]) |world_realm| refreshStaleDocument(world_realm);
+        if (record.stale_document_caches == 0) return;
+    }
+}
+
+/// `realm`'s stale cached `document`, if it is stale, pointed again: cleared
+/// first - an entry the refresh itself makes (a wrap) finds it clear - and
+/// marked again by a refresh that fails.
+fn refreshStaleDocument(realm: Context) void {
+    const cache = wrapperCacheOf(realm) orelse return;
+    if (cache.document_cache_stale == null) return;
+    clearDocumentCacheStale(realm);
+    const realm_record = realm.getRealm() orelse return;
+    if (!realm_record.isWindow()) return;
+    const global = realm_record.global_object orelse return;
+    const window: *engine.Instance = @ptrCast(@alignCast(global));
+    _ = refreshCachedDocument(realm, window);
 }
 
 /// Point `realm`'s cached `document` (realm_global.window_document_cache_key)
 /// at `window`'s associated Document's wrapper in `realm` - its own world's -
 /// or undefined while the Window has none. False when the wrapper could not
-/// be made: the realm reads the Document it read before.
+/// be made: the realm reads the Document it read before until its next entry,
+/// which tries again (WrapperCache.document_cache_stale).
 pub fn refreshCachedDocument(realm: Context, window: *engine.Instance) bool {
     const context: *ffi.Context = @ptrCast(@alignCast(realm.engine_ctx orelse return true));
     const isolate = ffi.v8_Isolate_GetCurrent() orelse return false;
     const document = @import("interfaces").Window.get_document(window) catch null;
     const wrapper: ?*ffi.Value = if (document) |doc|
-        (conversions.instanceToV8InWorld(isolate, doc, @import("protocol_worlds.zig").worldOfContext(context)) catch return false)
+        (conversions.instanceToV8InWorld(isolate, doc, @import("protocol_worlds.zig").worldOfContext(context)) catch {
+            markDocumentCacheStale(realm);
+            return false;
+        })
     else
         null;
     // An undefined the conversion made (no realm to wrap it in) is ours.
     const made_undefined = if (wrapper) |w| ffi.v8_Value_IsUndefined(w) else false;
     defer if (made_undefined) ffi.v8_Value_Dispose(wrapper.?);
-    return realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, if (made_undefined) null else wrapper);
+    const set = realm_global.setCachedWindowAttribute(context, realm_global.window_document_cache_key, if (made_undefined) null else wrapper);
+    if (set) clearDocumentCacheStale(realm) else markDocumentCacheStale(realm);
+    return set;
 }
 
 /// A Window realm whose end is under way: a stack, one node per `endRealm`
