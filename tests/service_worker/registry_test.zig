@@ -69,6 +69,7 @@ const Recorder = struct {
             .controller_change => |m| std.fmt.allocPrint(self.allocator, "{d}: controllerchange {d} {s}", .{ environment.id, if (m) |w| w.id else 0, if (m) |w| @tagName(w.state) else "none" }),
             .ready => |m| std.fmt.allocPrint(self.allocator, "{d}: ready {s}", .{ environment.id, m.scope_url }),
             .update_via_cache => |m| std.fmt.allocPrint(self.allocator, "{d}: registration {d} update via cache {s}", .{ environment.id, m.registration, @tagName(m.mode) }),
+            .cached_eviction => |cause| std.fmt.allocPrint(self.allocator, "{d}: evict {s}", .{ environment.id, @tagName(cause) }),
         } catch return;
         self.log.append(self.allocator, line) catch self.allocator.free(line);
     }
@@ -665,10 +666,11 @@ test "a client the back/forward cache keeps is not using its registration: unreg
     const fixture = try KeptFixture.make(&recorder, &registry);
     registry.setEnvironmentCached(fixture.kept, true);
     try fixture.unregister(&recorder, &registry, 2);
-    // Cleared at once: both windows hear the active worker go - the kept one
-    // cannot answer, and is evicted (realm.zig deliver).
+    // Cleared at once: both windows hear the active worker go. The kept one
+    // cannot answer: it is told first that it is evicted, and why -
+    // "serviceworker-unregistered" (GitHub #596; realm.zig deliver).
     var lines: RedundantLines = undefined;
-    try recorder.expectLog(&.{ "1: resolve true", "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
+    try recorder.expectLog(&.{ "1: resolve true", "2: evict unregistered", "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
 }
 
 test "a controlled client entering the back/forward cache after unregister clears the registration" {
@@ -679,10 +681,13 @@ test "a controlled client entering the back/forward cache after unregister clear
     const fixture = try KeptFixture.make(&recorder, &registry);
     try fixture.unregister(&recorder, &registry, 2);
     try recorder.expectLog(&.{"1: resolve true"});
-    // Kept now: no client uses it, and it is unregistered - cleared.
+    // Kept now: no client uses it, and it is unregistered - cleared, the
+    // kept client evicted first, saying why (Chromium: OnNoControllees
+    // clears it, and Doom tells the cached controllee
+    // kServiceWorkerUnregistration).
     registry.setEnvironmentCached(fixture.kept, true);
     var lines: RedundantLines = undefined;
-    try recorder.expectLog(&.{ "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
+    try recorder.expectLog(&.{ "2: evict unregistered", "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
 }
 
 test "a restored client is using its registration again: unregister leaves it" {
@@ -707,7 +712,7 @@ test "a client restored after its registration was cleared while it was kept los
     registry.setEnvironmentCached(fixture.kept, true);
     try fixture.unregister(&recorder, &registry, 2);
     var lines: RedundantLines = undefined;
-    try recorder.expectLog(&.{ "1: resolve true", "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
+    try recorder.expectLog(&.{ "1: resolve true", "2: evict unregistered", "1: active = 0", "2: active = 0", lines.of(1, fixture.worker_id), lines.of(2, fixture.worker_id) });
     // Shown again before the delivery that would have evicted it ran: its
     // controller went redundant while it was kept, so it has none now and
     // hears so (Chromium's NotifyControllerLost, which a doomed version's
@@ -727,6 +732,98 @@ test "a client restored while its controller is still active keeps it, and hears
     registry.setEnvironmentCached(fixture.kept, false);
     try recorder.expectLog(&.{});
     try testing.expectEqual(fixture.worker_id, fixture.kept.active_worker.?.id);
+}
+
+/// The index of `line` in the recorder's log, or null.
+fn indexOfLine(recorder: *const Recorder, line: []const u8) ?usize {
+    for (recorder.log.items, 0..) |got, i| if (std.mem.eql(u8, got, line)) return i;
+    return null;
+}
+
+// GitHub #596: a step that changes what a kept client uses tells it first
+// that it is evicted, and why - the cause, not whichever delivery reaches it
+// first (Chromium evicts at the same steps: ServiceWorkerRegistration::
+// ClaimClients, ActivateWaitingVersion, ServiceWorkerVersion::Doom).
+
+test "nrr2: claim() reaching a kept client evicts it, saying claimed, before its controllerchange" {
+    var recorder: Recorder = .{ .allocator = testing.allocator };
+    defer recorder.deinit();
+    var registry = Registry.init(testing.allocator, recorder.effects(), 31);
+    defer registry.deinit();
+    const fixture = try KeptFixture.make(&recorder, &registry);
+    // Kept while uncontrolled: the claim is what makes it controlled.
+    registry.setActiveWorker(fixture.kept, null);
+    registry.setEnvironmentCached(fixture.kept, true);
+    try registry.claim(fixture.worker_id);
+    var buffers: [2][64]u8 = undefined;
+    const change1 = try std.fmt.bufPrint(&buffers[0], "1: controllerchange {d} activated", .{fixture.worker_id});
+    const change2 = try std.fmt.bufPrint(&buffers[1], "2: controllerchange {d} activated", .{fixture.worker_id});
+    try recorder.expectLog(&.{ change1, "2: evict claimed", change2 });
+}
+
+test "nrr2: a claim of a client that is not kept evicts nothing" {
+    var recorder: Recorder = .{ .allocator = testing.allocator };
+    defer recorder.deinit();
+    var registry = Registry.init(testing.allocator, recorder.effects(), 32);
+    defer registry.deinit();
+    const fixture = try KeptFixture.make(&recorder, &registry);
+    registry.setActiveWorker(fixture.kept, null);
+    try registry.claim(fixture.worker_id);
+    var buffers: [2][64]u8 = undefined;
+    const change1 = try std.fmt.bufPrint(&buffers[0], "1: controllerchange {d} activated", .{fixture.worker_id});
+    const change2 = try std.fmt.bufPrint(&buffers[1], "2: controllerchange {d} activated", .{fixture.worker_id});
+    try recorder.expectLog(&.{ change1, change2 });
+}
+
+test "nrr2: a newer version activating evicts the kept clients of the one it replaces, saying version_activated, before the old one goes redundant" {
+    var recorder: Recorder = .{ .allocator = testing.allocator };
+    defer recorder.deinit();
+    var registry = Registry.init(testing.allocator, recorder.effects(), 33);
+    defer registry.deinit();
+    const fixture = try KeptFixture.make(&recorder, &registry);
+    registry.setEnvironmentCached(fixture.kept, true);
+    // A second version installs: no client uses the registration (the page
+    // is uncontrolled, the kept client is kept), so it activates at once.
+    try registerJob(&registry, fixture.page, "https://example.com/sw2.js", "https://example.com/", 2);
+    var plan = (try recorder.runQueuedJobs(&registry)).?;
+    try answerFetch(&registry, &plan, "v2", true);
+    const second = recorder.started.items[recorder.started.items.len - 1];
+    try registry.workerEvaluated(second, true, true);
+    try registry.lifecycleEventDone(recorder.lifecycle.items[recorder.lifecycle.items.len - 1].op, false);
+    const registration = registry.getRegistration("https://example.com", "https://example.com/").?;
+    try testing.expectEqual(second, registration.active.?.id);
+
+    var buffer: [64]u8 = undefined;
+    const old_redundant = try std.fmt.bufPrint(&buffer, "2: worker {d} redundant", .{fixture.worker_id});
+    const evicted = indexOfLine(&recorder, "2: evict version_activated") orelse {
+        try recorder.expectLog(&.{ "2: evict version_activated", "..." });
+        return error.NotEvicted;
+    };
+    const redundant = indexOfLine(&recorder, old_redundant) orelse return error.NoRedundant;
+    try testing.expect(evicted < redundant);
+    // Once, and only the kept client.
+    var evictions: usize = 0;
+    for (recorder.log.items) |line| {
+        if (std.mem.indexOf(u8, line, ": evict ") != null) evictions += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), evictions);
+}
+
+test "nrr2: a registration cleared while a kept client is controlled by it evicts the client, saying unregistered, and evicts no client it does not control" {
+    var recorder: Recorder = .{ .allocator = testing.allocator };
+    defer recorder.deinit();
+    var registry = Registry.init(testing.allocator, recorder.effects(), 34);
+    defer registry.deinit();
+    const fixture = try KeptFixture.make(&recorder, &registry);
+    // A third window of the origin, kept too, that never used the worker.
+    const other = try addWindow(&registry, "https://example.com/other.html");
+    registry.setEnvironmentCached(other, true);
+    registry.setEnvironmentCached(fixture.kept, true);
+    try fixture.unregister(&recorder, &registry, 2);
+    try testing.expect(indexOfLine(&recorder, "2: evict unregistered") != null);
+    var buffer: [16]u8 = undefined;
+    const other_evicted = try std.fmt.bufPrint(&buffer, "{d}: evict", .{other.id});
+    for (recorder.log.items) |line| try testing.expect(!std.mem.startsWith(u8, line, other_evicted));
 }
 
 test "an environment that ends while it is controlled lets a waiting worker activate" {

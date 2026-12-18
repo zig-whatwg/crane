@@ -43,6 +43,36 @@ pub const Reason = enum {
     /// another environment contended for, and the page was evicted
     /// (web_locks registry, `contend`). HTML's list names no reason for it.
     weblocks_contention,
+    // A kept page's service worker client could not stay (GitHub #596, lane
+    // nrr2, [ruling nrr2-1]): reasons of HTML's list of user-agent specific
+    // blocking reasons (specs/whatwg/html.md, "nrr-details-reason"), as
+    // Chrome reports them (back_forward_cache_can_store_document_result.cc
+    // NotRestoredReasonToReportString, chromium fe50016aaf48, with
+    // BackForwardCacheUpdateNotRestoredReasonsName stable; Chrome 159
+    // measured: wpt-results/lanes/nrr2/measurements). The registry decides
+    // them at the step that causes them (service_worker registry
+    // CachedEviction; a client postMessage: realm.zig `deliver`).
+    //
+    // HTML's fifth, "serviceworker-added" (the client "started to be
+    // controlled ... while the page was in back/forward cache"), is not
+    // here: nothing in Crane makes a kept client controlled but claim(),
+    // which says "serviceworker-claimed" as Chrome's does. Chrome's own
+    // kEnteredBackForwardCacheBeforeServiceWorkerHostAdded is a race of its
+    // process model - a navigation's client committed to a frame already in
+    // the cache (RenderFrameHostImpl::AddServiceWorkerClient) - and a kept
+    // page in Crane commits no navigation, and adoptEnvironment sets no
+    // controller. A reason with no producer is not listed.
+    /// "serviceworker-claimed": Clients' claim() reached the kept client.
+    serviceworker_claimed,
+    /// "serviceworker-postmessage": its service worker posted the kept
+    /// client a message (Client.postMessage).
+    serviceworker_postmessage,
+    /// "serviceworker-version-activated": a newer version replaced the kept
+    /// client's active service worker.
+    serviceworker_version_activated,
+    /// "serviceworker-unregistered": the kept client's active service
+    /// worker's registration was unregistered, and cleared.
+    serviceworker_unregistered,
     // Why a top-level document could never be kept (lane bfh1, GitHub #534;
     // [ruling bfh1-11]): reasons of HTML's own list of user-agent specific
     // blocking reasons (specs/whatwg/html.md, "nrr-details-reason"), as
@@ -79,6 +109,10 @@ pub const Reason = enum {
             .unload_listener => "unload-listener",
             .webtransport => "webtransport",
             .weblocks_contention => "weblocks-contention",
+            .serviceworker_claimed => "serviceworker-claimed",
+            .serviceworker_postmessage => "serviceworker-postmessage",
+            .serviceworker_version_activated => "serviceworker-version-activated",
+            .serviceworker_unregistered => "serviceworker-unregistered",
             .non_trivial_browsing_context_group => "non-trivial-browsing-context-group",
             .request_method_not_get => "request-method-not-get",
             .response_scheme_not_http_or_https => "response-scheme-not-http-or-https",
@@ -246,6 +280,10 @@ test "every reason's string is the spec's" {
     try testing.expectEqualStrings("websocket", Reason.websocket.name());
     try testing.expectEqualStrings("unload-listener", Reason.unload_listener.name());
     try testing.expectEqualStrings("broadcastchannel-message", Reason.broadcastchannel_message.name());
+    try testing.expectEqualStrings("serviceworker-claimed", Reason.serviceworker_claimed.name());
+    try testing.expectEqualStrings("serviceworker-postmessage", Reason.serviceworker_postmessage.name());
+    try testing.expectEqualStrings("serviceworker-version-activated", Reason.serviceworker_version_activated.name());
+    try testing.expectEqualStrings("serviceworker-unregistered", Reason.serviceworker_unregistered.name());
 }
 
 test "a clone owns its copy, and masking drops a descendant's URL, reasons and children" {

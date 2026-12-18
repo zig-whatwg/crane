@@ -127,6 +127,14 @@ pub const RealmEnvironment = struct {
     /// `client_queue`.
     client_queue_enabled: bool = false,
     client_queue: std.ArrayListUnmanaged(*ClientMessage) = .empty,
+    /// What reached the realm while the back/forward cache kept its page and
+    /// may change what its script sees, held in order until the page is
+    /// shown again (`deliverWhileKept`, GitHub #610). OWNED: each delivery
+    /// with the manager's allocator, the list with `allocator`.
+    held: std.ArrayListUnmanaged(Delivery) = .empty,
+    /// A `run_held` delivery is queued: the held ones are running, one per
+    /// task, and what arrives meanwhile waits behind them.
+    held_running: bool = false,
 
     const Held = struct {
         instance: *runtime.Instance,
@@ -260,27 +268,215 @@ pub const RealmEnvironment = struct {
     /// A Delivery reaches the realm's thread from its sink: it runs as a
     /// task of the realm (HTML "queue a task ... using the DOM manipulation
     /// task source"), its agent entered - a worker loop runs what its sink
-    /// takes outside any realm.
+    /// takes outside any realm. While the back/forward cache keeps the
+    /// realm's page, `deliverWhileKept` decides instead; once it is shown
+    /// again, what it held runs first, in order.
     fn deliver(endpoint: *manager_mod.Endpoint, delivery: *Delivery) void {
         const self = RealmEnvironment.ofEndpoint(endpoint);
         if (self.ended) return;
-        // A client page the back/forward cache keeps cannot answer: it is
-        // evicted instead (lane bfcache-b). Chromium evicts on its service
-        // worker's postMessage and on clients.claim() reaching it
-        // (kServiceWorkerPostMessage, kServiceWorkerClaim;
-        // back-forward-cache/service-worker-client-postmessage and
-        // -clients-claim pass in Chrome 155 and Firefox 158, wpt.fyi
-        // 23b0b89b1a). Every delivery here would run the page's script, so
-        // every one evicts; the delivery is dropped (its owner frees it).
-        if (cachedWindowOf(self.realm)) |window| {
-            // Except a registration's update via cache mode: a native field of
-            // its object's state, set with no engine call, no script, event
-            // or promise - nothing runs in the cached realm, so nothing needs
-            // evicting it (a kept realm is attached: the engine's
-            // detached-realm guard would not catch a call, so make none).
-            if (delivery.* == .update_via_cache) return self.setUpdateViaCache(delivery.update_via_cache.registration, delivery.update_via_cache.mode);
-            return dom.bfcache.evict(window, null);
+        if (cachedWindowOf(self.realm)) |window| return self.deliverWhileKept(window, delivery);
+        switch (delivery.*) {
+            // The page was shown again before its eviction ran: a page that
+            // is shown is not evicted.
+            .cached_eviction => return,
+            .run_held => return self.runNextHeld(),
+            else => {},
         }
+        // Shown again with held deliveries still to run: it waits behind
+        // them, so the realm hears everything in the order it was sent.
+        if (self.held.items.len > 0) {
+            self.held.ensureUnusedCapacity(self.allocator, 1) catch return self.runInRealm(delivery);
+            self.held.appendAssumeCapacity(delivery.take());
+            self.runHeldLater();
+            return;
+        }
+        self.runInRealm(delivery);
+    }
+
+    /// The most deliveries a kept page holds (GitHub #610, [ruling nrr2-2]).
+    /// One version's install and activation post about a dozen to a page
+    /// holding its registration's objects (its slots, each worker's states,
+    /// updatefound), so 64 holds some five version changes - more than a
+    /// page cached for the cache's ten-minute time to live meets unless a
+    /// worker is churning. Past it the page is evicted ("masked"): replaying
+    /// an unbounded backlog on restore would cost the page more than a
+    /// reload, and a worker that keeps posting must not grow a kept page's
+    /// memory without end (each delivery is a few hundred bytes with its
+    /// copied URLs).
+    pub const max_held_deliveries = 64;
+
+    /// A delivery reaching the realm while the back/forward cache keeps its
+    /// page, which cannot run script (a kept realm is attached: the engine's
+    /// detached-realm guard would not catch a call, so make none).
+    ///
+    /// - A step that changes what the page's client uses is its eviction,
+    ///   with that step's reason (GitHub #596, [ruling nrr2-1]): its service
+    ///   worker's message, "serviceworker-postmessage" (Chromium's
+    ///   ServiceWorkerVersion::PostMessageToClient evicts a cached client,
+    ///   kServiceWorkerPostMessage), and the registry's cached_eviction -
+    ///   claimed, version activated, unregistered - which it posts before
+    ///   anything else the step posts. WindowClient.navigate() cannot wait
+    ///   either: "masked", as before (no named reason).
+    /// - A registration's update via cache mode is a native field write
+    ///   (no script, event or promise), made now.
+    /// - Everything else waits (GitHub #610, [ruling nrr2-2]): HTML's event
+    ///   loop runs only runnable tasks, "a task is runnable if its document
+    ///   is either null or fully active", and the service worker steps queue
+    ///   their tasks for the realm's document. It is held, in order, and
+    ///   runs once the page is shown again (`environmentRestored`) - as a
+    ///   kept page's timers wait. One that would change nothing here - a
+    ///   state change of a worker or registration the realm has no object
+    ///   of and holds nothing about, a promise it no longer waits on - is
+    ///   dropped. Past `max_held_deliveries` the page is evicted ("masked").
+    ///   Stated departure from Chrome (docs/deviations.md): Chrome 159
+    ///   evicts ("masked") a kept page when a state change reaches a
+    ///   registration object it holds, the install phase alone enough, and
+    ///   restores one that holds none; Firefox 161 restores both, its
+    ///   objects' attributes updated but the events it missed never fired
+    ///   (wpt-results/lanes/nrr2/measurements, modes objects,
+    ///   objectsinstall, noclient). Crane restores both and replays the
+    ///   events in order: the spec's runnable-task rule, a restored page
+    ///   whose objects and events agree, and no page lost to a worker it
+    ///   is not a client of.
+    fn deliverWhileKept(self: *RealmEnvironment, window: *runtime.Instance, delivery: *Delivery) void {
+        switch (delivery.*) {
+            .update_via_cache => |m| return self.setUpdateViaCache(m.registration, m.mode),
+            .cached_eviction => |cause| return self.evictKept(window, switch (cause) {
+                .claimed => .serviceworker_claimed,
+                .version_activated => .serviceworker_version_activated,
+                .unregistered => .serviceworker_unregistered,
+            }),
+            .client_message => return self.evictKept(window, .serviceworker_postmessage),
+            .navigate => return self.evictKept(window, null),
+            // Kept again before the held ones ran: they wait for the next
+            // restore.
+            .run_held => {
+                self.held_running = false;
+                return;
+            },
+            else => {},
+        }
+        if (!self.concerns(delivery)) return;
+        if (self.held.items.len >= max_held_deliveries) return self.evictKept(window, null);
+        self.held.ensureUnusedCapacity(self.allocator, 1) catch return self.evictKept(window, null);
+        self.held.appendAssumeCapacity(delivery.take());
+    }
+
+    /// The kept page leaves the cache for `reason` ("masked" for null): it
+    /// will not be shown again, so what it held goes now.
+    fn evictKept(self: *RealmEnvironment, window: *runtime.Instance, reason: ?dom.bfcache.Reason) void {
+        self.freeHeld();
+        dom.bfcache.evict(window, reason);
+    }
+
+    /// Whether `delivery`, run in this realm, could change anything its
+    /// script sees. What it names by id - a worker, a registration, a
+    /// promise - has to be one the realm has an object or a capability for,
+    /// or that a held delivery names (which may make the object when it
+    /// runs: its snapshot is older, so the later change still applies).
+    fn concerns(self: *const RealmEnvironment, delivery: *const Delivery) bool {
+        return switch (delivery.*) {
+            .worker_state => |m| self.knowsWorker(m.worker),
+            .registration_slot => |m| self.knowsRegistration(m.registration),
+            .update_found => |m| self.knowsRegistration(m.registration),
+            .ready => if (self.ready) |kept| !kept.settled else false,
+            .resolve_registration => |m| self.waitsOn(m.promise),
+            .resolve_boolean => |m| self.waitsOn(m.promise),
+            .resolve_undefined => |m| self.waitsOn(m.promise),
+            .reject => |m| self.waitsOn(m.promise),
+            .resolve_optional_registration => |m| self.waitsOn(m.promise),
+            .resolve_registrations => |m| self.waitsOn(m.promise),
+            .resolve_clients => |m| self.waitsOn(m.promise),
+            .resolve_client => |m| self.waitsOn(m.promise),
+            .resolve_preload_state => |m| self.waitsOn(m.promise),
+            .resolve_cookie_subscriptions => |m| self.waitsOn(m.promise),
+            else => true,
+        };
+    }
+
+    fn waitsOn(self: *const RealmEnvironment, promise: u64) bool {
+        for (self.promises.items) |entry| if (entry.id == promise) return true;
+        return false;
+    }
+
+    fn knowsWorker(self: *const RealmEnvironment, id: u64) bool {
+        if (self.controller) |kept| if (kept.id == id) return true;
+        for (self.workers.items) |entry| if (entry.worker_id == id) return true;
+        for (self.held.items) |*held_delivery| if (namesWorker(held_delivery, id)) return true;
+        return false;
+    }
+
+    fn knowsRegistration(self: *const RealmEnvironment, id: u64) bool {
+        for (self.registrations.items) |entry| if (entry.registration_id == id) return true;
+        for (self.held.items) |*held_delivery| if (namesRegistration(held_delivery, id)) return true;
+        return false;
+    }
+
+    fn namesWorker(delivery: *const Delivery, id: u64) bool {
+        return switch (delivery.*) {
+            .worker_state => |m| m.worker == id,
+            .registration_slot => |m| if (m.worker) |w| w.id == id else false,
+            .controller_change => |m| if (m) |w| w.id == id else false,
+            .ready => |*info| infoNamesWorker(info, id),
+            .resolve_registration => |*m| infoNamesWorker(&m.registration, id),
+            .resolve_optional_registration => |*m| if (m.registration) |*info| infoNamesWorker(info, id) else false,
+            .resolve_registrations => |m| for (m.registrations) |*info| {
+                if (infoNamesWorker(info, id)) break true;
+            } else false,
+            else => false,
+        };
+    }
+
+    fn infoNamesWorker(info: *const RegistrationInfo, id: u64) bool {
+        inline for (.{ "installing", "waiting", "active" }) |slot| {
+            if (@field(info, slot)) |w| if (w.id == id) return true;
+        }
+        return false;
+    }
+
+    fn namesRegistration(delivery: *const Delivery, id: u64) bool {
+        return switch (delivery.*) {
+            .registration_slot => |m| m.registration == id,
+            .update_found => |m| m.registration == id,
+            .ready => |*info| info.id == id,
+            .resolve_registration => |*m| m.registration.id == id,
+            .resolve_optional_registration => |*m| if (m.registration) |*info| info.id == id else false,
+            .resolve_registrations => |m| for (m.registrations) |*info| {
+                if (info.id == id) break true;
+            } else false,
+            else => false,
+        };
+    }
+
+    /// Queue a task that runs the next held delivery, if there is one and
+    /// none is queued.
+    fn runHeldLater(self: *RealmEnvironment) void {
+        if (self.held.items.len == 0 or self.held_running) return;
+        self.held_running = true;
+        self.manager.deliverLater(self.id, .run_held);
+    }
+
+    /// A `run_held` task: the oldest held delivery runs, in this task, and
+    /// the next one gets a task of its own after it - each as the task it
+    /// would have been had the page been shown.
+    fn runNextHeld(self: *RealmEnvironment) void {
+        self.held_running = false;
+        if (self.held.items.len == 0) return;
+        var next = self.held.orderedRemove(0);
+        defer next.deinit(self.manager.allocator);
+        self.runHeldLater();
+        self.runInRealm(&next);
+    }
+
+    /// What it held, freed: the page is evicted, or the environment ends.
+    fn freeHeld(self: *RealmEnvironment) void {
+        for (self.held.items) |*held_delivery| held_delivery.deinit(self.manager.allocator);
+        self.held.clearAndFree(self.allocator);
+        self.held_running = false;
+    }
+
+    /// Run `delivery` in the realm, as its task.
+    fn runInRealm(self: *RealmEnvironment, delivery: *Delivery) void {
         self.delivering += 1;
         defer {
             self.delivering -= 1;
@@ -385,6 +581,9 @@ pub const RealmEnvironment = struct {
             // The registration's update via cache mode changed (Update step
             // 9, Install step 3): what its object's getter returns.
             .update_via_cache => |m| self.setUpdateViaCache(m.registration, m.mode),
+            // An eviction for a page the back/forward cache no longer keeps:
+            // nothing (`deliver` acts on it while the page is kept).
+            .cached_eviction, .run_held => {},
             // Install step 9.2: updatefound at the registration's objects.
             .update_found => |m| {
                 const entry = self.registrationEntry(m.registration) orelse return;
@@ -675,6 +874,8 @@ pub const RealmEnvironment = struct {
         // discarded with their ports.
         for (self.client_queue.items) |message| message.destroy();
         self.client_queue.clearAndFree(self.allocator);
+        // What a kept page held goes with it.
+        self.freeHeld();
         if (self.delivering == 0) self.destroy();
     }
 
@@ -682,6 +883,7 @@ pub const RealmEnvironment = struct {
         if (self.controller) |*kept| kept.deinit(self.allocator);
         for (self.client_queue.items) |message| message.destroy();
         self.client_queue.deinit(self.allocator);
+        self.freeHeld();
         self.workers.deinit(self.allocator);
         self.registrations.deinit(self.allocator);
         self.promises.deinit(self.allocator);
@@ -1362,8 +1564,18 @@ pub fn environmentStored(realm: runtime.Context) void {
 
 /// The back/forward cache shows `realm`'s page again (dom.bfcache restore
 /// step): its environment uses its registration again.
+///
+/// What the realm held while kept runs first, one delivery per task, in the
+/// order it was sent: queued before the registry hears the page is shown,
+/// so what that posts (a lost controller's controllerchange) comes after
+/// (GitHub #610).
 pub fn environmentRestored(realm: runtime.Context) void {
-    environmentCached(realm, false);
+    const manager = Manager.existingOf(realm) orelse return;
+    const endpoint = manager.endpointOf(realm) orelse return;
+    const environment = RealmEnvironment.ofEndpoint(endpoint);
+    if (environment.ended) return;
+    environment.runHeldLater();
+    manager.environmentCached(environment.id, false);
 }
 
 fn environmentCached(realm: runtime.Context, cached: bool) void {
