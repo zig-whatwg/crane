@@ -2275,10 +2275,14 @@ pub const TreeStyleReader = struct {
     ///   open. No room for the engine's Rare state: an inert scope, the
     ///   reads plain (correct, unscoped), counted in `unscoped_opens`.
     pub fn open(self: *TreeStyleReader, document: *runtime.Instance) ReadScope {
-        // TODO(treeread1): not opened yet - the red commit's stub.
-        _ = self;
-        _ = document;
-        return .{ .rare = null, .hold = script_engine.holdTeardowns(null) };
+        const engine = hooks.engineOf(document) orelse return .{ .rare = null, .hold = .{ .realm = null } };
+        const rare = engine.ensureRare() catch {
+            self.unscoped_opens += 1;
+            return .{ .rare = null, .hold = .{ .realm = null } };
+        };
+        if (rare.tree_reads == 0) rare.tree_reader = self;
+        rare.tree_reads += 1;
+        return .{ .rare = rare, .hold = script_engine.holdTeardowns(document.ctx) };
     }
 
     /// `computedStyle(element, null)`, resolved with the reader's filter and
@@ -2465,7 +2469,8 @@ fn prepare(engine: *StyleEngine, document: *runtime.Instance) Error!Prepared {
 fn readerInputs(engine: *StyleEngine, document: *runtime.Instance, reader: *TreeStyleReader) ?Prepared {
     const p = reader.prepared orelse return null;
     if (p.document != document) return null;
-    const same = engine.styleTreeVersion(document) == p.key.tree_version and readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
+    const same = (refcount.treeVersion(document) orelse 0) == p.dom_version and engine.styleTreeVersion(document) == p.key.tree_version and
+        readGeneration(engine, document) == p.key.generation and engine.slotVersion() == p.key.slot_version;
     if (builtin.mode == .debug and reader.assert_stable) invariant.assert(same, @src());
     if (same) return p;
     // Never expected: said, so a dump that prepared again shows on stderr,
@@ -2488,7 +2493,7 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
     // whole-tree walk's scope (TreeStyleReader.open), reads through the
     // walk's reader and its filter. The style update's own walk keeps its
     // filter and no reader.
-    const scoped: ?*TreeStyleReader = null;
+    const scoped: ?*TreeStyleReader = if (given_walk == null and given_reader == null) (if (engine.rare) |rare| rare.tree_reader else null) else null;
     if (builtin.mode == .debug) if (engine.rare) |rare| {
         rare.style_reads += 1;
     };
@@ -2510,6 +2515,10 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
         if (reader) |r| {
             // Prepared again (`readerInputs`: never expected): the filter's
             // stack holds the ids and classes its ancestors had then.
+            if (r.prepared != null) {
+                r.filter.deinit();
+                r.filter = .{ .allocator = r.allocator };
+            }
             r.prepared = p;
             r.lineage.clearRetainingCapacity();
         }
