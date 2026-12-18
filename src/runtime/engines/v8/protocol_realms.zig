@@ -792,9 +792,14 @@ pub fn bindWindowToGlobal(
     // bound, which windowDocumentChanged could not follow (the realm did not
     // answer for its Window yet) - is read from here: its cached `document`
     // points at it now. A Window with none reads undefined until
-    // Window.setDocument; a world realm's is pointed once the world realm is
-    // made (protocol_worlds.makeWorldRealm), when its world can wrap it.
-    if (realm.getRealm() != null) _ = refreshCachedDocument(realm, window);
+    // Window.setDocument. The main world's only: a world realm's is pointed
+    // once the world realm is registered (protocol_worlds.makeWorldRealm),
+    // when its world can wrap it. Wrapping for the world here, before that,
+    // asked wrapperRealm for a world realm the world did not have yet, which
+    // made it again, and bound it again - a recursion without end (every
+    // isolated world's first realm crashed: tests/devtools, lane docfast1).
+    if (realm.getRealm() != null and @import("protocol_worlds.zig").worldOfContext(context) == engine.main_world)
+        _ = refreshCachedDocument(realm, window);
 
     // `self` and `frames`, like `window`, are own ACCESSORS of the global,
     // registered above (HTML 7.2.2: "[Replaceable] readonly attribute
