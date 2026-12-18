@@ -45,7 +45,10 @@
 //! The pages whose tasks are each short (busy pages 1, 2, 4) make no order
 //! claim: their loops refill the queue as fast as it drains, and a count of
 //! their work scales with the host's speed. Their claim is that the
-//! navigation completes at all; before the give-up.
+//! navigation completes at all; before the give-up. The work each test lets
+//! its page do first is waited for by the page's own count, whose give-up
+//! restarts while the count grows (`untilWork`, GH #605): a give-up on the
+//! whole wait failed a starved host whose page was still working.
 
 const std = @import("std");
 const testing = std.testing;
@@ -102,18 +105,32 @@ fn expectOrder(what: []const u8, legs: Legs) !void {
 // ============================================================================
 
 /// Wait until the page in `tab` has counted `work` units of its work
-/// (`window.n`), or give up.
+/// (`window.n`). The give-up is on the page's own progress, never on the
+/// length of the wait (GH #605): how fast the page works is the host's
+/// speed - a starved host grew /feed.html to 38 of its 40 pages in the 30 s
+/// a give-up on the whole wait allowed - so the give-up restarts each time
+/// the count grows, and only a page that counts nothing more for `guard_ms`,
+/// one that stopped working, fails.
 fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32) !void {
-    var source_buffer: [64]u8 = undefined;
-    const source = try std.fmt.bufPrint(&source_buffer, "(window.n || 0) >= {d}", .{work});
-    const deadline: give_up.Deadline = .start(guard_ms);
+    var counted: f64 = 0;
+    var deadline: give_up.Deadline = .start(guard_ms);
     while (true) {
-        const r = try host.evaluate(allocator, tab, source, .{}, guard_ms);
+        const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, guard_ms);
         defer r.deinit(allocator);
-        if (std.mem.indexOf(u8, r.json, "true") != null) return;
-        if (deadline.expired()) {
-            std.debug.print("the page counted under {d} units of work: {s}\n", .{ work, r.json });
-            return error.PageNeverBusy;
+        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, r.json, .{});
+        defer parsed.deinit();
+        const n: f64 = switch (cdp.at(parsed.value, "value") orelse .null) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            else => 0,
+        };
+        if (n >= @as(f64, @floatFromInt(work))) return;
+        if (n > counted) {
+            counted = n;
+            deadline = .start(guard_ms);
+        } else if (deadline.expired()) {
+            std.debug.print("the page stopped at {d} of {d} units of work: {s}\n", .{ n, work, r.json });
+            return error.PageStoppedWorking;
         }
         sleepMs(20);
     }
