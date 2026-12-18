@@ -47,8 +47,9 @@
 //! their work scales with the host's speed. Their claim is that the
 //! navigation completes at all; before the give-up. The work each test lets
 //! its page do first is waited for by the page's own count, whose give-up
-//! restarts while the count grows (`untilWork`, GH #605): a give-up on the
-//! whole wait failed a starved host whose page was still working.
+//! restarts while the count grows, under a limit on the whole wait five
+//! times a starved host's time (`untilWork`, GH #605): a 30 s give-up on
+//! the whole wait failed a starved host whose page was still working.
 
 const std = @import("std");
 const testing = std.testing;
@@ -104,16 +105,27 @@ fn expectOrder(what: []const u8, legs: Legs) !void {
 // Pages whose tasks are each short: the navigation completes
 // ============================================================================
 
+/// The longest `untilWork` waits in all, its page working or not: a host too
+/// slow for the work fails by name with the count it reached
+/// (error.PageTooSlow) instead of holding a gate until the launcher's
+/// per-test timeout (300 s, which also covers the test's two navigations
+/// and its teardown) ends it unnamed. The starved hosts that failed the old
+/// wait were doing /feed.html's 40 pages in about 35 s; this is five times
+/// that.
+const work_limit_ms: u64 = 180_000;
+
 /// Wait until the page in `tab` has counted `work` units of its work
-/// (`window.n`). The give-up is on the page's own progress, never on the
+/// (`window.n`). The give-up is on the page's own progress, not on the
 /// length of the wait (GH #605): how fast the page works is the host's
 /// speed - a starved host grew /feed.html to 38 of its 40 pages in the 30 s
 /// a give-up on the whole wait allowed - so the give-up restarts each time
-/// the count grows, and only a page that counts nothing more for `guard_ms`,
-/// one that stopped working, fails.
+/// the count grows, and a page that counts nothing more for `guard_ms`, one
+/// that stopped working, fails (error.PageStoppedWorking). `work_limit_ms`
+/// bounds the whole wait.
 fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32) !void {
     var counted: f64 = 0;
-    var deadline: give_up.Deadline = .start(guard_ms);
+    var stalled: give_up.Deadline = .start(guard_ms);
+    const whole: give_up.Deadline = .start(work_limit_ms);
     while (true) {
         const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, guard_ms);
         defer r.deinit(allocator);
@@ -127,10 +139,14 @@ fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabI
         if (n >= @as(f64, @floatFromInt(work))) return;
         if (n > counted) {
             counted = n;
-            deadline = .start(guard_ms);
-        } else if (deadline.expired()) {
-            std.debug.print("the page stopped at {d} of {d} units of work: {s}\n", .{ n, work, r.json });
+            stalled = .start(guard_ms);
+        } else if (stalled.expired()) {
+            std.debug.print("the page stopped at {d} of {d} units of work: none more in {d} ms (the give-up)\n", .{ n, work, guard_ms });
             return error.PageStoppedWorking;
+        }
+        if (whole.expired()) {
+            std.debug.print("the page was still working, at {d} of {d} units of work, when the wait's limit passed ({d} ms): the host is too slow for this test\n", .{ n, work, work_limit_ms });
+            return error.PageTooSlow;
         }
         sleepMs(20);
     }
