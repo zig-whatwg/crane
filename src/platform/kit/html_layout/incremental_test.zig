@@ -817,7 +817,14 @@ const Fuzz = struct {
     body: u64,
     /// The generator's version: a seed that once differed replays under the
     /// version it was found with (1: no pseudo-elements, no quirks, the
-    /// first properties).
+    /// first properties; 2: the rest of the properties, pseudo-elements,
+    /// quirks; 3: insertions and removals reported with the child, comments,
+    /// subtrees built before their insertion, removed nodes freed; 4: an
+    /// element inserted under a connected parent is also reported `.style`,
+    /// as Crane's style invalidation reports it - style/invalidation.zig
+    /// markInserted: its new place may restyle it, which nothing else
+    /// reports when it moved out of the element whose `.inherited` change
+    /// reached it).
     version: u8 = 2,
 
     const words = [_][]const u8{ "X", "XX", "XXX XX", "X X X X", "XXXXXXXXXXXX", " ", "  X  ", "" };
@@ -1033,7 +1040,9 @@ const Fuzz = struct {
                     break :blk id;
                 };
                 try f.tree.insertBefore(parent, node, self.slot(parent, before));
-                if (self.version >= 3) f.inserted(parent, node) else f.mutated(parent, .tree);
+                if (self.version < 3) return f.mutated(parent, .tree);
+                f.inserted(parent, node);
+                self.insertedStyle(parent, node);
             },
             // A node removed.
             4 => {
@@ -1064,11 +1073,22 @@ const Fuzz = struct {
                 f.tree.remove(node);
                 if (self.version >= 3) f.removed(old_parent, node);
                 try f.tree.insertBefore(parent, node, self.slot(parent, 0));
-                if (self.version >= 3) return f.inserted(parent, node);
+                if (self.version >= 3) {
+                    f.inserted(parent, node);
+                    return self.insertedStyle(parent, node);
+                }
                 f.mutated(old_parent, .tree);
                 f.mutated(parent, .tree);
             },
         }
+    }
+
+    /// Version 4: an element inserted under a connected parent, reported
+    /// `.style` as well, as Crane's style invalidation does (markInserted).
+    fn insertedStyle(self: *Fuzz, parent: u64, node: u64) void {
+        if (self.version < 4) return;
+        if (self.f.tree.at(node).kind != .element or !self.connected(parent)) return;
+        self.f.restyled(node);
     }
 
     /// Drop `node`'s subtree from the pools: it is freed.
@@ -1120,9 +1140,9 @@ test "fuzz: random mutations, each reported, then reads: every incremental layou
     for (0..60) |_| try fuzzRound(prng.random().int(u64), 2);
 }
 
-test "fuzz (version 3): insertions and removals reported with the child - every kind at every position, comments, subtrees built before their insertion, removed nodes freed before the read" {
+test "fuzz (version 4): insertions and removals reported with the child - every kind at every position, comments, subtrees built before their insertion, removed nodes freed before the read, an inserted element restyled" {
     var prng = std.Random.DefaultPrng.init(testing.random_seed ^ 0x584);
-    for (0..60) |_| try fuzzRound(prng.random().int(u64), 3);
+    for (0..60) |_| try fuzzRound(prng.random().int(u64), 4);
 }
 
 test "fuzz rounds that once differed: a float that is a block now, display: contents to none, a chain under a float's context root" {
