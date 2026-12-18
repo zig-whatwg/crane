@@ -385,6 +385,9 @@ pub const RealmEnvironment = struct {
             // The registration's update via cache mode changed (Update step
             // 9, Install step 3): what its object's getter returns.
             .update_via_cache => |m| self.setUpdateViaCache(m.registration, m.mode),
+            // An eviction for a page the back/forward cache no longer keeps:
+            // nothing (`deliver` acts on it while the page is kept).
+            .cached_eviction => {},
             // Install step 9.2: updatefound at the registration's objects.
             .update_found => |m| {
                 const entry = self.registrationEntry(m.registration) orelse return;

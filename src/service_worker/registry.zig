@@ -372,6 +372,29 @@ pub const RegistrationSnapshot = struct {
     active: ?WorkerSnapshot = null,
 };
 
+/// Why a client whose page the back/forward cache keeps (Environment.cached)
+/// cannot stay there: a step changed what it uses while it was kept, and a
+/// page shown again would find itself in a state it never saw happen. Each is
+/// one of HTML's user-agent specific blocking reasons (the not restored
+/// reason details' reason), which the realm side records as the page's eviction reason
+/// (realm.zig `deliver`) - as Chromium evicts at the same steps
+/// (content/browser/service_worker, chromium fe50016aaf48):
+pub const CachedEviction = enum {
+    /// "serviceworker-claimed": Clients' claim() reached it
+    /// (ServiceWorkerRegistration::ClaimClients, kServiceWorkerClaim).
+    claimed,
+    /// "serviceworker-version-activated": its active service worker was
+    /// replaced by a newer version's activation (ServiceWorkerRegistration::
+    /// ActivateWaitingVersion -> EvictBackForwardCachedControllees,
+    /// kServiceWorkerVersionActivation).
+    version_activated,
+    /// "serviceworker-unregistered": its active service worker's
+    /// registration was cleared once unregistered (ServiceWorkerVersion::Doom
+    /// -> ServiceWorkerClient::NotifyControllerLost,
+    /// kServiceWorkerUnregistration).
+    unregistered,
+};
+
 /// What an algorithm hands to a realm, as a task of its event loop.
 pub const Message = union(enum) {
     /// Resolve Job Promise: a register or update job's registration, in the
@@ -402,6 +425,11 @@ pub const Message = union(enum) {
     /// 9, Install step 3): its objects' updateViaCache getter returns it from
     /// now on.
     update_via_cache: struct { registration: u64, mode: UpdateViaCache },
+    /// The environment's page is in the back/forward cache and `cause` means
+    /// it cannot stay: it is evicted, saying why. Posted to it before
+    /// anything else the step posts, so the reason it records is the cause's
+    /// (the first reason wins).
+    cached_eviction: CachedEviction,
 };
 
 /// What the algorithms ask of their owner. Every call is made with the
