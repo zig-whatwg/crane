@@ -536,55 +536,58 @@ const ChildrenWalk = struct {
 const NameWalk = struct {
     root_instance: *runtime.Instance,
     name: []const u8,
-    /// The root's tree node and its Browser's tables, found on the walk's
-    /// first step: a list whose kept items answer the read never walks, and
-    /// pays for neither (lane gebn1, GitHub #595: two NodeBase lookups and a
-    /// scope read on every `.length` and `[i]` of a counted list).
-    found: ?Found = null,
-
-    const Found = struct { root: *dom.NodeBase, scope: *runtime.BrowserScope };
+    /// The root's tree node and its Browser's tables, filled on the walk's
+    /// first step (`prepare`): a list whose kept items answer the read never
+    /// walks, and pays for neither (lane gebn1, GitHub #595: two NodeBase
+    /// lookups and a scope read on every `.length` and `[i]` of a counted
+    /// list). The per-node loop reads them from here, as it did when they
+    /// were filled up front.
+    root: *dom.NodeBase = undefined,
+    scope: *runtime.BrowserScope = undefined,
+    prepared: bool = false,
 
     fn init(root: *runtime.Instance, name: []const u8) NameWalk {
         return .{ .root_instance = root, .name = name };
     }
 
-    fn ensure(self: *@This()) ?Found {
-        if (self.found) |found| return found;
-        const base = dom.instance_bridge.getNodeBase(@ptrCast(self.root_instance)) orelse return null;
-        self.found = .{ .root = base, .scope = runtime.BrowserScope.ofInstance(self.root_instance) };
-        return self.found;
+    fn prepare(self: *@This()) bool {
+        if (self.prepared) return true;
+        self.root = dom.instance_bridge.getNodeBase(@ptrCast(self.root_instance)) orelse return false;
+        self.scope = runtime.BrowserScope.ofInstance(self.root_instance);
+        self.prepared = true;
+        return true;
     }
 
     pub fn first(self: *@This()) ?*runtime.Instance {
-        const found = self.ensure() orelse return null;
-        return self.seek(found, found.root.firstChild());
+        if (!self.prepare()) return null;
+        return self.seek(self.root.firstChild());
     }
     pub fn next(self: *@This(), node: *runtime.Instance) ?*runtime.Instance {
-        const found = self.ensure() orelse return null;
+        if (!self.prepare()) return null;
         const base = dom.instance_bridge.getNodeBase(@ptrCast(node)) orelse return null;
-        return self.seek(found, following(found.root, base));
+        return self.seek(self.following(base));
     }
-    fn seek(self: *@This(), found: Found, start: ?*dom.NodeBase) ?*runtime.Instance {
+    fn seek(self: *@This(), start: ?*dom.NodeBase) ?*runtime.Instance {
         var current = start;
-        while (current) |node| : (current = following(found.root, node)) {
-            if (self.matches(found, node)) |element| return element;
+        while (current) |node| : (current = self.following(node)) {
+            if (self.matches(node)) |element| return element;
         }
         return null;
     }
-    /// The node after `node` in tree order among `root`'s descendants.
-    fn following(root: *dom.NodeBase, node: *dom.NodeBase) ?*dom.NodeBase {
+    /// The node after `node` in tree order among the root's descendants.
+    fn following(self: *@This(), node: *dom.NodeBase) ?*dom.NodeBase {
         if (node.firstChild()) |child| return child;
         var current = node;
-        while (current != root) {
+        while (current != self.root) {
             if (current.next_sibling) |sibling| return sibling;
             current = current.parent_node orelse return null;
         }
         return null;
     }
-    fn matches(self: *@This(), found: Found, node: *dom.NodeBase) ?*runtime.Instance {
+    fn matches(self: *@This(), node: *dom.NodeBase) ?*runtime.Instance {
         if (node.node_type != dom.NodeBase.ELEMENT_NODE) return null;
         const element = node.registeredInstance() orelse return null;
-        const data = dom.element_data.ofIn(element, found.scope) orelse return null;
+        const data = dom.element_data.ofIn(element, self.scope) orelse return null;
         if (!data.name.isHtml()) return null;
         const value = data.findValue(null, "name") orelse return null;
         return if (std.mem.eql(u8, value, self.name)) element else null;
