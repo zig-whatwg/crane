@@ -73,6 +73,11 @@ pub const RequestClient = struct {
     /// "determine the same-site mode" step 4 reads. False for a global that
     /// keeps no key.
     has_cross_site_ancestor: bool = false,
+    /// The settings object's global is a Window dispatching a trusted
+    /// user-input event (dom.user_activation_state; GitHub #560): its
+    /// requests take the urgent connection class (`InternalRequest.
+    /// urgent_start`). False for any other global.
+    handling_user_input: bool = false,
     /// Where the settings object's global hears of CSP violations its
     /// requests cause (CSP §5.5). BORROWED: the request keeps it while its
     /// client is there. Null for a global that reports none.
@@ -144,6 +149,10 @@ pub fn populateRequestFromClient(request: *InternalRequest, client: RequestClien
     // Content's answer is - a redirect or a clone must not ask a later
     // document.
     request.client_has_cross_site_ancestor = client.has_cross_site_ancestor;
+    // Not a step either (GitHub #560, [ruling net10-3]): a client handling
+    // user input makes the request urgent - by value, as the two above, so
+    // a redirect or a clone keeps what the client was doing when it asked.
+    if (client.handling_user_input) request.urgent_start = true;
 
     // Not a step: whether the client may load local files (scheme fetch
     // "file", file_fetch.zig) - a client whose document is a file: one. The

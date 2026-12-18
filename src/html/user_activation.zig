@@ -132,6 +132,39 @@ pub fn hasTransientActivation(window: *Instance) bool {
     return isTransient(state.get(window), state.currentTime(window));
 }
 
+/// A Window handling user input (GitHub #560, [ruling net10-3]): from
+/// `beginHandlingUserInput` to `end`, around the dispatch of a trusted
+/// user-input event and its default action (src/html/user_input.zig), its
+/// requests take the urgent connection class (dom.global_settings.
+/// requestClient -> fetch's InternalRequest.urgent_start). The listeners'
+/// microtasks run inside the dispatch and so inside the span; a timer, a
+/// later task, never does. Gecko's AutoHandlingUserInputStatePusher
+/// (dom/base/UserActivation.cpp, FIREFOX_161_0_1_RELEASE): the input event
+/// depth its FetchDriver, XMLHttpRequestMainThread and HTMLImageElement read
+/// through IsHandlingUserInput to mark a channel UrgentStart.
+pub const HandlingUserInput = struct {
+    /// The Window raised, while it is the object it was: a listener may
+    /// end it (navigate its document, close its tab) before the dispatch
+    /// returns.
+    window: ?dom.same_object.Link = null,
+
+    /// The span ends: the Window's depth goes back down.
+    pub fn end(self: HandlingUserInput) void {
+        const link = self.window orelse return;
+        if (!link.isLive()) return;
+        state.lowerInputDepth(link.instance);
+    }
+};
+
+/// `document`'s Window begins handling a trusted user-input event dispatched
+/// in it. Nothing - an empty span - for no document, or one with no Window.
+pub fn beginHandlingUserInput(document: ?*Instance) HandlingUserInput {
+    const d = document orelse return .{};
+    const window = (interfaces.Document.get_defaultView(d) catch null) orelse return .{};
+    state.raiseInputDepth(window);
+    return .{ .window = dom.same_object.Link.to(window) };
+}
+
 /// The Window of `realm`: the active window of the browsing context whose
 /// window lives in it. Null for a realm whose global object is not a Window
 /// - a worker's, a worklet's, a ShadowRealm's - asked of the realm itself
