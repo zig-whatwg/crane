@@ -182,7 +182,8 @@ pub const NotRestoredReasons = struct {
     fn walkTo(self: *NotRestoredReasons, remaining: *u32) ?*NotRestoredReasons {
         if (remaining.* == 0) return self;
         remaining.* -= 1;
-        for (self.children orelse &.{}) |*child| {
+        const children = self.children orelse return null;
+        for (children) |*child| {
             if (child.walkTo(remaining)) |found| return found;
         }
         return null;
