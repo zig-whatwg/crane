@@ -2020,9 +2020,12 @@ pub const Batch = struct {
     }
 
     /// Whether the batch selected the test `name`: no filter, or a pattern
-    /// of it matches the whole name (tools/test_launcher/filter.zig).
+    /// of it matches the whole name (tools/test_launcher/filter.zig). The
+    /// launcher joins its patterns with ", ", which a test's name may hold
+    /// (a filter that is one whole name), so the whole text is tried too.
     pub fn selects(b: Batch, name: []const u8) bool {
         const f = b.filter orelse return true;
+        if (launcher_filter.glob(f, name)) return true;
         var it = mem.splitSequence(u8, f, ", ");
         while (it.next()) |p| if (launcher_filter.glob(p, name)) return true;
         return false;
@@ -11411,7 +11414,7 @@ test "the red: test-only and docs-only branches need none; a merge base without 
     try testing.expect(reportHas(&d, "NOTE red: not required", ""));
     // A policy line without its why is refused where it is read.
     const bad = try check(ar, g.git(), redOpts(), no_red, held_text, .{ .red = "src/**\n" });
-    try testing.expect(reportHas(&bad, "REFUSED red: tools/merge_gate_red_paths.txt:1 at the merge base", "a pattern"));
+    try testing.expect(reportHas(&bad, "REFUSED red: tools/merge_gate_red_paths.txt:1 at the merge base", "not <path pattern> TAB why"));
 }
 
 test "the red: main's red-waived ruling stands for the tree it was ruled for, and names why" {
