@@ -777,6 +777,7 @@ fn imageMapOf(image: *Instance) ?*Instance {
     const name = value[hash + 1 ..];
     if (name.len == 0) return null;
     const root = rootOf(image);
+    if (root.stateAs(interfaces.Document.State) != null) dom.tree_ordered_map.noteImageMapWalk(root);
     var current: ?*Instance = root;
     while (current) |node| : (current = form_associated.nextInTree(node, root, false)) {
         if (node.stateAs(interfaces.HTMLMapElement.State) == null) continue;
@@ -804,6 +805,7 @@ fn isImageMapAreaFocusable(area: *Instance) bool {
     if (tabindex) |value| if (value < 0) return false;
     if (tabindex == null and !form_associated.hasAttribute(area, "href")) return false;
     const root = rootOf(area);
+    if (root.stateAs(interfaces.Document.State) != null) dom.tree_ordered_map.noteImageMapWalk(root);
     var current: ?*Instance = root;
     while (current) |image| : (current = form_associated.nextInTree(image, root, false)) {
         if (image.stateAs(interfaces.HTMLImageElement.State) == null) continue;

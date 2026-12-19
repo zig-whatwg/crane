@@ -60,6 +60,7 @@
 //!
 //! lint-impls: hook for Document, ShadowRoot
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const tombstones = @import("infra").tombstones;
 const runtime = @import("runtime");
@@ -68,6 +69,7 @@ const element_data = @import("element_data.zig");
 const instance_bridge = @import("instance_bridge.zig");
 const live_collections = @import("live_collections.zig");
 const query_index = @import("query_index.zig");
+const image_maps = @import("image_maps.zig");
 const Hook = @import("hook.zig").Hook;
 const engine = @import("engine");
 
@@ -1140,6 +1142,8 @@ pub const QueryCaches = struct {
     /// The query index at the tree version it was built at (dom.query_index;
     /// lane qperf1): read only at that version.
     index: query_index.Slot = .{},
+    /// The image maps (dom.image_maps; GitHub #624).
+    image_maps: image_maps.Slot = .{},
 
     fn deinit(self: *QueryCaches, allocator: std.mem.Allocator) void {
         var keys = self.lists.keyIterator();
@@ -1147,6 +1151,7 @@ pub const QueryCaches = struct {
         self.lists.deinit(allocator);
         self.selectors.deinit();
         self.index.deinit();
+        self.image_maps.deinit();
     }
 };
 
@@ -1244,6 +1249,21 @@ pub fn queryIndex(document: *runtime.Instance) ?*query_index.Index {
     const caches = queryCaches(document) orelse return null;
     const maps = documentMaps(document) orelse return null;
     return caches.index.current(maps.allocator, runtime.BrowserScope.ofInstance(document), version);
+}
+
+/// A walk of `document`'s tree for an image-map question (Debug counts:
+/// dom.image_maps).
+pub fn noteImageMapWalk(document: *runtime.Instance) void {
+    if (builtin.mode != .debug) return;
+    const caches = queryCaches(document) orelse return;
+    caches.image_maps.noteWalk();
+}
+
+/// `document`'s image-map counts (Debug; tests).
+pub fn imageMapCounts(document: *runtime.Instance) image_maps.Counts {
+    const maps = documentMaps(document) orelse return .{};
+    const caches = maps.query_caches orelse return .{};
+    return caches.image_maps.countsNow();
 }
 
 /// Whether `document`'s query index holds a list now, at any version

@@ -18,6 +18,7 @@ const style = @import("style/engine.zig");
 const Instance = runtime.Instance;
 const Allocator = std.mem.Allocator;
 const NodeBase = @import("node_base.zig").NodeBase;
+const tree_maps = @import("tree_ordered_map.zig");
 const spaces = " \t\n\r\x0c";
 const unicode_case = @import("infra").unicode_case;
 
@@ -332,6 +333,8 @@ pub fn imageForArea(node: *Instance) ?*Instance {
     const wanted = map orelse return null;
     var root = base;
     while (root.parent_node) |p| root = p;
+    const document_root: ?*Instance = if (instance(root)) |r| (if (r.stateAs(interfaces.Document.State) != null) r else null) else null;
+    if (document_root) |d| tree_maps.noteImageMapWalk(d);
     at = root;
     while (at) |current| : (at = nextInTree(current, root)) {
         const image = instance(current) orelse continue;
@@ -340,6 +343,7 @@ pub fn imageForArea(node: *Instance) ?*Instance {
         const hash = std.mem.indexOfScalar(u8, usemap, '#') orelse continue;
         const name = usemap[hash + 1 ..];
         if (name.len == 0) continue;
+        if (document_root) |d| tree_maps.noteImageMapWalk(d);
         var possible: ?*NodeBase = root;
         while (possible) |entry| : (possible = nextInTree(entry, root)) {
             const candidate = instance(entry) orelse continue;
