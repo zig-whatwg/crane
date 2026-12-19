@@ -94,8 +94,8 @@ pub fn querySelector(scope: *runtime.Instance, selectors: []const u8) Error!?*ru
     matcher.nth_cache = &nth_cache;
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
     matcher.attribute_operands = &operands;
-    const has_scope = QueryHas.begin(&matcher, scope.ctx.getAllocator(), selectors, list);
-    defer has_scope.end();
+    QueryHas.begin(&matcher, scope.ctx.getAllocator(), list);
+    defer QueryHas.end(&matcher);
     const fast = FastPath.of(list);
     var first: ?*NodeBase = null;
     const Sink = struct {
@@ -127,8 +127,8 @@ pub fn querySelectorAll(allocator: std.mem.Allocator, scope: *runtime.Instance, 
     matcher.nth_cache = &nth_cache;
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(scope) };
     matcher.attribute_operands = &operands;
-    const has_scope = QueryHas.begin(&matcher, allocator, selectors, list);
-    defer has_scope.end();
+    QueryHas.begin(&matcher, allocator, list);
+    defer QueryHas.end(&matcher);
     const fast = FastPath.of(list);
     const Sink = struct {
         list: *std.ArrayList(*NodeBase),
@@ -175,8 +175,8 @@ pub fn closest(element: *runtime.Instance, selectors: []const u8) Error!?*runtim
     const list = parsed.list();
     var operands: AttributeOperands = .{ .scope = runtime.BrowserScope.ofInstance(element) };
     matcher.attribute_operands = &operands;
-    const has_scope = QueryHas.begin(&matcher, element.ctx.getAllocator(), selectors, list);
-    defer has_scope.end();
+    QueryHas.begin(&matcher, element.ctx.getAllocator(), list);
+    defer QueryHas.end(&matcher);
     // Steps 3-4: "this's inclusive ancestors that are elements, in reverse
     // tree order".
     var current: ?*NodeBase = node;
@@ -229,32 +229,32 @@ const Selectors = struct {
 /// that is evaluated on other elements than the candidates (`asksOthers`):
 /// `.section:has(.flag) .title` asks the same section for every title. A
 /// candidate's own :has() is asked once per candidate, so a list with only
-/// those, or with none, makes no cache - and one with no `(` at all is not
-/// even looked at: a :has() is a function token, escaped or not. The cache
-/// is allocated when the list needs one, not kept on the query's stack: a
-/// HasCache in every query's frame would cost every query its 600 bytes'
-/// initialization ([ruling has1-3], this reading accepted).
+/// those, or with none, makes no cache. The list's parsed selectors decide
+/// it, not its text: a search of the text for `(` (std.mem.indexOfScalar)
+/// cost closest('article.card') 63 instructions a call, more than reading
+/// its two simple selectors (tests/perf's query.closest-hit rows read 1.031;
+/// branch stacks on linux-1). The cache is allocated when the list needs
+/// one, not kept on the query's stack: a HasCache in every query's frame
+/// would cost every query its 600 bytes' initialization ([ruling has1-3],
+/// this reading accepted).
 const QueryHas = struct {
-    cache: ?*HasCache = null,
-    allocator: std.mem.Allocator = undefined,
-    document: ?*runtime.Instance = null,
-
-    fn begin(matcher: *Matcher, allocator: std.mem.Allocator, text: []const u8, list: *const SelectorList) QueryHas {
-        if (std.mem.indexOfScalar(u8, text, '(') == null) return .{};
-        if (!asksOthers(list, true)) return .{};
+    /// Give `matcher` a cache for the query when its list needs one
+    /// (`asksOthers`); `end` ends it.
+    fn begin(matcher: *Matcher, allocator: std.mem.Allocator, list: *const SelectorList) void {
+        if (!asksOthers(list, true)) return;
         // No memory: the query walks every argument, as before.
-        const cache = allocator.create(HasCache) catch return .{};
+        const cache = allocator.create(HasCache) catch return;
         cache.* = .{};
         cache.open(allocator);
         matcher.has_cache = cache;
-        return .{ .cache = cache, .allocator = allocator, .document = matcher.document };
     }
 
-    fn end(self: QueryHas) void {
-        const cache = self.cache orelse return;
-        if (debug_checks) tally(self.document, cache);
+    fn end(matcher: *const Matcher) void {
+        const cache = matcher.has_cache orelse return;
+        if (debug_checks) tally(matcher.document, cache);
+        const allocator = cache.allocator orelse return;
         cache.close();
-        self.allocator.destroy(cache);
+        allocator.destroy(cache);
     }
 
     /// Debug builds: the query's walks and kept answers, added to its
