@@ -14,6 +14,12 @@ HTML "same origin" step 1 ("the same opaque origin") holds for each such pair. F
 - **#628**: Crane gave a sandboxed frame's about:blank popup the frame's own OriginRecord, so `w.document` worked. "The document open steps" step 4, in `Document.zig` `sameOriginForOpen`, then compared the two documents' serializations. Both were "null", so `w.document.write()` threw SecurityError. A data: page writing into its about:blank iframe failed the same way. Chrome 159, Firefox 161 and Safari 27.3 allow both writes, and each engine compares opaque origins by identity at that step: Blink `SecurityOrigin::IsSameOriginWith`, WebKit `isSameOriginAs`, Gecko `BasePrincipal::FastEquals`.
 - **#627**: the Window's top-level site was a serialization, so an opaque top-level origin had no network partition key. Every sandboxed or data: page then shared the null connection pool with every other one, and none of them used the HTTP cache.
 
+The WPT file that found both, fetch/connection-pool/network-partition-key.html, stays at 7 of 9 after the fix. Its two failing subtests are test bugs:
+- web-platform-tests/wpt#66946: `nocheck_partition` is never honoured, so "CSP sandbox" checks the popups' root-document requests, which share a key under the spec.
+- web-platform-tests/wpt#66947: "about:blank from opaque origin iframe" fails on the iframes' own requests, which share a key, not on the popups' requests.
+
+With the handler logging each request's connection, Chrome, Firefox and Safari each fail at the step these issues name.
+
 **Fix**:
 1. For "same origin", test the two records first: one record is one origin. Then call `origin_record.sameOrigin` with each record beside its serialization. That covers two records that carry one opaque nonce, and a pair of tuple origins.
 2. For a key, write the opaque origin's identity into it: `request_client.writeOpaqueTopLevelSite` writes "null " followed by the 32-hex nonce. No tuple site has that form. Anything persisted under such a key outlives its origin, so keep it in memory only (the HTTP cache's `persistenceFor`).
