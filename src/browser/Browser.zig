@@ -222,6 +222,21 @@ pub const BrowserConfig = struct {
     /// worker's), never the process (GH #418). Null, the default: the
     /// engine's own ceiling, which it sizes from the machine's memory.
     js_memory_limit: ?usize = null,
+    /// Whether the Browser's realms expose the testing APIs - the TestUtils
+    /// Standard's TestUtils namespace, TestUtils.gc() (GitHub #601). Off by
+    /// default: the Standard's section 3 lets them be enabled only "in
+    /// testing configurations ... when a specific non-default preference is
+    /// set", and a page that can force a full collection at will reaches
+    /// collection-timing bugs from the web. A launch option, never a build:
+    /// WPT runs the release build exactly and turns it on, as Gecko's WPT
+    /// profile sets dom.testing.testutils.enabled (StaticPrefList.yaml,
+    /// default false) and Chromium's WPT runs pass --js-flags=--expose-gc
+    /// (V8's expose_gc, default false) to the shipped binary. crane's
+    /// --enable-test-utils and the C API's enable_test_utils set it. Every
+    /// realm of the Browser follows it (its scope's `test_utils`), its
+    /// workers' included; a Browser made with a Profile must ask for the
+    /// Profile's setting (error.ProfileTestUtilsDiffers).
+    enable_test_utils: bool = false,
 
     pub const HttpCacheConfig = @import("fetch").network.NetworkContext.HttpCacheConfig;
 

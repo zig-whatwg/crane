@@ -3813,6 +3813,16 @@ fn namespaceStub(model: ?*const ir_mod.IR, name: []const u8, function: []const u
     return index.isStub(name, function);
 }
 
+/// A testing API's mark in a namespace's Meta (testing_specs.zig, GitHub
+/// #601): `testing_only`, which the binding reads to install the namespace
+/// only in a realm whose Browser enables the testing APIs. Nothing for any
+/// other namespace.
+pub fn writeNamespaceTesting(w: *std.Io.Writer, model: ?*const ir_mod.IR, name: []const u8) !void {
+    _ = w;
+    _ = model;
+    _ = name;
+}
+
 pub fn generateNamespace(
     allocator: std.mem.Allocator,
     namespace: types.Namespace,

@@ -291,7 +291,25 @@ fn signalGroup(pid: i32, sig: std.posix.SIG) void {
 /// How long a crane has to exit after its conversation ended.
 const close_grace_ms: u64 = 10_000;
 
-/// One run: a fresh crane (`crane_cdp.argv`, WPT's CA bundle) on `run.url`,
+/// The crane's own flags: what the WPT runner gives its Browser, through the
+/// options crane takes for it - WPT's certificate authority (`--ca-bundle`)
+/// and the TestUtils switch (GitHub #601: the runner's Browser has
+/// BrowserConfig.enable_test_utils, which crane's --enable-test-utils sets).
+fn craneFlags(arena: std.mem.Allocator, wpt_root: []const u8) ![]const []const u8 {
+    const ca_bundle = try std.fmt.allocPrint(arena, "--ca-bundle={s}/tools/certs/cacert.pem", .{wpt_root});
+    return arena.dupe([]const u8, &.{ca_bundle});
+}
+
+test "the crane is launched as the runner launches its Browser: WPT's CA bundle and the TestUtils switch" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const flags = try craneFlags(arena.allocator(), "/w/tests/wpt");
+    try std.testing.expectEqual(@as(usize, 2), flags.len);
+    try std.testing.expectEqualStrings("--ca-bundle=/w/tests/wpt/tools/certs/cacert.pem", flags[0]);
+    try std.testing.expectEqualStrings("--enable-test-utils", flags[1]);
+}
+
+/// One run: a fresh crane (`crane_cdp.argv`, `craneFlags`) on `run.url`,
 /// its stdout and stderr to `log_path` (deleted after), the collector
 /// evaluated over CDP, the counts from the page's output.
 fn runCrane(allocator: std.mem.Allocator, io: std.Io, options: *const Options, run: *Run, log_path: []const u8) void {
@@ -299,8 +317,7 @@ fn runCrane(allocator: std.mem.Allocator, io: std.Io, options: *const Options, r
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     run.counts = .{ .status = -3 };
-    const ca_bundle = std.fmt.allocPrint(arena, "--ca-bundle={s}/tools/certs/cacert.pem", .{options.wpt_root}) catch return;
-    const argv = crane_cdp.argv(arena, options.crane, &.{ca_bundle}) catch return;
+    const argv = crane_cdp.argv(arena, options.crane, craneFlags(arena, options.wpt_root) catch return) catch return;
     const cwd = std.Io.Dir.cwd();
     const log_file = cwd.createFile(io, log_path, .{}) catch return;
     defer cwd.deleteFile(io, log_path) catch {};

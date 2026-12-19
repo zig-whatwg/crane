@@ -60,6 +60,12 @@ pub const Profile = struct {
         /// platform locks it, error.ProfileInUse when another holds it).
         /// Null: in memory. Copied.
         profile_dir: ?[]const u8 = null,
+        /// Whether the realms the Profile hosts - its shared and service
+        /// workers, which serve every Browser of it - expose the testing
+        /// APIs (BrowserConfig.enable_test_utils, GitHub #601). Its Browsers
+        /// ask for the same, or Browser.init refuses them
+        /// (error.ProfileTestUtilsDiffers), as with `profile_dir`.
+        enable_test_utils: bool = false,
     };
 
     /// A Profile held by its maker: `release` it when done; each Browser

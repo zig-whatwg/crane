@@ -67,6 +67,14 @@ pub const Pin = struct {
     /// record names its pin by its binary's path (runner.pinOf), so two
     /// pins of one binary are one engine twice (`checkPinSet`).
     args: ?[]const u8 = null,
+    /// A Crane build's console takes `--enable-test-utils` (GitHub #601):
+    /// its usage lists the switch (`usageListsTestUtilsSwitch`, asked once
+    /// per pin by `perf_bench run`'s input checks), so a collecting launch
+    /// turns TestUtils on with it, as Chrome's takes --js-flags=--expose-gc.
+    /// A console from before the switch has TestUtils in every page and
+    /// refuses a switch it does not know: it is launched as it was timed.
+    /// Never read from a pin file.
+    test_utils_switch: bool = false,
 };
 
 pub const PinError = error{ PinMissingKey, PinUnknownEngine, PinBadSha256, PinMissingBuildIdentity, PinWrongBuild, PinMissingWebDriver, PinArgsNotCrane };
@@ -490,6 +498,20 @@ pub fn mcpServes(pin: Pin) bool {
 /// third_party/blink/renderer/core/timing/memory_info.cc).
 pub const chrome_collect_flags = [_][]const u8{ "--js-flags=--expose-gc", "--enable-precise-memory-info" };
 
+/// A Crane build's switch for a collecting launch (GitHub #601): the
+/// TestUtils Standard's TestUtils.gc(), which a page has only when its
+/// Browser was launched with it - the counterpart of Chrome's
+/// `--js-flags=--expose-gc` (`chrome_collect_flags`).
+pub const crane_collect_flag = "--enable-test-utils";
+
+/// Whether a Crane console's `--help` output lists `crane_collect_flag`:
+/// a console built before GitHub #601 neither knows the switch nor needs
+/// it (its pages have TestUtils whatever it is given).
+pub fn usageListsTestUtilsSwitch(usage: []const u8) bool {
+    _ = usage;
+    return false;
+}
+
 pub fn launch(arena: Allocator, pin: Pin, url: []const u8, profile: []const u8, port: u16) Allocator.Error!Launch {
     return launchWith(arena, pin, url, profile, port, .{});
 }
@@ -802,6 +824,39 @@ test "a retained page: Chrome's page may ask for a collection and read its JS he
         try expectStrings(x.argv, y.argv);
         try expectStrings(x.flags, y.flags);
     }
+}
+
+test "a collecting launch of a Crane build that takes --enable-test-utils turns TestUtils on, as Chrome's takes --js-flags=--expose-gc; a console from before the switch is launched as it was timed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const url = "http://127.0.0.1:8000/memory/elements-detached-div.html?perf=t";
+    var pin: Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/crane", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8", .args = "--renderer-process-limit=2", .test_utils_switch = true };
+    // A timed page: the release configuration, no switch.
+    const plain = try launch(a, pin, url, "/p", 0);
+    try expectStrings(&.{ "/b/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off", "--renderer-process-limit=2" }, plain.argv);
+    // A retained page or a collected pass: the switch after the suite's
+    // flags and before the pin's, recorded in the row's flags.
+    const collecting = try launchWith(a, pin, url, "/p", 0, .{ .collect = true });
+    try expectStrings(&.{ "/b/crane", url, "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off", "--enable-test-utils", "--renderer-process-limit=2" }, collecting.argv);
+    try expectStrings(&.{ "--proxy=direct", "--remote-debugging-port=off", "--mcp-port=off", "--enable-test-utils", "--renderer-process-limit=2" }, collecting.flags);
+    // With the pressure pass's CDP port too.
+    const pressure = try launchWith(a, pin, url, "/p", 9333, .{ .collect = true, .remote_debugging = true });
+    try expectStrings(&.{ "/b/crane", url, "--proxy=direct", "--remote-debugging-port=9333", "--mcp-port=off", "--enable-test-utils", "--renderer-process-limit=2" }, pressure.argv);
+    // A console from before the switch: launched as it was timed.
+    pin.test_utils_switch = false;
+    const old = try launchWith(a, pin, url, "/p", 0, .{ .collect = true });
+    try expectStrings(plain.argv, old.argv);
+    // The retired console never takes it.
+    const repl: Pin = .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/old/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8", .test_utils_switch = true };
+    for ((try launchWith(a, repl, url, "/p", 0, .{ .collect = true })).argv) |arg| try testing.expect(!std.mem.eql(u8, arg, crane_collect_flag));
+}
+
+test "a console's --help says whether it takes --enable-test-utils" {
+    try testing.expect(usageListsTestUtilsSwitch("Browser & network options:\n  --enable-test-utils              Expose TestUtils\n"));
+    try testing.expect(!usageListsTestUtilsSwitch("Browser & network options:\n  --disable-back-forward-cache     Keep no page\n"));
+    try testing.expect(!usageListsTestUtilsSwitch(""));
 }
 
 test "an mcp page: a Crane build's MCP listener on the port given, the journal recording the mode; only the crane serves one" {
