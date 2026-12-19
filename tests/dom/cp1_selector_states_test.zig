@@ -139,7 +139,7 @@ fn focusReads() !void {
     var ast = try dom.selector_matching.parse(a, ":focus-visible");
     defer ast.deinit();
     var reads: dom.selector_matching.StateReads = .{};
-    var matcher = dom.selector_matching.StyleMatcher.init(target, &reads).?;
+    var matcher = dom.selector_matching.StyleMatcher.init(target, &reads, null).?;
     // Preservation pin: the universal UA rule must not make every element
     // volatile. A later focus change is already in the style cache key.
     try std.testing.expect(!matcher.matches(target, &ast.selectors[0], null));
@@ -155,7 +155,7 @@ fn focusReads() !void {
     reads = .{};
     var has = try dom.selector_matching.parse(a, ":has(:focus-visible)");
     defer has.deinit();
-    var ancestor_matcher = dom.selector_matching.StyleMatcher.init(parent, &reads).?;
+    var ancestor_matcher = dom.selector_matching.StyleMatcher.init(parent, &reads, null).?;
     try std.testing.expect(ancestor_matcher.matches(parent, &has.selectors[0], null));
     try std.testing.expect(!reads.@"volatile");
 }

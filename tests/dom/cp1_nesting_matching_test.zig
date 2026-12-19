@@ -92,7 +92,7 @@ fn matchDeepest(counting: *BudgetAllocator, source: []const u8, depth: usize, el
     }
     const complex = &deepest.matchingSelectors().?.selectors[0];
     var reads: dom.selector_matching.StateReads = .{};
-    var matcher = dom.selector_matching.StyleMatcher.init(element, &reads) orelse return error.MissingMatcher;
+    var matcher = dom.selector_matching.StyleMatcher.init(element, &reads, null) orelse return error.MissingMatcher;
     try std.testing.expect(matcher.matches(element, complex, null));
 }
 
