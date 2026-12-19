@@ -49,8 +49,9 @@ const Allocator = std.mem.Allocator;
 
 pub const Error = Allocator.Error || error{Whole};
 
-/// Lay out again what `doc`'s reports reach.
-pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platform.LayoutSource, document: LayoutNode) Error!void {
+/// Lay out again what `doc`'s reports reach; `rechecks` counts how the
+/// reported styles were checked.
+pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platform.LayoutSource, document: LayoutNode, rechecks: *root_mod.Rechecks) Error!void {
     const scratch = doc.scratch.allocator();
     const reader: source_mod.Reader = .{ .source = src, .scratch = scratch };
     // The viewport and the mode are the document part of the revision,
@@ -64,6 +65,7 @@ pub fn relayout(doc: *root_mod.DocumentLayout, allocator: Allocator, src: platfo
         .builder = .{ .allocator = allocator, .reader = reader, .tree = &doc.tree, .quirks = doc.frame.quirks },
         .ctx = .{ .tree = &doc.tree, .reader = reader, .allocator = allocator, .scratch = &doc.contexts, .viewport = doc.frame.viewport, .quirks = doc.frame.quirks },
         .document = document,
+        .rechecks = rechecks,
     };
     // The reports, in order; reading a style again may report more (a
     // resolution whose values its children inherit moved: `.inherited`),
@@ -98,6 +100,8 @@ const Pass = struct {
     /// For each report there was when the pass began: whether it is an
     /// insertion or removal read one child at a time (`planChildChanges`).
     alone: []const bool = &.{},
+    /// The Browser's count of how reported styles were checked.
+    rechecks: *root_mod.Rechecks,
 
     fn process(self: *Pass, report: root_mod.Report, index: usize) Error!void {
         switch (report.reason) {
@@ -553,6 +557,7 @@ const Pass = struct {
         const index = tree.of(node) orelse return self.unboxedChanged(node, .style);
         const box = tree.get(index);
         if (box.node_kind == .text) return;
+        self.rechecks.full += 1;
         var value: LayoutStyle = undefined;
         // No style now: out of the flat tree, or under display: none.
         if (!self.reader.style(node, &value)) return self.regenerate(index);
