@@ -170,6 +170,10 @@ pub const Compiled = struct {
     /// Debug builds: the values handed to std.json.Stringify (`delegate`).
     handoffs: if (builtin.mode == .debug) usize else void = if (builtin.mode == .debug) 0 else {},
 
+    pub fn deinit(self: *Compiled) void {
+        self.out.deinit(self.allocator);
+    }
+
     pub fn bytes(self: *Compiled, text: []const u8) Allocator.Error!void {
         try self.out.appendSlice(self.allocator, text);
     }
@@ -649,4 +653,62 @@ test "a getFullAXTree answer is written with no value handed to std.json.Stringi
     try std.testing.expectEqualStrings(reference, c.out.items);
     if (c.handoffs != 0) std.debug.print("a getFullAXTree answer: {d} value(s) handed to std.json.Stringify\n", .{c.handoffs});
     try std.testing.expectEqual(@as(usize, 0), c.handoffs);
+}
+
+test "a non-finite number is null, as Chrome's CDP encoder writes it (crdtp HandleDouble): NaN and both infinities, of every float width, in a field, an array, a tuple, a tagged union and a std.json.Value" {
+    // GitHub #629: std.json.Stringify writes an infinity bare (`inf`, not
+    // JSON) and a NaN as the string "nan".
+    const allocator = std.testing.allocator;
+    const nan = std.math.nan(f64);
+    const inf = std.math.inf(f64);
+    const Choice = union(enum) { number: f64, none };
+    const Fields = struct {
+        a: f64,
+        b: ?f64,
+        c: f32,
+        d: f16,
+        e: []const f64,
+        f: json.Value,
+        g: struct { f64, u8 },
+        h: Choice,
+        i: Choice,
+        name: []const u8,
+    };
+    const array = [_]f64{ -inf, 1.5, nan };
+    var c: Compiled = .{ .allocator = allocator };
+    defer c.deinit();
+    try c.write(Fields{
+        .a = nan,
+        .b = -inf,
+        .c = std.math.inf(f32),
+        .d = -std.math.nan(f16),
+        .e = &array,
+        .f = .{ .float = inf },
+        .g = .{ -nan, 7 },
+        .h = .{ .number = inf },
+        .i = .none,
+        .name = "nan",
+    });
+    try std.testing.expectEqualStrings(
+        "{\"a\":null,\"b\":null,\"c\":null,\"d\":null,\"e\":[null,1.5,null],\"f\":null,\"g\":[null,7],\"h\":{\"number\":null},\"i\":{\"none\":{}},\"name\":\"nan\"}",
+        c.out.items,
+    );
+}
+
+test "encodeResult, encodeEvent and encodeParams write a non-finite number as null, beside the same answer's other bytes as std.json.Stringify writes them" {
+    const allocator = std.testing.allocator;
+    const result = .{ .value = std.math.inf(f64), .text = "nan", .low = -std.math.inf(f64), .none = std.math.nan(f64), .one = @as(f64, 1) };
+    const answer = try encodeResult(allocator, 9, result, "S");
+    defer allocator.free(answer);
+    try std.testing.expectEqualStrings("{\"id\":9,\"result\":{\"value\":null,\"text\":\"nan\",\"low\":null,\"none\":null,\"one\":1},\"sessionId\":\"S\"}", answer);
+    const Ev = struct {
+        pub const method = "Animation.animationUpdated";
+        pub const Params = struct { currentTime: f64, playbackRate: ?f64 = null, name: []const u8 };
+    };
+    const event = try encodeEvent(allocator, Ev, .{ .currentTime = std.math.nan(f64), .playbackRate = -std.math.inf(f64), .name = "inf" }, "S");
+    defer allocator.free(event);
+    try std.testing.expectEqualStrings("{\"method\":\"Animation.animationUpdated\",\"params\":{\"currentTime\":null,\"playbackRate\":null,\"name\":\"inf\"},\"sessionId\":\"S\"}", event);
+    const params = try encodeParams(allocator, Ev, .{ .currentTime = std.math.inf(f64), .name = "x" });
+    defer allocator.free(params);
+    try std.testing.expectEqualStrings("{\"currentTime\":null,\"name\":\"x\"}", params);
 }
