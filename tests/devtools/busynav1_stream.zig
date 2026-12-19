@@ -82,9 +82,10 @@ const probe_gap_ms: u64 = 20;
 /// window: at background QoS one rendering update of /feed.html outlasted
 /// the 30 s between two counts (GH #631). So the wait reads the Browser's
 /// thread as a host call does (BrowserHost.TestWorkWatch, GH #616): the page
-/// is still working while its count grows or the thread is runnable or
-/// using CPU, and it fails as stopped once it has done neither for
-/// `watch_give_up.quiet_ms` (error.PageStoppedWorking), or as too slow once
+/// is still working while its count grows or the thread works, and it fails
+/// as stopped once, over the last `watch_give_up.quiet_ms`, the count was
+/// still and the thread used at most 1% CPU and was runnable in at most 1
+/// look in 10 (error.PageStoppedWorking), or as too slow once
 /// `watch_give_up.limit_ms` have passed in all (error.PageTooSlow), before
 /// the launcher's per-test limit ends the test unnamed. The read of the
 /// count is this wait's own work on the thread, so the time it takes is
@@ -120,8 +121,8 @@ pub fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.
             .working, .quiet => {},
             .stopped => {
                 var line: [160]u8 = undefined;
-                appendNote(std.fmt.bufPrint(&line, "progress-wait note: outcome=stopped waited_ms={d} quiet_ms={d} work={d}\n", .{ watch.waitedMs(), watch.quietMs(), work }) catch "");
-                std.debug.print("the page stopped at {d} of {d} units of work: no more, and the Browser's thread neither runnable nor using CPU, for {d} ms (the give-up)\n", .{ n, work, watch.quietMs() });
+                appendNote(std.fmt.bufPrint(&line, "progress-wait note: outcome=stopped waited_ms={d} window_ms={d} work={d}\n", .{ watch.waitedMs(), watch.windowMs(), work }) catch "");
+                std.debug.print("the page stopped at {d} of {d} units of work: no more, and over the last {d} ms the Browser's thread used at most 1% CPU and was runnable in at most 1 look in 10 (the give-up)\n", .{ n, work, watch.windowMs() });
                 return error.PageStoppedWorking;
             },
             .limit => {
