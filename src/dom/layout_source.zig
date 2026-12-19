@@ -1150,8 +1150,8 @@ fn aspectRatio(value: Value, out: *LayoutStyle) void {
 /// A value unlike `v`: what the comparison must tell apart (it compares
 /// values, never parses them).
 fn otherValue(v: Value) Value {
-    if (v == .keyword and v.keyword == .inherit) return .{ .keyword = .initial };
-    return .{ .keyword = .inherit };
+    if (v == .keyword and v.keyword == .auto) return .{ .keyword = .none };
+    return .{ .keyword = .auto };
 }
 
 test "every longhand the layout reads is compared at a resolution: a change of any one is a difference, a colour's none ([ruling relay1-a] 1)" {
