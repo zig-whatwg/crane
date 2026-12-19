@@ -62,3 +62,49 @@ test "a heap snapshot file cut off inside node_types, or closing it with '}', fa
         try testing.expect(std.mem.indexOf(u8, summary.text, "Failed to parse heap snapshot") != null);
     }
 }
+
+test "the loader's other skips follow a key: a file cut off after a key's colon, or with '}' for its value, fails to parse" {
+    // heap_snapshot.zig skips an unknown key's value at the top, in the
+    // snapshot header and in its meta: after a key the scanner checks the
+    // colon and refuses a closing bracket, so these are parse errors, not
+    // the closing-token skip of #639.
+    var gpa = replay.LeakChecked.init;
+    defer testing.expectEqual(.ok, gpa.deinit()) catch {};
+    const allocator = gpa.allocator();
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const files = [_]struct { []const u8, []const u8 }{
+        .{ "top-cut", "{\"x\":" },
+        .{ "top-close", "{\"x\":}" },
+        .{ "header-cut", "{\"snapshot\":{\"x\":" },
+        .{ "header-close", "{\"snapshot\":{\"x\":]}" },
+        .{ "meta-cut", "{\"snapshot\":{\"meta\":{\"x\":" },
+        .{ "meta-close", "{\"snapshot\":{\"meta\":{\"x\":}}}" },
+    };
+    for (files) |file| {
+        const sub_path = try std.fmt.allocPrint(allocator, "{s}.heapsnapshot", .{file[0]});
+        defer allocator.free(sub_path);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = file[1] });
+    }
+    const dir_path = try tmp.dir.realPathFileAlloc(testing.io, ".", allocator);
+    defer allocator.free(dir_path);
+
+    var host = try browser_mod.BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const dt = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+    defer dt.stop();
+    const roots = [_][]const u8{dir_path};
+    const srv = try McpServer.createWith(allocator, dt, .{ .filesystem_roots = &roots, .memory_debugging = true });
+    defer srv.destroy();
+
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for (files) |file| {
+        const path = try std.fmt.allocPrint(arena, "{s}/{s}.heapsnapshot", .{ dir_path, file[0] });
+        const summary = try callTool(srv, arena, "get_heapsnapshot_summary", try std.fmt.allocPrint(arena, "{{\"filePath\":{f}}}", .{std.json.fmt(path, .{})}));
+        try testing.expect(summary.is_error);
+        try testing.expect(std.mem.indexOf(u8, summary.text, "Failed to parse heap snapshot") != null);
+    }
+}
