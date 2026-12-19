@@ -200,11 +200,14 @@ fn expectAsleep(label: []const u8, thread: *NetworkThread) !void {
 ///
 /// The server sends the bound's worth, then the rest once the thread has
 /// stopped: the thread's last read found the socket empty, as when a page
-/// leaves a response unread while its server is between writes. (With the
-/// rest already arriving, the HTTP/2 case did not turn even before the fix
-/// - d93e7a664's red run: the busy loop needs the TLS filter's last read to
-/// have wanted more, curl's `io_need`, which a read stopped mid-stream need
-/// not leave.)
+/// leaves a response unread while its server is between writes. The busy
+/// loop needs the TLS filter's last call to have wanted more input (curl's
+/// `io_need`). Over HTTP/1.1 the thread's last call before stopping is that
+/// read. Over HTTP/2 this case did not turn even before the fix, in both red
+/// runs (d93e7a664, bd36f2a71); a candidate, not traced, is that the last
+/// call there is the connection's WINDOW_UPDATE write, which clears it. It
+/// stays as a guard; the paused-reader case, stopped while the connection
+/// is idle, is HTTP/2's red.
 fn heldAtTheBound(label: []const u8, protocols: tls.Protocols) !void {
     try network.globalInit();
     defer network.globalCleanup();
