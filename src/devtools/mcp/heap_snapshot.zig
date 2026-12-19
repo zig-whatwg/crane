@@ -4370,18 +4370,24 @@ fn parseTypesArray(scanner: *std.json.Scanner, arena: Allocator, out: *std.Array
     if (begin != .array_begin) return error.InvalidSnapshot;
     while (true) {
         const peek = scanner.peekNextTokenType() catch return error.InvalidSnapshot;
-        if (peek == .array_end) {
-            _ = scanner.next() catch return error.InvalidSnapshot;
-            break;
-        }
-        if (peek == .array_begin) {
-            try out.append(arena, try parseMetaStringList(scanner, arena));
-        } else {
-            scanner.skipValue() catch |err| switch (err) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => return error.InvalidSnapshot,
-            };
-            try out.append(arena, &.{});
+        switch (peek) {
+            .array_end => {
+                _ = scanner.next() catch return error.InvalidSnapshot;
+                break;
+            },
+            .array_begin => try out.append(arena, try parseMetaStringList(scanner, arena)),
+            // Between items std.json's peek names a '}' or the end of a
+            // truncated file without checking it closes what is open, and
+            // Scanner.skipValue of a closing token is unreachable: neither
+            // starts an item (GitHub #639).
+            .object_end, .end_of_document => return error.InvalidSnapshot,
+            else => {
+                scanner.skipValue() catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return error.InvalidSnapshot,
+                };
+                try out.append(arena, &.{});
+            },
         }
     }
 }

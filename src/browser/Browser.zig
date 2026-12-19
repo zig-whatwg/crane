@@ -222,6 +222,21 @@ pub const BrowserConfig = struct {
     /// worker's), never the process (GH #418). Null, the default: the
     /// engine's own ceiling, which it sizes from the machine's memory.
     js_memory_limit: ?usize = null,
+    /// Whether the Browser's realms expose the testing APIs - the TestUtils
+    /// Standard's TestUtils namespace, TestUtils.gc() (GitHub #601). Off by
+    /// default: the Standard's section 3 lets them be enabled only "in
+    /// testing configurations ... when a specific non-default preference is
+    /// set", and a page that can force a full collection at will reaches
+    /// collection-timing bugs from the web. A launch option, never a build:
+    /// WPT runs the release build exactly and turns it on, as Gecko's WPT
+    /// profile sets dom.testing.testutils.enabled (StaticPrefList.yaml,
+    /// default false) and Chromium's WPT runs pass --js-flags=--expose-gc
+    /// (V8's expose_gc, default false) to the shipped binary. crane's
+    /// --enable-test-utils and the C API's enable_test_utils set it. Every
+    /// realm of the Browser follows it (its scope's `test_utils`), its
+    /// workers' included; a Browser made with a Profile must ask for the
+    /// Profile's setting (error.ProfileTestUtilsDiffers).
+    enable_test_utils: bool = false,
 
     pub const HttpCacheConfig = @import("fetch").network.NetworkContext.HttpCacheConfig;
 
@@ -339,7 +354,8 @@ pub const Browser = struct {
     /// await_promise): each is told its result when the promise settles, or
     /// that the Browser ended first.
     pending_evaluations: std.ArrayListUnmanaged(*PendingEvaluation) = .empty,
-    /// A test build's hold on `runEventLoopBlocking` (RunProbe), its type
+    /// A test build's hold on `runEventLoopBlocking` and
+    /// `runEventLoopUntilIdle` (RunProbe), its type
     /// chosen in the field: `void` in any other build - no byte, no
     /// instruction, and nothing more for a release build to analyze ([ruling
     /// flk441-1]'s form).
@@ -450,6 +466,12 @@ pub const Browser = struct {
         // writer and timers (lane conc1 B5c-1): a Browser of it names that
         // directory or none.
         if (config.profile) |profile| if (config.profile_dir) |dir| if (!profile.hasDirectory(dir)) return error.ProfileDirectoryDiffers;
+        // The same for the testing APIs (GitHub #601): the realms a Profile
+        // hosts - its shared and service workers - serve every Browser of
+        // it, so its Browsers ask for its setting (Profile.Options
+        // .enable_test_utils), which crane and CDP give both from one
+        // command line.
+        if (config.profile) |profile| if (profile.scope.test_utils != config.enable_test_utils) return error.ProfileTestUtilsDiffers;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
         // A Profile's network is configured once, by its first Browser, and a
         // Browser that asks for other options is refused here, before
@@ -492,6 +514,10 @@ pub const Browser = struct {
         // Before its first supplement: the profile-owned ones are the
         // Profile's from the start.
         if (config.profile) |profile| scope.profile = profile.scope;
+        // The testing APIs (GitHub #601), before its first realm: every realm
+        // of the Browser - its workers' too - reads its scope's switch as its
+        // namespaces are installed (runtime.ContextData.exposesTestUtils).
+        scope.test_utils = config.enable_test_utils;
         // The config turns the poison on, never off: a Debug build's scope
         // poisons already (runtime.BrowserScope.poisonsFreedStateByDefault).
         // And with it the heap's bug-finding detection, which no default
@@ -1153,42 +1179,114 @@ pub const Browser = struct {
         return ctx.evaluateScript(script);
     }
 
-    /// Run the event loop until timeout expires.
-    ///
-    /// This uses efficient blocking on libuv, waking only when:
-    /// - A timer fires
-    /// - I/O is ready
-    /// - The timeout expires
-    ///
-    /// @param timeout_ms Maximum time to run the loop.
-    /// @return true if work was performed, false if timeout with no work
+    /// `runEventLoopBlocking`, its answer dropped: wait for work, at most
+    /// `timeout_ms`, then run the loop until it is idle.
     pub fn runEventLoop(self: *Browser, timeout_ms: u64) !void {
         _ = try self.runEventLoopBlocking(timeout_ms);
     }
 
-    /// Run the event loop with proper blocking behavior.
+    /// Run the event loop until it is idle - nothing pending
+    /// (EventLoop.hasPendingWork: no runnable task, post, teardown, running
+    /// worker, idle request, fetch in flight or referenced timer) - at most
+    /// `bound_ms` of real time. Whether any turn did work.
     ///
-    /// This replaces the old polling + sleep pattern with proper blocking.
-    /// The loop blocks efficiently on libuv, waking only when:
-    /// - A timer fires
-    /// - I/O is ready
-    /// - A task is posted from another thread
-    /// - The timeout expires
+    /// For a caller that means "let what is queued run out": a settle, a
+    /// benchmark's batch. A loop that is idle already runs one turn that
+    /// waits for nothing - its microtasks, what is runnable now - and the
+    /// call returns. A loop with work runs its turns as
+    /// `runEventLoopBlocking`'s do, each waiting for the loop's next wake-up
+    /// (a timer, a post, the network), until no work is left or the bound
+    /// passes.
+    ///
+    /// The wait-for-work entry is `runEventLoopBlocking`: its first turn
+    /// sleeps until the loop's next wake-up even when nothing is pending, so
+    /// a caller that only wanted the loop run until idle slept its whole
+    /// bound whenever the loop went idle with no last task (GH #630:
+    /// gc_bench --loop waited its 600 s bound on such batches). The two are
+    /// the modes every engine keeps apart:
+    /// - Chromium: RunLoop::RunUntilIdle sets quit_when_idle_ and runs;
+    ///   MessagePumpDefault::Run calls DoIdleWork, which quits a
+    ///   quit-when-idle run (ThreadControllerWithMessagePumpImpl::DoIdleWork,
+    ///   ShouldQuitWhenIdle), and checks keep_running_ BEFORE
+    ///   event_.TimedWait - a run until idle never waits; Run() waits for
+    ///   work (base/run_loop.cc, base/message_loop/message_pump_default.cc,
+    ///   base/task/sequence_manager/thread_controller_with_message_pump_impl.cc;
+    ///   chromium f3054a1b0784, read 2026-12-18).
+    /// - Gecko: NS_ProcessPendingEvents processes events with
+    ///   ProcessNextEvent(false), mayWait false, until none was processed or
+    ///   its timeout passes; SpinEventLoopUntil's NS_ProcessNextEvent(thread,
+    ///   true) is the waiting form (xpcom/threads/nsThreadUtils.cpp,
+    ///   SpinEventLoopUntil.h; firefox 2161b67e58b2).
+    /// - WebKit on glib: RunLoop::cycle is runGLibMainLoopIteration
+    ///   (MayBlock::No), its poll timeout forced to 0, where run() iterates
+    ///   with MayBlock::Yes (Source/WTF/wtf/glib/RunLoopGLib.cpp). The
+    ///   counterexample is WebKit's Cocoa port: its cycle is
+    ///   CFRunLoopRunInMode(mode, 0.05, true), which may sleep 50 ms with
+    ///   nothing to do (Source/WTF/wtf/cf/RunLoopCF.cpp; WebKit
+    ///   7121b50e53bd) - the bounded stall this entry exists to avoid.
+    /// - libuv: uv_run runs no iteration when the loop is not alive, and
+    ///   uv__backend_timeout is 0 with no active handle or request - an idle
+    ///   loop never sleeps (src/unix/core.c; libuv 822b345855a0).
+    /// Crane's idle is libuv's "alive" rather than Chromium's "no immediate
+    /// task": a referenced timer is pending work, which the run waits for;
+    /// an unreferenced one (a document's network idleness check) is not.
+    ///
+    /// At least one turn runs (GH #444): the bound is checked after each
+    /// turn, never before the first, and (0) is one non-blocking turn. A
+    /// post that lands after the entry's look is taken by that turn if it
+    /// lands before it, and otherwise left to the next caller - "may return
+    /// too early", as Chromium's run_loop.h warns of RunUntilIdle, and what
+    /// a run until idle means. On a virtual clock the idle turn moves
+    /// nothing: a non-blocking turn never fast-forwards ([ruling
+    /// flk444-3]).
+    pub fn runEventLoopUntilIdle(self: *Browser, bound_ms: u64) !bool {
+        return self.runTurns(bound_ms, .until_idle);
+    }
+
+    /// Wait for work, at most `timeout_ms` of real time, then run the event
+    /// loop until it is idle (EventLoop.hasPendingWork), within the same
+    /// bound. Whether any turn did work.
+    ///
+    /// The first turn sleeps until the loop's next wake-up - a timer
+    /// (referenced or not), an idle period, an engine task, the idle memory
+    /// steps, a post from another thread, the network - or `timeout_ms`,
+    /// even when nothing is pending: what a caller waiting for something to
+    /// happen wants, and how an idle Browser sleeps instead of spinning (GH
+    /// #138, #201). A caller that only wants the loop run until it is idle
+    /// calls `runEventLoopUntilIdle`, which does not sleep on an idle loop
+    /// (GH #630).
     ///
     /// At least one turn runs, whatever the clock says when it starts: the
-    /// deadline is checked after each turn, never before the first.
-    ///
-    /// @param timeout_ms Maximum time to run the loop. Pass 0 for single non-blocking check.
-    /// @return true if work was performed, false if timeout with no work
+    /// deadline is checked after each turn, never before the first. (0) is
+    /// a single non-blocking turn.
     pub fn runEventLoopBlocking(self: *Browser, timeout_ms: u64) !bool {
+        return self.runTurns(timeout_ms, .wait_for_work);
+    }
+
+    /// What the first turn of `runTurns` may wait for.
+    const RunMode = enum {
+        /// Its next wake-up, even with nothing pending (`runEventLoopBlocking`).
+        wait_for_work,
+        /// Nothing, when nothing is pending as it starts
+        /// (`runEventLoopUntilIdle`).
+        until_idle,
+    };
+
+    /// The turns of `runEventLoopBlocking` and `runEventLoopUntilIdle`:
+    /// they differ only in the first turn's wait (`RunMode`).
+    fn runTurns(self: *Browser, timeout_ms: u64, mode: RunMode) !bool {
         const event_loop = self.event_loop orelse return error.NotInitialized;
-        // DEBUG: Log event loop pointer and task count
-        log.debug("[Browser.runEventLoopBlocking] event_loop={*}, tasks.len={d}", .{ event_loop, event_loop.tasks.items.len });
         const start_time = clock.monotonicMillis();
         const deadline = start_time + @as(i64, @intCast(timeout_ms));
         var did_work = false;
         // A test build's hold at this step (`run_probe`).
         if (comptime builtin.is_test) if (self.run_probe.before_first_turn) |hold| hold.call(hold.context, timeout_ms);
+
+        // A run until idle on a loop with nothing pending: its one turn
+        // waits for nothing (GH #630). Looked at after the hold, just
+        // before the turn: a post landing between the look and the turn is
+        // taken by the turn.
+        var first_waits = mode == .wait_for_work or event_loop.hasPendingWork();
 
         // The first turn runs before any deadline check (GH #444, [ruling
         // flk444-1]): (0) is the single non-blocking check its doc promises,
@@ -1203,15 +1301,17 @@ pub const Browser = struct {
             // A crashed Browser's loop runs nothing more (`crashed`).
             if (event_loop.agentKilled()) break;
 
-            // Run one iteration of the event loop with blocking. This will
-            // block up to `remaining` ms waiting for work - not at all once
-            // the deadline has passed: a non-blocking check.
-            const remaining: u64 = if (now >= deadline) 0 else @intCast(deadline - now);
+            // One turn, waiting up to `remaining` ms for work - not at all
+            // once the deadline has passed (a non-blocking check), nor in
+            // an idle run's first turn. Every later turn runs because work
+            // is pending, so it has a wake-up to wait for.
+            const remaining: u64 = if (!first_waits or now >= deadline) 0 else @intCast(deadline - now);
+            first_waits = true;
             if (event_loop.runOnceBlocking(remaining)) {
                 did_work = true;
             }
 
-            // If no more pending work, exit early
+            // Idle: nothing left to run.
             if (!event_loop.hasPendingWork()) {
                 break;
             }

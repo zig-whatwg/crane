@@ -45,6 +45,8 @@ const shadows = @import("shadow_hosts.zig");
 const slots = @import("slot_helpers.zig");
 const style = @import("style/engine.zig");
 const focused_area = @import("focused_area.zig");
+const tree_maps = @import("tree_ordered_map.zig");
+const image_maps = @import("image_maps.zig");
 const NodeBase = @import("node_base.zig").NodeBase;
 const Instance = runtime.Instance;
 const Allocator = std.mem.Allocator;
@@ -302,9 +304,13 @@ pub const Tree = struct {
     /// (AXImageMapLink::NativeRoleIgnoringAria; html-aam/area-role.html:
     /// Chrome 157, Firefox 160 and Safari 27.2 all answer link).
     fn addImageMapChildren(self: *Tree, owner: Index, img: *Instance) !void {
-        const usemap = std.mem.trim(u8, attribute(img, "usemap") orelse return, spaces);
-        if (usemap.len < 2 or usemap[0] != '#') return;
-        const name = usemap[1..];
+        // HTML 2.3.9's hash-name rule (dom.image_maps.hashName, the one
+        // parser): what follows the first "#", untrimmed - as Blink's
+        // TreeScope::GetImageMap, WebKit's TreeScope::getImageMap and Gecko's
+        // nsImageLoadingContent::FindImageMap read it. This walk trimmed the
+        // value and wanted "#" first: usemap="page.html#m" and "# " got no
+        // areas, and "#m " got map m's.
+        const name = image_maps.hashName(attribute(img, "usemap") orelse return) orelse return;
         const map = findMap(bridge.getNodeBase(self.document).?, name) orelse return;
         var at = nextInSubtree(bridge.getNodeBase(map).?, bridge.getNodeBase(map).?);
         while (at) |current| : (at = nextInSubtree(current, bridge.getNodeBase(map).?)) {
@@ -2198,7 +2204,7 @@ fn rangeValue(tree: *Tree, dom: *Instance, role: Role, which: RangeValue) !?f64 
         .max => "aria-valuemax",
     };
     if (attribute(dom, aria)) |text| {
-        if (std.fmt.parseFloat(f64, std.mem.trim(u8, text, spaces))) |n| return n else |_| {}
+        if (decimalNumber(text)) |n| return n;
     }
     if (dom.stateAs(interfaces.HTMLInputElement.State) != null) {
         return switch (which) {
@@ -2229,8 +2235,74 @@ fn rangeValue(tree: *Tree, dom: *Instance, role: Role, which: RangeValue) !?f64 
 }
 
 fn numberAttribute(dom: *Instance, name: []const u8) ?f64 {
-    const text = attribute(dom, name) orelse return null;
-    return std.fmt.parseFloat(f64, std.mem.trim(u8, text, spaces)) catch null;
+    return decimalNumber(attribute(dom, name) orelse return null);
+}
+
+/// A range value's text read as a number as the three engines read
+/// aria-valuenow, -valuemin and -valuemax (GitHub #629): leading ASCII
+/// whitespace, then a decimal number - an optional sign, digits with an
+/// optional fraction or a fraction alone, an optional exponent - that is
+/// finite as an f64, and nothing after it; anything else is no number.
+/// Blink (modules/accessibility/ax_object.cc AXObject::AriaFloatAttribute:
+/// WTF StringToFloat, whose ParseDouble is double-conversion with
+/// ALLOW_LEADING_SPACES, no infinity or NaN symbol, and trailing characters
+/// refused), WebKit (accessibility/AccessibilityNodeObject.cpp
+/// valueForRange: String::toFloat) and Gecko (accessible/generic/
+/// LocalAccessible.cpp AttrNumericValue: nsTStringRepr::ToDouble,
+/// double-conversion with ALLOW_LEADING_SPACES only, a non-finite result an
+/// error) read no "inf", "Infinity", "nan", hex, digit separator or
+/// trailing space as a number. std.fmt.parseFloat, read here before, took
+/// all but the space (trimmed from both ends), and an infinity reached
+/// getFullAXTree's answer.
+///
+/// What is no number is NO VALUE: the caller falls back to the control's
+/// value or the role's default (a slider's 50, 0 and 100) - ARIA's
+/// author-error table ("if missing or not a number") and Gecko
+/// (AttrNumericValue's NaN, CurValue's default). Blink (StringToFloat(value)
+/// .value_or(0): the attribute counts, as 0) and WebKit (toFloat's 0) read
+/// it as 0, which states a value the author never gave; an agent reading
+/// the tree is better served by the default ([ruling snap2-12];
+/// docs/deviations.md).
+fn decimalNumber(text: []const u8) ?f64 {
+    const t = std.mem.trimStart(u8, text, " \t\n\x0b\x0c\r");
+    var i: usize = 0;
+    if (i < t.len and (t[i] == '+' or t[i] == '-')) i += 1;
+    var digits: usize = 0;
+    while (i < t.len and std.ascii.isDigit(t[i])) : (i += 1) digits += 1;
+    if (i < t.len and t[i] == '.') {
+        i += 1;
+        while (i < t.len and std.ascii.isDigit(t[i])) : (i += 1) digits += 1;
+    }
+    if (digits == 0) return null;
+    if (i < t.len and (t[i] == 'e' or t[i] == 'E')) {
+        i += 1;
+        if (i < t.len and (t[i] == '+' or t[i] == '-')) i += 1;
+        const exponent = i;
+        while (i < t.len and std.ascii.isDigit(t[i])) i += 1;
+        if (i == exponent) return null;
+    }
+    if (i != t.len) return null;
+    const n = std.fmt.parseFloat(f64, t) catch return null;
+    return if (std.math.isFinite(n)) n else null;
+}
+
+test "decimalNumber: a decimal number that is finite, and nothing else (GitHub #629)" {
+    const cases = [_]struct { []const u8, ?f64 }{
+        .{ "7", 7 },      .{ " \t\n\x0b\x0c\r7", 7 }, .{ "+8", 8 },        .{ "-2.5", -2.5 },
+        .{ ".5", 0.5 },   .{ "9.", 9 },               .{ "1e1", 10 },      .{ "1E-1", 0.1 },
+        .{ "007", 7 },    .{ "inf", null },           .{ "-inf", null },   .{ "Infinity", null },
+        .{ "INF", null }, .{ "nan", null },           .{ "NaN", null },    .{ "0x10", null },
+        .{ "1_0", null }, .{ "1e400", null },         .{ "-1e400", null }, .{ "5px", null },
+        .{ "", null },    .{ ".", null },             .{ "+", null },      .{ "1e", null },
+        .{ "1e+", null }, .{ "e5", null },            .{ "1.2.3", null },  .{ "- 1", null },
+        .{ "7 ", null },  .{ " 7 ", null },           .{ "7\n", null },
+    };
+    for (cases) |case| {
+        const got = decimalNumber(case[0]);
+        if (case[1]) |want| {
+            try std.testing.expectEqual(want, got orelse return error.TestExpectedEqual);
+        } else try std.testing.expectEqual(@as(?f64, null), got);
+    }
 }
 
 /// IsRangeValueSupported: a separator only when it is focusable (a
@@ -3117,8 +3189,14 @@ fn isFrame(n: *Instance) bool {
 }
 
 /// The first <map> in `root`'s subtree whose name (or, with none, id) is
-/// `name` (HTML 4.8.14 "rules for parsing a hash-name reference").
+/// `name` (HTML 4.8.14 "rules for parsing a hash-name reference"): for a
+/// document, its image maps at this tree version (dom.image_maps, GitHub
+/// #624) - one walk for every image's question, not one walk each.
 fn findMap(root: *NodeBase, name: []const u8) ?*Instance {
+    if (a11y.instance(root)) |r| if (r.stateAs(interfaces.Document.State) != null) {
+        if (tree_maps.imageMaps(r)) |index| return index.mapNamed(name);
+        tree_maps.noteImageMapWalk(r);
+    };
     var at = nextInSubtree(root, root);
     while (at) |current| : (at = nextInSubtree(current, root)) {
         const element = a11y.instance(current) orelse continue;

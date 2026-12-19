@@ -487,6 +487,19 @@ pub const ContextData = struct {
         return BrowserScope.standalone();
     }
 
+    /// Whether this realm exposes the testing APIs - the constructs codegen
+    /// marks `testing_only`, the TestUtils Standard's TestUtils namespace
+    /// (GitHub #601): its Browser's switch (`BrowserScope.test_utils`, from
+    /// BrowserConfig.enable_test_utils; a Profile-hosted worker's, its
+    /// Profile's). The Standard's section 3 lets them be enabled only in a
+    /// testing configuration, so a realm with no Browser answers false - the
+    /// default is the safe answer. Every engine adapter asks it as it
+    /// installs a realm's namespaces (docs/engine-protocol.md).
+    pub fn exposesTestUtils(self: *const Self) bool {
+        const scope = self.browserScope() orelse return false;
+        return scope.test_utils;
+    }
+
     /// Deinitialize context and cleanup resources
     pub fn deinit(self: *Self) void {
         // NOTE: V8 wrapper cache cleanup is handled by context_manager

@@ -144,7 +144,7 @@ test "a moved node a range and an iterator hold survives the moves and is freed 
             if (debug_allocator.deinit() == .leak and result.* == null) result.* = error.Leaked;
         }
         fn steps(allocator: std.mem.Allocator) !void {
-            const browser = try Browser.init(allocator, .{ .snapshot_path = "" });
+            const browser = try Browser.init(allocator, .{ .snapshot_path = "", .enable_test_utils = true });
             defer browser.deinit();
             try browser.navigateWithOptions("https://move1.test/", .window, .{ .skip_load = true });
             const context = browser.current_context orelse return error.NoContext;

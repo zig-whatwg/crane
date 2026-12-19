@@ -303,7 +303,7 @@ pub const RealmEnvironment = struct {
     /// reload, and a worker that keeps posting must not grow a kept page's
     /// memory without end (each delivery is a few hundred bytes with its
     /// copied URLs).
-    pub const max_held_deliveries = 64;
+    pub const max_held_deliveries = registry_mod.max_kept_deliveries;
 
     /// A delivery reaching the realm while the back/forward cache keeps its
     /// page, which cannot run script (a kept realm is attached: the engine's
@@ -345,6 +345,9 @@ pub const RealmEnvironment = struct {
                 .claimed => .serviceworker_claimed,
                 .version_activated => .serviceworker_version_activated,
                 .unregistered => .serviceworker_unregistered,
+                // A dedicated worker of this page would hold too many
+                // deliveries (Manager.countKept, GitHub #626): "masked".
+                .held_limit => null,
             }),
             .client_message => return self.evictKept(window, .serviceworker_postmessage),
             .navigate => return self.evictKept(window, null),
@@ -1596,6 +1599,9 @@ fn environmentCached(realm: runtime.Context, cached: bool) void {
 pub fn containerMade(container: *runtime.Instance) void {
     const environment = environmentOf(container.ctx, true) orelse return;
     environment.container = held(container);
+    // Its realm may hold service worker objects from now on: a kept page's
+    // worker is told the registrations' broadcasts again (GitHub #626).
+    environment.manager.environmentMadeContainer(environment.id);
 }
 
 /// RegistrationOptions, as the container's impl converts them.

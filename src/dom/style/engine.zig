@@ -426,8 +426,14 @@ pub const StyleEngine = struct {
         /// (`TreeStyleReader.open`) while this Rare exists. A test reads it:
         /// a geometry read with nothing to lay out opens none.
         reader_opens: usize = 0,
+        /// GitHub #622: the :has() results of the style update or the
+        /// TreeStyleReader scopes open on this document (both open and
+        /// close it), which style matching reads through each read's
+        /// Resolution.has_cache.
+        has_cache: selector_matching.HasCache = .{},
 
         fn deinit(self: *Rare, allocator: Allocator) void {
+            self.has_cache.deinit();
             self.invalidation.dropFeatures(allocator);
             // Hints its elements still hold live on, uncached.
             if (self.svg_hints) |cache| cache.destroy();
@@ -2056,6 +2062,10 @@ const Resolution = struct {
     /// CDP's CSS.getMatchedStylesForNode (`inspectMatchedRules`): set only
     /// during that read-only inspection - null on every normal resolution.
     inspect_collector: ?*inspect_mod.Collector = null,
+    /// GitHub #622: the document's :has() results while a style update or
+    /// a TreeStyleReader scope is open on it (Rare.has_cache), for every
+    /// StyleMatcher this read makes; null otherwise.
+    has_cache: ?*selector_matching.HasCache = null,
 
     /// Whether `element` currently matches `:focus` (including a shadow host
     /// containing the focused element). O(1) when the document has no focused
@@ -2314,6 +2324,7 @@ pub const TreeStyleReader = struct {
         if (builtin.mode == .debug) rare.reader_opens += 1;
         if (rare.tree_reads == 0) rare.tree_reader = self;
         rare.tree_reads += 1;
+        rare.has_cache.open(engine.allocator);
         return .{ .rare = rare, .hold = script_engine.holdTeardowns(document.ctx) };
     }
 
@@ -2368,6 +2379,7 @@ pub const ReadScope = struct {
         if (self.rare) |rare| {
             rare.tree_reads -= 1;
             if (rare.tree_reads == 0) rare.tree_reader = null;
+            rare.has_cache.close();
         }
         self.hold.release();
     }
@@ -2565,6 +2577,7 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
         .preferred_color_scheme = prepared.preferred_color_scheme,
         .page_color_scheme = prepared.page_color_scheme,
         .registered = prepared.registered,
+        .has_cache = if (engine.rare) |rare| rare.has_cache.forRead(prepared.dom_version, prepared.key.generation) else null,
     };
     defer res.deinit();
 
@@ -4670,7 +4683,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         .class_scans = if (comptime builtin.mode == .debug) (if (attribute_values.classTable(data.scope)) |table| &table.class_scans else null) else null,
     };
 
-    var matcher = selector_matching.StyleMatcher.init(element, reads) orelse return;
+    var matcher = selector_matching.StyleMatcher.init(element, reads, res.has_cache) orelse return;
     const quirks = res.active.quirks;
     var root = node;
     while (root.parent_node) |p| root = p;
@@ -4774,7 +4787,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     // A shadow host: its shadow tree's :host rules, the host featureless
     // there (3.1.1), in the shadow tree's - inner - context.
     if (node.is_shadow_host) if (custom_elements.shadowRootOf(element)) |shadow| if (instance_bridge.getNodeBase(shadow)) |shadow_node| {
-        if (res.active.scopeOf(shadow_node)) |scope| if (selector_matching.StyleMatcher.initForHost(element, shadow, reads)) |host_matcher| {
+        if (res.active.scopeOf(shadow_node)) |scope| if (selector_matching.StyleMatcher.initForHost(element, shadow, reads, res.has_cache)) |host_matcher| {
             var m = host_matcher;
             for (scope.sheets.items) |*s| {
                 try matchHostRules(res, &m, element, s.contents, pseudo, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = scope.depth, .tree_scope = .{ .serial = scopeSerial(scope.root) } }, s);
@@ -4794,7 +4807,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         const slot_instance = instanceOf(slot) orelse break;
         var slot_root = slot;
         while (slot_root.parent_node) |p| slot_root = p;
-        if (res.active.scopeOf(slot_root)) |scope| if (selector_matching.StyleMatcher.init(slot_instance, reads)) |slot_matcher| {
+        if (res.active.scopeOf(slot_root)) |scope| if (selector_matching.StyleMatcher.init(slot_instance, reads, res.has_cache)) |slot_matcher| {
             var m = slot_matcher;
             for (scope.sheets.items) |*s| {
                 try matchAroundRules(res, &m, .slotted, element, slot_instance, &.{}, s.contents, pseudo, .{ .origin = .author, .order = s.order_base, .tree_depth = scope.depth, .tree_scope = .{ .serial = scopeSerial(scope.root) } }, s);
@@ -4817,7 +4830,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
             const host_node = instance_bridge.getNodeBase(host) orelse break :part;
             var host_root = host_node;
             while (host_root.parent_node) |p| host_root = p;
-            var part_matcher = selector_matching.StyleMatcher.init(host, reads) orelse break :part;
+            var part_matcher = selector_matching.StyleMatcher.init(host, reads, res.has_cache) orelse break :part;
             if (host_root.node_type == NodeBase.DOCUMENT_NODE) {
                 for (res.active.sheets.items) |*s| {
                     try matchAroundRules(res, &part_matcher, .part, element, host, names.items, s.contents, pseudo, .{ .origin = .author, .order = s.order_base }, s);
@@ -5545,6 +5558,10 @@ fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
         rare.invalidation.pending = false;
         const lookups = beginClassLookups(document);
         defer endClassLookups(lookups);
+        // One update: each :has() argument evaluated once per anchor
+        // (selector_matching.HasCache; GitHub #622).
+        rare.has_cache.open(engine.allocator);
+        defer rare.has_cache.close();
         const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
         defer script_timing.endStyleOrLayoutWork(style_work);
         rare.animations.counts.recordMarked(caller);
@@ -5572,6 +5589,8 @@ fn recalculate(document: *runtime.Instance, caller: update_counts.Caller) void {
     // animations can settle a promise, an entry point of its own.
     const lookups = beginClassLookups(document);
     defer endClassLookups(lookups);
+    rare.has_cache.open(engine.allocator);
+    defer rare.has_cache.close();
     const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
     defer script_timing.endStyleOrLayoutWork(style_work);
     // Every mark is passed (updateSubtree clears them).

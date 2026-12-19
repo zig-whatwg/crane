@@ -222,7 +222,10 @@ pub fn topLevelOriginOf(global: *runtime.Instance) error{OutOfMemory}!?[]u8 {
 }
 
 /// `global`'s settings object's top-level site, serialized and OWNED
-/// (`global.ctx.allocator`); null where none is known or it is opaque.
+/// (`global.ctx.allocator`), as Fetch's network partition key takes it: an
+/// opaque top-level origin's carries its identity
+/// (fetch.internal.request_client.writeOpaqueTopLevelSite; GitHub #627).
+/// Null where none is known.
 pub fn topLevelSiteOf(global: *runtime.Instance) error{OutOfMemory}!?[]u8 {
     const settings = of(global) orelse return null;
     const site_of = settings.top_level_site orelse return null;
