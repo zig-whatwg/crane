@@ -140,6 +140,11 @@ pub const Source = struct {
     /// unscoped. A pass nests only inside another document's.
     passes: [pass_capacity]Pass = @splat(.{}),
     pass_depth: u32 = 0,
+    /// The :read-write tests `elementState` made for an editing host's
+    /// line (HTML's isContentEditable, which walks the ancestors), over the
+    /// Browser's reads: what a test reads to see that an element that
+    /// cannot be an editing host's root asks none (GitHub #637).
+    read_write_tests: u64 = 0,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -457,7 +462,7 @@ fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) b
     fill(held.style, out);
     const state = element_style.existingOf(resolved.node);
     if (resolved.pseudo == .none) {
-        const now = elementState(resolved.node, held.style);
+        const now = elementState(source, resolved.node, held.style);
         out.line_if_empty = now.line_if_empty;
         out.base_select = now.base_select;
         out.picker_open = now.picker_open;
@@ -496,7 +501,7 @@ fn styleChanged(context: ?*anyopaque, id: LayoutNode) callconv(.c) bool {
                 defer pseudo.release();
             };
             if (state.layout.anyChanged()) return true;
-            return elementState(element, held.style).bits() != state.layout.state;
+            return elementState(source, element, held.style).bits() != state.layout.state;
         },
         else => |pseudo| {
             const pseudo_name = @tagName(pseudo);
@@ -525,8 +530,9 @@ const ElementState = struct {
 /// parent does not - an input's or a textarea's box is replaced anyway);
 /// a customizable select (appearance: base-select) lays out its children,
 /// its picker's while it matches :open.
-fn elementState(element: *runtime.Instance, computed: *const ComputedStyle) ElementState {
+fn elementState(source: *Source, element: *runtime.Instance, computed: *const ComputedStyle) ElementState {
     var out: ElementState = .{};
+    source.read_write_tests += 1;
     if (html_pseudo_classes.matches(element, .read_write)) {
         const parent = a11y.parent(element);
         out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;

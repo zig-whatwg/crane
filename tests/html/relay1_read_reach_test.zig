@@ -341,3 +341,72 @@ test "an empty element made an editing host gets a line, and loses it with the a
         \\[empty, host > 0, e.clientHeight].join(',')
     , "0,true,0");
 }
+
+// ---------------------------------------------------------------------------
+// The editing host's line, without walking every element's ancestors
+// ([ruling relay1-b])
+// ---------------------------------------------------------------------------
+
+/// The :read-write tests the Browser's layout source made for an editing
+/// host's line (dom.layout_source Source.read_write_tests).
+fn readWriteTests(browser: *Browser) !u64 {
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    const scope = realm.browserScope() orelse return error.NoScope;
+    const state = scope.existing(html.platform_state.PlatformState) orelse return error.NoPlatformState;
+    const source = state.layout_source orelse return error.NoLayoutSource;
+    return source.read_write_tests;
+}
+
+test "a whole layout of 3,000 elements, none of them editable, asks :read-write of the document element alone" {
+    if (comptime !std.mem.eql(u8, platform.name, "testing")) return error.SkipZigTest;
+    const browser = try Browser.init(testing.allocator, .{});
+    defer browser.deinit();
+    try browser.current_context.?.loadHTML(recalc_page, .{ .base_url = "https://relay1.test/" });
+    const before = try readWriteTests(browser);
+    try expectAnswer(browser, "String(document.body.clientWidth > 0)", "true");
+    // The document element is a Document's child, which design mode makes
+    // an editing host (HTML 6.8.4): it alone takes the full test.
+    try testing.expectEqual(before + 1, try readWriteTests(browser));
+}
+
+/// An editing host's empty line: an element whose box would have no line
+/// box keeps one, the strut's (Blink LayoutBlock::HasLineIfEmpty), when it
+/// is the root of an editable region.
+const editing_page =
+    \\<!doctype html><style>body { font: 14px sans-serif; } div { transition: opacity 0.2s; }</style>
+    \\<body>
+    \\<div id="host" contenteditable><div id="nested" contenteditable></div><div id="plain"></div><div id="off" contenteditable="false"><div id="inner" contenteditable></div><div id="dead"></div></div></div>
+    \\<div id="text" contenteditable="plaintext-only"></div>
+    \\<div id="none"></div>
+    \\</body>
+;
+
+test "an editing host's empty line: a contenteditable child of a host, contenteditable=false inside one, plaintext-only" {
+    if (comptime !std.mem.eql(u8, platform.name, "testing")) return error.SkipZigTest;
+    const browser = try open(editing_page);
+    defer browser.deinit();
+    // nested: editable, its parent too - no root, no line; plain: the same;
+    // off: not editable - none; inner: editable under a parent that is not -
+    // a root, a line; dead: under contenteditable=false - none; text:
+    // plaintext-only is a host - a line; none: not editable - none.
+    try expectAnswer(browser,
+        \\['nested', 'plain', 'inner', 'dead', 'text', 'none'].map((id) => id + ':' + (document.getElementById(id).getBoundingClientRect().height > 0)).join(',')
+    , "nested:false,plain:false,inner:true,dead:false,text:true,none:false");
+}
+
+test "design mode makes the document element an editing host with a style read between: its empty line comes and goes" {
+    if (comptime !std.mem.eql(u8, platform.name, "testing")) return error.SkipZigTest;
+    const browser = try open("<!doctype html><style>html { font: 14px sans-serif; transition: opacity 0.2s; }</style><body>x</body>");
+    defer browser.deinit();
+    try expectAnswer(browser,
+        \\const root = document.documentElement;
+        \\root.replaceChildren();
+        \\const empty = root.getBoundingClientRect().height;
+        \\document.designMode = 'on';
+        \\getComputedStyle(root).color;
+        \\const on = root.getBoundingClientRect().height;
+        \\document.designMode = 'off';
+        \\getComputedStyle(root).color;
+        \\[empty, on > 0, root.getBoundingClientRect().height].join(',')
+    , "0,true,0");
+}
