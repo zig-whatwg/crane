@@ -115,6 +115,7 @@ const platform = @import("platform");
 const storage = @import("storage");
 const Persistence = @import("persistence.zig").Persistence;
 const invariant = @import("invariant");
+const request_client = @import("../internal/request_client.zig");
 
 pub const Config = struct {
     /// The cap on everything stored, in bytes. 0: no HTTP cache at all.
@@ -431,6 +432,39 @@ pub const HttpCache = struct {
     /// Hand what the disk level has queued to the storage sequence now: the
     /// Browser's end, before the sequence stops and its loop and its
     /// platform state end.
+    /// The disk level that keeps `partition`'s responses: the profile's
+    /// (`persistence`), except for an opaque top-level origin's partition,
+    /// which lives in memory alone (GitHub #627, [ruling opq1-a]).
+    ///
+    /// Fetch 2.8 gives such a partition "the unique HTTP cache associated
+    /// with key", the key being the opaque origin itself (2.7 step 4, HTML
+    /// "obtain a site" step 1): a cache no other page reaches. It is cached -
+    /// its own reloads of a resource are hits - but never written to disk,
+    /// because its key names an origin that dies with its document and never
+    /// recurs (the nonce in it is the Browser's own,
+    /// fetch.internal.request_client.writeOpaqueTopLevelSite): a disk entry
+    /// could never be read again, only take room from entries that can.
+    /// The browsers split three ways: Chromium caches nothing for a
+    /// transient key (net/http/http_cache.cc HttpCache::GenerateCacheKey
+    /// returns nullopt for a transient NetworkIsolationKey: "Transient keys
+    /// have no persistent string representation"), so a sandboxed page
+    /// refetches everything; Gecko gives the null principal a partition of
+    /// its own (caps/OriginAttributes.cpp PopulateTopLevelInfoFromURI: its
+    /// partitionKey is "<uuid>.mozilla"), as the spec does; WebKit puts
+    /// every opaque top-level origin in one partition (page/SecurityOrigin.cpp
+    /// domainForCachePartition returns "" for an opaque origin), which lets
+    /// two sandboxed pages see each other's entries - the cache probe that
+    /// partitioning by top-level site exists to close (Van Goethem et al.,
+    /// "Understanding Cross-site Leaks and Defenses", SecWeb 2021). Measured 2026-12-19 (wpt-results/lanes/opq1/probes): Chrome
+    /// 159 refetched both fetches of a sandboxed page, Firefox 161 answered
+    /// the second from the page's own partition and the other pages' first
+    /// from none, Safari 27.3 answered a second sandboxed page from the
+    /// first's. Crane: the spec's own partition (Firefox), in memory only.
+    fn persistenceFor(self: *const HttpCache, partition: []const u8) ?*Persistence {
+        if (request_client.isOpaqueTopLevelSite(partition)) return null;
+        return self.persistence;
+    }
+
     pub fn flushProfile(self: *HttpCache) void {
         if (self.persistence) |persistence| persistence.flush();
     }
@@ -511,12 +545,12 @@ pub const HttpCache = struct {
     pub fn select(self: *HttpCache, partition: []const u8, url: []const u8, credentialed: bool, with_in_flight: bool) Selected {
         var found = self.selectMemory(partition, url, credentialed, with_in_flight);
         if (found.stored != null) {
-            if (self.persistence) |persistence| persistence.recordUse(partition, url, credentialed);
+            if (self.persistenceFor(partition)) |persistence| persistence.recordUse(partition, url, credentialed);
             return found;
         }
         // A miss here: the disk level's, if the Browser has a profile - the
         // response read from it is kept in memory from now on.
-        const persistence = self.persistence orelse return found;
+        const persistence = self.persistenceFor(partition) orelse return found;
         const loaded = persistence.load(self.allocator, partition, url, credentialed) orelse return found;
         loaded.retain();
         _ = self.insert(loaded, null, null);
@@ -725,7 +759,7 @@ pub const HttpCache = struct {
 
     /// `insert`, and what it stored queued for the disk level.
     fn insertAndPersist(self: *HttpCache, entry: *StoredResponse, only_if: ?*const StoredResponse, write: ?*const InFlight) void {
-        const persistence = self.persistence orelse {
+        const persistence = self.persistenceFor(entry.partition) orelse {
             _ = self.insert(entry, only_if, write);
             return;
         };
@@ -806,7 +840,7 @@ pub const HttpCache = struct {
     /// network.
     pub fn invalidate(self: *HttpCache, partition: []const u8, url: []const u8) void {
         // The disk level's copies go too (after the lock, as every call to it).
-        defer if (self.persistence) |persistence| {
+        defer if (self.persistenceFor(partition)) |persistence| {
             persistence.recordDelete(partition, url, true);
             persistence.recordDelete(partition, url, false);
         };
