@@ -244,15 +244,26 @@ pub const Environment = struct {
     secure_context: bool = true,
     execution_ready: bool = true,
     discarded: bool = false,
-    /// A window client whose page the back/forward cache keeps
-    /// (`setEnvironmentCached`): it is using no registration until it is
-    /// shown again.
+    /// A client whose page the back/forward cache keeps
+    /// (`setEnvironmentCached`): a window client, or a dedicated worker
+    /// whose owner chain leads to one (GitHub #626). It is using no
+    /// registration until it is shown again.
     cached: bool = false,
     /// A dedicated worker client's owner: the environment of the Window or
-    /// worker whose Worker object made it (0: unknown).
+    /// the dedicated worker whose Worker object made it - HTML's owner set,
+    /// which for a dedicated worker holds exactly that one (10.2.1) - from
+    /// its reserved client's creator (Manager.createClientControlled); 0:
+    /// unknown. What makes the worker kept with its page (`ownerWindow`).
     owner: u64 = 0,
-    /// Its realm made a ServiceWorkerContainer.
+    /// Its realm made a ServiceWorkerContainer (realm.zig containerMade):
+    /// without one a realm holds no ServiceWorkerRegistration or
+    /// ServiceWorker object, so a registration's broadcasts change nothing
+    /// there (`broadcastConcerns`).
     has_container: bool = false,
+    /// The deliveries posted to it since the back/forward cache kept its
+    /// page - a dedicated worker's, which wait in its suspended event loop
+    /// (Manager.countKept; `max_kept_deliveries`).
+    kept_deliveries: u32 = 0,
     /// Its active service worker (a counted reference): it is controlled.
     active_worker: ?*Worker = null,
     /// A window client's frame type and document state, as last reported.
@@ -398,7 +409,19 @@ pub const CachedEviction = enum {
     /// -> ServiceWorkerClient::NotifyControllerLost,
     /// kServiceWorkerUnregistration).
     unregistered,
+    /// No reason of HTML's list ("masked"): a dedicated worker of its page
+    /// would hold more than `max_kept_deliveries` deliveries (GitHub #626,
+    /// [ruling bfw1-1]; Manager's kept-worker bound) - told to the Window at
+    /// the top of the worker's owner chain, whose page is the one kept.
+    held_limit,
 };
+
+/// The most deliveries a kept page holds for one of its realms before it is
+/// evicted ("masked"): a Window's realm holds them itself (realm.zig
+/// `deliverWhileKept`, GitHub #610, [ruling nrr2-2], which says why 64), a
+/// dedicated worker's wait in its suspended event loop and the manager
+/// counts them (GitHub #626, [ruling bfw1-1]).
+pub const max_kept_deliveries = 64;
 
 /// What an algorithm hands to a realm, as a task of its event loop.
 pub const Message = union(enum) {
@@ -881,12 +904,31 @@ pub const Registry = struct {
         return false;
     }
 
-    /// Tell each client the back/forward cache keeps (`cached`) whose active
-    /// service worker is `worker` - or, for a null `worker`, any worker of
-    /// `registration` - that it is evicted, for `cause`.
+    /// Tell each window client the back/forward cache keeps (`cached`) whose
+    /// active service worker is `worker` - or, for a null `worker`, any
+    /// worker of `registration` - that it is evicted, for `cause`.
+    ///
+    /// A kept page's dedicated worker is not told (GitHub #626, [ruling
+    /// bfw1-1]): it is suspended with its page (HTML "run a worker" step 8),
+    /// so what the step posts to it - Activate step 8's new controller and
+    /// its controllerchange; a cleared registration's redundant controller,
+    /// which it loses when shown again (`setEnvironmentCached`) - waits in
+    /// its event loop until then, HTML's runnable tasks, and the page stays
+    /// kept. HTML's not restored reasons name these causes for "the
+    /// Document's service worker client" only. Chromium reaches
+    /// ServiceWorkerClient::EvictFromBackForwardCache for a worker client
+    /// too, which returns early for one that is not a window: the page
+    /// stays and the client leaves its version's bookkeeping, and a restored
+    /// worker's fetches fail after an activation (Chrome 159,
+    /// wpt-results/lanes/bfw1/measurements, mode wactivate). Firefox evicts
+    /// the worker's page at unregistration, on purpose
+    /// (ServiceWorkerManager::EvictFromBFCache -> ClientSource::
+    /// EvictFromBFCache -> WorkerPrivate::EvictFromBFCache, which evicts its
+    /// ancestor window); Safari keeps the page, the worker's controller left
+    /// stale (it took the worker off its server while suspended).
     fn evictCachedClients(self: *Registry, cause: CachedEviction, worker: ?*const Worker, registration: ?*const Registration) void {
         for (self.environments.items) |environment| {
-            if (!environment.kind.isClient() or !environment.cached) continue;
+            if (environment.kind != .window or !environment.cached) continue;
             const active = environment.active_worker orelse continue;
             if (worker) |w| {
                 if (active != w) continue;
@@ -2292,11 +2334,36 @@ pub const Registry = struct {
         self.tryActivate(registration) catch {};
     }
 
-    /// TODO(bfw1, GitHub #626): a dedicated worker made while its page is
-    /// kept starts kept. Stub for the red tests; the fix fills it.
+    /// The Window environment whose page `environment` belongs to: a
+    /// window client itself; for a dedicated worker, the Window at the top of
+    /// its owner chain (`Environment.owner`). Null when the chain ends
+    /// elsewhere - an owner that has gone, a dedicated worker a shared
+    /// worker made - or does not end.
+    pub fn ownerWindow(self: *const Registry, environment: *Environment) ?*Environment {
+        var current = environment;
+        var steps: usize = 0;
+        while (steps <= self.environments.items.len) : (steps += 1) {
+            switch (current.kind) {
+                .window => return current,
+                .dedicated_worker => {
+                    if (current.owner == 0) return null;
+                    current = self.findEnvironment(current.owner) orelse return null;
+                },
+                .shared_worker, .service_worker => return null,
+            }
+        }
+        return null;
+    }
+
+    /// A dedicated worker client made while the back/forward cache keeps the
+    /// page at the top of its owner chain - its script fetched while the page
+    /// was being kept - is kept with it (GitHub #626), as Chromium's
+    /// ServiceWorkerClient::InheritControllerFrom copies its creator's
+    /// is_in_back_forward_cache_.
     pub fn inheritCached(self: *Registry, environment: *Environment) void {
-        _ = self;
-        _ = environment;
+        if (environment.kind != .dedicated_worker or environment.cached) return;
+        const window = self.ownerWindow(environment) orelse return;
+        if (window.cached) self.enterCache(environment);
     }
 
     /// `environment`'s page entered the back/forward cache (`cached`), or is
@@ -2330,9 +2397,60 @@ pub const Registry = struct {
     /// each controllee ServiceWorkerClient::NotifyControllerLost, which sets
     /// its controller to null and fires controllerchange. So it loses its
     /// active service worker here, and hears so.
+    ///
+    /// A window's page is kept with its dedicated workers (GitHub #626,
+    /// [ruling bfw1-1]): each one whose owner chain leads to the window
+    /// (`ownerWindow`) - suspended with it, HTML "run a worker" step 8 - is
+    /// kept and shown again with it, and is no more "using" its registration
+    /// while kept than the window is. Chrome does the same:
+    /// DedicatedWorkerHostsForDocument::OnEnterBackForwardCache moves each
+    /// worker's client out of its version's controllees (chromium
+    /// 2e196eedb396); Safari takes a suspended worker's client off its
+    /// server (WebKit WorkerGlobalScope::suspend ->
+    /// unregisterServiceWorkerClient, 0a0eae469793); Firefox keeps counting
+    /// it, so a newer version waits until the page leaves the cache
+    /// (measured in Firefox 161: wpt-results/lanes/bfw1/measurements, mode
+    /// wactivate). All are marked before any of them leaves the controllees,
+    /// so the Activate or Clear Registration that leaving runs sees the
+    /// whole page out.
     pub fn setEnvironmentCached(self: *Registry, environment: *Environment, cached: bool) void {
         if (environment.cached == cached) return;
+        // 1. Mark the environment and the dedicated workers of its page.
         environment.cached = cached;
+        environment.kept_deliveries = 0;
+        if (environment.kind == .window) {
+            for (self.environments.items) |other| {
+                if (!self.keptWith(other, environment)) continue;
+                other.cached = cached;
+                other.kept_deliveries = 0;
+            }
+        }
+        // 2. What each one's leaving or coming back runs.
+        self.cacheTransition(environment, cached);
+        if (environment.kind != .window) return;
+        for (self.environments.items) |other| {
+            if (self.keptWith(other, environment)) self.cacheTransition(other, cached);
+        }
+    }
+
+    /// Whether `environment` is a dedicated worker of `window`'s page.
+    fn keptWith(self: *const Registry, environment: *Environment, window: *const Environment) bool {
+        if (environment.kind != .dedicated_worker) return false;
+        const top = self.ownerWindow(environment) orelse return false;
+        return top == window;
+    }
+
+    /// `environment` is kept from now on, and leaves its controller's
+    /// controllees (`setEnvironmentCached`).
+    fn enterCache(self: *Registry, environment: *Environment) void {
+        environment.cached = true;
+        environment.kept_deliveries = 0;
+        self.cacheTransition(environment, true);
+    }
+
+    /// The steps of `environment`'s entering the cache (`cached`) or leaving
+    /// it, its flag already set.
+    fn cacheTransition(self: *Registry, environment: *Environment, cached: bool) void {
         if (!cached) {
             const worker = environment.active_worker orelse return;
             if (worker.state != .redundant) return;
@@ -2423,14 +2541,38 @@ pub const Registry = struct {
         self.notifyEnvironment(environment, .{ .controller_change = controller });
     }
 
-    /// Post `message` to every environment whose origin is `url`'s.
+    /// Post `message` to every environment whose origin is `url`'s - but
+    /// not to a kept page's dedicated worker it cannot concern
+    /// (`broadcastConcerns`).
     fn notifySameOrigin(self: *Registry, url: []const u8, message: Message) void {
         const origin = scope_mod.originOf(self.allocator, url) catch return;
         defer self.allocator.free(origin);
         for (self.environments.items) |environment| {
             if (!std.mem.eql(u8, environment.origin, origin)) continue;
+            if (!broadcastConcerns(environment, message)) continue;
             self.notifyEnvironment(environment, message);
         }
+    }
+
+    /// Whether a registration's broadcast (`notifySameOrigin`) can change
+    /// anything in `environment`'s realm. Every realm of the origin is told,
+    /// and one with no object for what it names does nothing - except a
+    /// dedicated worker of a page the back/forward cache keeps (GitHub #626,
+    /// [ruling bfw1-1]), whose deliveries wait in its suspended event loop
+    /// and count toward its page's bound (Manager.countKept): one whose
+    /// realm made no ServiceWorkerContainer holds no ServiceWorkerRegistration
+    /// or ServiceWorker object, so of these it is told only its own
+    /// controller's state changes (the controller its realm keeps). A
+    /// worker that never used the API is not lost with its page to another
+    /// page's service worker churning, as a kept Window is not (realm.zig
+    /// `concerns`, GitHub #610).
+    fn broadcastConcerns(environment: *const Environment, message: Message) bool {
+        if (environment.kind != .dedicated_worker or !environment.cached or environment.has_container) return true;
+        return switch (message) {
+            .worker_state => |m| if (environment.active_worker) |w| w.id == m.worker else false,
+            .registration_slot, .update_found, .update_via_cache => false,
+            else => true,
+        };
     }
 
     // ------------------------------------------------------------------
@@ -2490,10 +2632,29 @@ pub const Registry = struct {
             if (matched != registration) continue;
             // 3.1.6. Not already controlled by the worker.
             if (environment.active_worker == worker) continue;
-            // A client the back/forward cache keeps cannot be claimed: it is
-            // told first, before its controllerchange (GitHub #596;
-            // Chromium's ClaimClients evicts it, kServiceWorkerClaim).
-            if (environment.cached) self.notifyEnvironment(environment, .{ .cached_eviction = .claimed });
+            // A window client the back/forward cache keeps cannot be
+            // claimed: it is told first, before its controllerchange (GitHub
+            // #596; Chromium's ClaimClients evicts it, kServiceWorkerClaim).
+            //
+            // A kept page's dedicated worker is claimed as any client is
+            // (GitHub #626, [ruling bfw1-1]): suspended with its page, it
+            // hears its controllerchange once the page is shown again, and
+            // the page stays kept - HTML's runnable tasks; the not restored
+            // reasons name "serviceworker-claimed" for the Document's own
+            // client only. Measured (wpt-results/lanes/bfw1/measurements,
+            // mode wclaim): Firefox 161 evicts the page, on purpose
+            // (ClientManagerService::Claim sends a frozen source
+            // EvictFromBFCache, and a worker's ClientSource evicts its
+            // ancestor window: WorkerPrivate::EvictFromBFCache); Safari 27.3
+            // keeps it and never claims the worker (WorkerGlobalScope::
+            // suspend took the client off its server); Chrome 159 keeps it,
+            // claims the worker, and its browser process dies at the
+            // traversal back - most likely, from the source,
+            // RestoreControlleeFromBackForwardCacheMap's CHECK on a client
+            // ClaimedByRegistration had put back among the live controllees
+            // after EvictFromBackForwardCache returned early for a client
+            // that is not a window (an inference, not measured).
+            if (environment.cached and environment.kind == .window) self.notifyEnvironment(environment, .{ .cached_eviction = .claimed });
             const previous = if (environment.active_worker) |w| w.registration else null;
             if (previous) |p| p.refs += 1;
             defer if (previous) |p| self.releaseRegistration(p);
