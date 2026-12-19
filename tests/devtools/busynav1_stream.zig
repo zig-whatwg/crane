@@ -43,12 +43,12 @@ pub fn giveUpWhenStopped(host: *BrowserHost) void {
 /// launcher keeps only a failure's) would not keep. Unset, nothing.
 fn noteToFile(note: BrowserHost.TestGiveUpNote) void {
     var line: [256]u8 = undefined;
-    const text = std.fmt.bufPrint(&line, "give-up note: outcome={s} waited_ms={d} longest_quiet_ms={d} runnable={?} cpu={?d}\n", .{
+    const text = std.fmt.bufPrint(&line, "give-up note: outcome={s} waited_ms={d} longest_quiet_ms={d} runnable={?} cpu_ns={?d}\n", .{
         @tagName(note.outcome),
         note.waited_ms,
         note.longest_quiet_ms,
         if (note.state) |s| s.runnable else null,
-        if (note.state) |s| s.cpu else null,
+        if (note.state) |s| s.cpu_ns else null,
     }) catch return;
     appendNote(text);
 }
@@ -64,7 +64,7 @@ fn appendNote(text: []const u8) void {
 
 fn readThread(tid: u64) ?BrowserHost.TestThreadState {
     const state = give_up.threadState(tid) orelse return null;
-    return .{ .cpu = state.cpu, .runnable = state.runnable };
+    return .{ .cpu_ns = state.cpu_ns, .runnable = state.runnable };
 }
 
 pub fn sleepMs(ms: u64) void {

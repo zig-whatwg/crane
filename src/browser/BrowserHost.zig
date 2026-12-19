@@ -98,9 +98,9 @@ pub const BrowserHost = struct {
     test_gave_up: if (builtin.is_test) std.atomic.Value(TestGaveUp) else void = if (builtin.is_test) .init(.no) else {},
 
     /// What the Browser's thread is doing, read from outside it
-    /// (`TestGiveUp.read`): its CPU time so far, in the OS's units, and
+    /// (`TestGiveUp.read`): its CPU time so far, in nanoseconds, and
     /// whether it runs or is ready to.
-    pub const TestThreadState = struct { cpu: u64, runnable: bool };
+    pub const TestThreadState = struct { cpu_ns: u64, runnable: bool };
 
     /// A test's give-up on a Browser that STOPPED, not one that is slow (GH
     /// #616): a call fails once the Browser's thread has been neither
@@ -167,7 +167,7 @@ pub const BrowserHost = struct {
             const state = self.give_up.read(self.tid);
             // A thread whose state cannot be read counts as working: the
             // whole limit still ends the wait.
-            const working = progressed or if (state) |s| s.runnable or (if (self.last) |l| l.cpu != s.cpu else false) else true;
+            const working = progressed or if (state) |s| s.runnable or (if (self.last) |l| l.cpu_ns != s.cpu_ns else false) else true;
             if (state) |s| self.last = s;
             self.looked_at = now;
             if (working) {
@@ -1041,12 +1041,12 @@ pub const BrowserHost = struct {
                 .stopped => {
                     self.test_gave_up.store(.stopped, .release);
                     if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
-                    log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d})", .{ watch.waitedMs(), watch.quietMs(), if (last) |l| l.cpu else null });
+                    log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d} ns)", .{ watch.waitedMs(), watch.quietMs(), if (last) |l| l.cpu_ns else null });
                 },
                 .limit => {
                     self.test_gave_up.store(.limit, .release);
                     if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
-                    log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d})", .{ watch.waitedMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+                    log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d} ns)", .{ watch.waitedMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu_ns else null });
                 },
                 .working, .quiet => unreachable,
             }
@@ -1059,7 +1059,7 @@ pub const BrowserHost = struct {
         if (watch.waitedMs() >= give_up.quiet_ms) {
             const last = watch.last;
             if (give_up.note) |note| note(.{ .outcome = .answered_late, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
-            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ watch.waitedMs(), give_up.quiet_ms, watch.longestQuietMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d} ns)", .{ watch.waitedMs(), give_up.quiet_ms, watch.longestQuietMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu_ns else null });
         }
         return true;
     }

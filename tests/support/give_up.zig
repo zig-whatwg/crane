@@ -130,13 +130,13 @@ pub const Elapsed = struct {
 pub const host_call_limit_ms: u64 = 180_000;
 
 /// What a thread of this process is doing, read from outside it by its id
-/// (std.Thread.getCurrentId on it): its CPU time so far, in the OS's own
-/// units (only its change is read), and whether it is running or ready to
-/// run - not waiting. A host call's give-up asks it of the Browser's thread
+/// (std.Thread.getCurrentId on it): its CPU time so far, in nanoseconds (in
+/// the OS's own steps: 10 ms on Linux, finer on macOS), and whether it is
+/// running or ready to run - not waiting. A host call's give-up asks it of the Browser's thread
 /// (GH #616): a starved thread is runnable and slow, a stopped one waits and
 /// uses nothing.
 pub const ThreadState = struct {
-    cpu: u64,
+    cpu_ns: u64,
     runnable: bool,
 };
 
@@ -178,6 +178,11 @@ fn linuxThreadState(tid: u64) ?ThreadState {
     return parseLinuxStat(buf[0..n]);
 }
 
+/// /proc's utime and stime count clock ticks of USER_HZ, which the kernel
+/// fixes at 100 for user space on every architecture (proc(5):
+/// sysconf(_SC_CLK_TCK); include/asm-generic/param.h).
+const ns_per_clock_tick: u64 = std.time.ns_per_s / 100;
+
 /// One /proc/<pid>/task/<tid>/stat line: the name (field 2) is in
 /// parentheses and may hold spaces and parentheses itself, so the fields are
 /// counted from the LAST `)` (proc(5)).
@@ -190,7 +195,7 @@ pub fn parseLinuxStat(text: []const u8) ?ThreadState {
     if (fields[0].len != 1) return null;
     const utime = std.fmt.parseInt(u64, fields[11], 10) catch return null;
     const stime = std.fmt.parseInt(u64, fields[12], 10) catch return null;
-    return .{ .cpu = utime + stime, .runnable = fields[0][0] == 'R' };
+    return .{ .cpu_ns = (utime + stime) *| ns_per_clock_tick, .runnable = fields[0][0] == 'R' };
 }
 
 /// <sys/proc_info.h> struct proc_threadinfo.
@@ -221,5 +226,5 @@ fn darwinThreadState(tid: u64) ?ThreadState {
     var info: ProcThreadInfo = undefined;
     const size: c_int = @sizeOf(ProcThreadInfo);
     if (darwin.proc_pidinfo(std.c.getpid(), PROC_PIDTHREADID64INFO, tid, &info, size) != size) return null;
-    return .{ .cpu = info.pth_user_time +% info.pth_system_time, .runnable = info.pth_run_state == TH_STATE_RUNNING };
+    return .{ .cpu_ns = info.pth_user_time +% info.pth_system_time, .runnable = info.pth_run_state == TH_STATE_RUNNING };
 }

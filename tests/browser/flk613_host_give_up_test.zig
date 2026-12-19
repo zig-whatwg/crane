@@ -28,7 +28,7 @@ const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = t
 
 fn readThread(tid: u64) ?BrowserHost.TestThreadState {
     const state = give_up.threadState(tid) orelse return null;
-    return .{ .cpu = state.cpu, .runnable = state.runnable };
+    return .{ .cpu_ns = state.cpu_ns, .runnable = state.runnable };
 }
 
 fn currentTid() u64 {
@@ -185,7 +185,7 @@ test "a thread reads runnable, its CPU time moving, while it spins, and not runn
     try testing.expect(first.runnable);
     // Its CPU time moves (as fast as the host gives it a core).
     const deadline: give_up.Deadline = .default();
-    while (give_up.threadState(spinner_tid).?.cpu == first.cpu) {
+    while (give_up.threadState(spinner_tid).?.cpu_ns == first.cpu_ns) {
         deadline.check("a spinning thread's CPU time to move") catch return error.CpuTimeStill;
         sleepMs(10);
     }
@@ -206,7 +206,7 @@ test "a thread reads runnable, its CPU time moving, while it spins, and not runn
 test "a /proc task stat line reads its state and CPU time, counted past a name with spaces and parentheses" {
     const state = give_up.parseLinuxStat("4242 (crane (a) b) R 1 1 1 0 -1 4194304 10 0 0 0 7 5 0 0 20 0 1 0 100 0 0\n").?;
     try testing.expect(state.runnable);
-    try testing.expectEqual(@as(u64, 12), state.cpu);
+    try testing.expectEqual(@as(u64, 12 * 10 * std.time.ns_per_ms), state.cpu_ns);
     try testing.expect(!give_up.parseLinuxStat("4242 (x) S 1 1 1 0 -1 0 0 0 0 0 3 4 0 0 20 0 1 0 100 0 0").?.runnable);
     try testing.expect(give_up.parseLinuxStat("4242 (x) S 1") == null);
 }
