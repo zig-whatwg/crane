@@ -116,6 +116,17 @@ pub const WorkerEventLoop = struct {
     microtasks: ?*QueuedMicrotask = null,
     /// What a test build holds (`WaitProbe`); nothing outside one.
     probe: if (builtin.is_test) WaitProbe else void = if (builtin.is_test) .{} else {},
+    /// TODO(bfw2, GitHub #632, #633): who hears the worker's park and
+    /// resumption, and the hold budget's trip. Stub for the red tests: never
+    /// called yet.
+    suspension: ?SuspensionHooks = null,
+
+    /// TODO(bfw2): stub.
+    pub const SuspensionHooks = struct {
+        context: *anyopaque,
+        changed: *const fn (context: *anyopaque, suspended: bool) void,
+        hold_limit: *const fn (context: *anyopaque) void,
+    };
 
     /// The most a turn waits while the engine or the network has work in
     /// flight that will finish without posting to the sink.

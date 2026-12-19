@@ -13,9 +13,11 @@
 //!   page is kept, and the worker, shown again, has no controller and hears
 //!   controllerchange.
 //!
-//! The page is evicted only when its worker would hold more than the bound
-//! (64 deliveries), saying "masked". A worker of a page that is shown hears
-//! everything live, as before.
+//! The page is evicted only when its worker would hold more than the bound,
+//! saying "masked": since GitHub #633 ([ruling bfw2-4]) the one byte budget
+//! every suspended worker holds to (runtime.task_sink `hold_budget_bytes`),
+//! which superseded the 64-delivery count. A worker of a page that is shown
+//! hears everything live, as before.
 //!
 //! Measured in Chrome 159, Firefox 161 and Safari 27.3
 //! (wpt-results/lanes/bfw1/measurements): Chrome keeps the page but its
@@ -89,7 +91,8 @@ fn serviceWorker(comptime version: []const u8) []const u8 {
         \\  if (type === 'claim') event.waitUntil(self.clients.claim().then(done));
         \\  else if (type === 'store') event.waitUntil(self.clients.matchAll({ type: 'worker' }).then(list => { self.stored = list; done(); }));
         \\  else if (type === 'post') {
-        \\    for (const client of self.stored || []) for (let i = 0; i < event.data.count; i++) client.postMessage('m' + i);
+        \\    const pad = 'x'.repeat(event.data.pad || 0);
+        \\    for (const client of self.stored || []) for (let i = 0; i < event.data.count; i++) client.postMessage('m' + i + pad);
         \\    done();
         \\  }
         \\});
@@ -158,7 +161,7 @@ const b_page = page("b",
     \\    const r = await navigator.serviceWorker.getRegistration('/app/');
     \\    if (mode === 'claim') await ask(r.active, 'claim');
     \\    else if (mode === 'post') await ask(r.active, 'post', { count: 2 });
-    \\    else if (mode === 'bound') await ask(r.active, 'post', { count: 70 });
+    \\    else if (mode === 'bound') await ask(r.active, 'post', { count: 3, pad: 512 * 1024 });
     \\    else if (mode === 'activate') await activated(await navigator.serviceWorker.register('/sw2.js', { scope: '/app/' }));
     \\    else if (mode === 'unregister') { if (!(await r.unregister())) throw new Error('not unregistered'); }
     \\  })());
@@ -381,7 +384,9 @@ test "bfw1: a kept page's worker whose registration is unregistered stays kept, 
     try fixture.expectWorker(t, "{\"events\":\"controllerchange:none\",\"controller\":\"none\",\"ping\":\"net\"}");
 }
 
-test "bfw1: a kept page whose worker would hold too many service worker deliveries is evicted, saying masked" {
+test "bfw1: a kept page whose worker would hold more service worker deliveries than its hold budget is evicted, saying masked" {
+    // Three messages of 512 KiB: past the 1 MiB budget, far below the 64
+    // deliveries the bound counted before GitHub #633.
     const fixture = try Fixture.start();
     defer fixture.stop();
     const t = try fixture.tab();

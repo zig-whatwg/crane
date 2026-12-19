@@ -70,6 +70,24 @@ pub const CrossThreadTask = struct {
     /// thread (runtime.SlabAllocator.generationOf): a Window freed since,
     /// its slot reissued, compares unequal and its task is dropped.
     global_generation: u64 = 0,
+    /// The bytes `data` holds beyond the task itself - a message's
+    /// serialization - for the hold budget of a suspended worker's sink
+    /// (`TaskSink.chargeHeld`): 0 for a task that carries no payload.
+    size: usize = 0,
+};
+
+/// The most a suspended worker's sink holds (GitHub #633) - TODO(bfw2):
+/// stub for the red tests; the fix fills in the meter.
+pub const hold_budget_bytes: u64 = 1 << 20;
+
+/// What each held item is charged on top of its payload (GitHub #633).
+pub const hold_item_bytes: u64 = 256;
+
+/// A sink's hold meter (`TaskSink.hold`). TODO(bfw2): stub.
+pub const HoldMeter = struct {
+    pub const State = enum(u8) { off, holding, tripped, spent };
+    state: std.atomic.Value(State) = .init(.off),
+    bytes: std.atomic.Value(u64) = .init(0),
 };
 
 /// What a test build counts and holds, for the tests that pin how a loop
@@ -139,6 +157,9 @@ pub const TaskSink = struct {
     /// owner's loop this is. A loop with a source left is not idle: a worker
     /// that is running may post at any time (`hasPendingWork`).
     sources: std.atomic.Value(u32) = .init(0),
+    /// The hold meter while the worker this sink feeds is suspended
+    /// (GitHub #633). TODO(bfw2): stub.
+    hold: HoldMeter = .{},
     probe: Probe = .{},
 
     /// A new sink, its one reference the caller's (the loop's).
@@ -366,6 +387,38 @@ pub const TaskSink = struct {
             .clock = .awake,
         } } else .none;
         futexIo().futexWaitTimeout(u32, &self.wake.raw, seen, timeout) catch {};
+    }
+
+    /// TODO(bfw2, GitHub #633): the worker this sink feeds is suspended:
+    /// what is posted from now on is charged. Stub for the red tests.
+    pub fn beginHolding(self: *TaskSink) void {
+        _ = self;
+    }
+
+    /// TODO(bfw2): the worker is resumed. Stub.
+    pub fn endHolding(self: *TaskSink) void {
+        _ = self;
+    }
+
+    /// TODO(bfw2): charge `bytes` while holding; whether this charge went
+    /// past the budget. Stub: charges nothing.
+    pub fn chargeHeld(self: *TaskSink, bytes: u64) bool {
+        _ = self;
+        _ = bytes;
+        return false;
+    }
+
+    /// TODO(bfw2): whether the budget was passed and not yet answered.
+    /// Stub.
+    pub fn takeHoldTrip(self: *TaskSink) bool {
+        _ = self;
+        return false;
+    }
+
+    /// TODO(bfw2): the bytes charged since the worker was suspended. Stub.
+    pub fn heldBytes(self: *TaskSink) u64 {
+        _ = self;
+        return 0;
     }
 
     /// A source that may post was added (a worker started for this loop).

@@ -199,6 +199,15 @@ pub const PortMessage = struct {
         return self;
     }
 
+    /// The bytes the message holds beyond itself: its serialization and the
+    /// transferred ArrayBuffers' contents - what a suspended worker's hold
+    /// budget charges it (`End.post`, GitHub #633).
+    pub fn byteSize(self: *const PortMessage) u64 {
+        var bytes: u64 = self.serialized.len;
+        for (self.array_buffers) |contents| bytes += contents.len;
+        return bytes;
+    }
+
     /// The data holders, which the caller now holds (each one to receive or
     /// discard). OWNED slice (`allocator`).
     pub fn takeHolders(self: *PortMessage) []TransferDataHolder {
