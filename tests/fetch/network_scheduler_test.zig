@@ -565,9 +565,9 @@ test "a destination that speaks HTTP/2 is not limited to six transfers" {
     var url_buf: [256]u8 = undefined;
     var request = get(try urlFor(&url_buf, server, "/get"));
     request.network = &context;
-    var destination_buf: [network.network_context.max_host_key]u8 = undefined;
+    var destination_buf: [network.network_context.max_group_key]u8 = undefined;
     // As a head over HTTP/2 records it: its requests share one connection.
-    try context.noteMultiplexed(network.network_context.destinationOf(&destination_buf, request.url).?);
+    try context.noteMultiplexed(network.network_context.connectionGroupOf(&destination_buf, request.url, request.connection_key).?);
     var outcomes: [8]Outcome = @splat(.{});
     for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &request, Outcome.record, outcome);
     try testing.expectEqual(@as(usize, 0), scheduler.waitingForSlot());

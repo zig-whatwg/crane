@@ -29,6 +29,7 @@ const curl_error = @import("curl_error.zig");
 const platform = @import("platform");
 const kit_curl = @import("kit_curl_share");
 const scheduler = @import("scheduler.zig");
+const network_context = @import("network_context.zig");
 const content_coding = @import("../content_coding/root.zig");
 
 // =============================================================================
@@ -37,8 +38,9 @@ const content_coding = @import("../content_coding/root.zig");
 //
 // curl's global initialization is the process's (crane.Process holds a
 // reference from its start to its end). Connections are not: each Browser's
-// network context keeps its own connection share (network_context.zig), so a
-// Browser reuses its own connections and never another's.
+// network context keeps its own connection shares, one per connection key
+// (network_context.zig Pool), so a Browser reuses its own connections and
+// never another's.
 
 /// How many holders curl's global state has (reference counted, thread-safe).
 // process-wide: libcurl's global init (curl_global_init/curl_global_cleanup) is one per process by libcurl's contract, whatever the number of Browsers; this counts its holders (crane.Process, each Browser's network) and is read and written only under global_init_mutex
@@ -749,6 +751,12 @@ pub const Transfer = struct {
     /// (the scheduler's, NetworkScheduler.pump), in milliseconds; its
     /// response carries it (NetworkResponse.queue_wait_ms).
     queue_wait_ms: f64 = 0,
+    /// The pool of its request's connection key it joined (its share is the
+    /// handle's CURLOPT_SHARE), and the context that keeps it: held until
+    /// `destroy` has cleaned the handle up. Null: none (a request with no
+    /// network context, or curl could not make a share).
+    pool: ?*network_context.Pool = null,
+    network: ?*network_context.NetworkContext = null,
 
     pub const Options = struct {
         /// The flag an abort sets. Null: the transfer's own.
@@ -789,14 +797,6 @@ pub const Transfer = struct {
         self.ctx.easy = handle;
         errdefer self.ctx.deinit();
 
-        // The Browser's connection share: its transfers reuse its own
-        // connections - which keeps sockets from running out - and never
-        // another Browser's. A request with no network context (a unit
-        // test's) opens its own.
-        if (request.network) |network| {
-            if (network.connectionShare()) |share| _ = curl.easy_setopt(handle, curl.CURLOPT_SHARE, share.curlShare());
-        }
-
         // Give curl somewhere to explain itself.
         //
         // Without this a transport failure is a bare CURLcode, and
@@ -814,6 +814,23 @@ pub const Transfer = struct {
             log.warn("{s} {s}: failed to configure the request (out of memory)", .{ request.method, request.url });
             return NetworkError.OutOfMemory;
         };
+
+        // The pool of the request's connection key (Fetch 2.6 "obtain a
+        // connection": its network partition key and credentials; the URL's
+        // origin is curl's to match within it): the transfer reuses its
+        // Browser's own connections of that key - which keeps sockets from
+        // running out - and never another Browser's, another top-level
+        // site's or another credentials class's (GH #611). A request with
+        // no network context (a unit test's) opens its own. Joined last,
+        // when nothing can fail any more: from here `destroy` lets it go,
+        // after curl has let go of the handle.
+        if (request.network) |network| {
+            if (network.connectionPool(request.connection_key)) |pool| {
+                self.pool = pool;
+                self.network = network;
+                _ = curl.easy_setopt(handle, curl.CURLOPT_SHARE, pool.curlShare());
+            }
+        }
 
         return self;
     }
@@ -861,6 +878,10 @@ pub const Transfer = struct {
     pub fn destroy(self: *Transfer) void {
         const allocator = self.allocator;
         curl.easy_cleanup(self.handle);
+        // Only now, with curl's handle gone from the share: a pool let go
+        // while a handle still counted on its share could not be closed
+        // (curl_share_cleanup: CURLSHE_IN_USE).
+        if (self.pool) |pool| self.network.?.releaseConnectionPool(pool);
         self.ctx.deinit();
         allocator.free(self.method);
         allocator.free(self.url);

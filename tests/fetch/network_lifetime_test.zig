@@ -46,15 +46,20 @@ test "each network context has connections of its own, and its end leaves the ot
     defer second.deinit();
 
     // No share until a transfer needs one.
-    try testing.expect(first.share == null);
-    try testing.expect(!first.share_tried);
+    try testing.expectEqual(@as(usize, 0), first.connectionPoolCount());
     try expectFetchOk(server, &first);
     try expectFetchOk(server, &second);
-    const first_share = first.connectionShare() orelse return error.NoShare;
-    const second_share = second.connectionShare() orelse return error.NoShare;
-    try testing.expect(first_share != second_share);
+    // The requests' connection key (`.{}`: no client, no credentials); each
+    // pool asked for is let go at once, as a transfer lets go of its own.
+    const first_share = first.connectionPool(.{}) orelse return error.NoShare;
+    first.releaseConnectionPool(first_share);
+    const second_share = second.connectionPool(.{}) orelse return error.NoShare;
+    second.releaseConnectionPool(second_share);
+    try testing.expect(first_share.share != second_share.share);
     // Asked again, a context answers its one share.
-    try testing.expectEqual(first_share, first.connectionShare().?);
+    const again = first.connectionPool(.{}) orelse return error.NoShare;
+    first.releaseConnectionPool(again);
+    try testing.expectEqual(first_share, again);
 
     // The first ends - its connections with it - and the second still
     // fetches through its own.
@@ -83,7 +88,9 @@ test "two network contexts' shares lock independently: holding one's connection 
 
     // The first Browser's connection cache, held - as a transfer of it holds
     // it while it takes a connection.
-    const held = first.connectionShare() orelse return error.NoShare;
+    const pool = first.connectionPool(.{}) orelse return error.NoShare;
+    defer first.releaseConnectionPool(pool);
+    const held = pool.share;
     held.hold(.connect);
     var released = false;
     defer if (!released) held.release(.connect);
