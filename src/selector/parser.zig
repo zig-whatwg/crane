@@ -46,6 +46,42 @@ pub const SelectorList = struct {
     /// to their sole shared owner; the view is never separately destroyed.
     shared_owner: ?*@import("nesting.zig").SharedList = null,
 
+    /// Whether a :has() in this list is evaluated on another element than
+    /// the one the list is matched against (ComplexSelector.has_outside_subject), with
+    /// `subject` false when the list itself is matched against other
+    /// elements. The positions dom.selector_matching's StateReads.non_subject
+    /// counts in style matching.
+    pub fn hasOutsideSubject(self: *const SelectorList, subject: bool) bool {
+        for (self.selectors) |*complex| {
+            if (complex.hasOutsideSubject(subject)) return true;
+        }
+        return false;
+    }
+
+    /// Whether a DOM query matching this list keeps its :has() results
+    /// (ComplexSelector.has_outside_subject, set at the parse): one load a
+    /// complex selector.
+    pub fn keepsHasResults(self: *const SelectorList) bool {
+        for (self.selectors) |*complex| {
+            if (complex.has_outside_subject) return true;
+        }
+        return false;
+    }
+
+    pub fn compoundHasOutsideSubject(compound: *const CompoundSelector, subject: bool) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .PseudoClass => |*pseudo| switch (pseudo.kind) {
+                .Has => if (!subject) return true,
+                .Is, .Where, .Not => |argument| if (argument.hasOutsideSubject(subject)) return true,
+                .NthChild, .NthLastChild => |pattern| if (pattern.of) |of| if (of.hasOutsideSubject(false)) return true,
+                .Host => |argument| if (argument) |host| if (host.hasOutsideSubject(false)) return true,
+                else => {},
+            },
+            else => {},
+        };
+        return false;
+    }
+
     pub fn deinit(self: *SelectorList) void {
         invariant.assert(self.shared_owner == null, @src());
         self.deinitContents();
@@ -165,6 +201,18 @@ pub const ComplexSelector = struct {
     /// is written.
     is_relative: bool = false,
 
+    /// A :has() of this selector is evaluated on another element than the
+    /// one the selector is matched against - in a compound left of a
+    /// combinator, or in an argument matched against other elements
+    /// (:nth-child(of S), :host(S)): a DOM query keeps that :has()'s results
+    /// for the call (dom.selector_matching QueryHas; GitHub #622). Set by
+    /// `Parser.parse` on the outermost list's selectors, once per parse, so a
+    /// query reads a field instead of walking its list every call (the walk
+    /// read 93 instructions on closest('article.card'), [ruling has1-12]).
+    /// Beside is_relative in the struct's padding: no byte of any parsed
+    /// list ([ruling has1-13]; a test pins it).
+    has_outside_subject: bool = false,
+
     /// For relative selectors, the initial combinator
     initial_combinator: ?Combinator = null,
 
@@ -184,6 +232,15 @@ pub const ComplexSelector = struct {
     }
 
     /// Calculate specificity of this complex selector
+    /// SelectorList.hasOutsideSubject for this one selector.
+    pub fn hasOutsideSubject(self: *const ComplexSelector, subject: bool) bool {
+        if (SelectorList.compoundHasOutsideSubject(&self.compound, subject)) return true;
+        for (self.combinators) |*pair| {
+            if (SelectorList.compoundHasOutsideSubject(&pair.compound, false)) return true;
+        }
+        return false;
+    }
+
     pub fn calculateSpecificity(self: *const ComplexSelector) Specificity {
         var spec = self.compound.calculateSpecificity();
 
@@ -1059,6 +1116,7 @@ pub const Parser = struct {
         errdefer list.deinit();
         self.current_token = self.tokens[self.tokens.len - 1];
         list.strings = try self.strings.toOwnedSlice(self.allocator);
+        for (list.selectors) |*complex| complex.has_outside_subject = complex.hasOutsideSubject(true);
         return list;
     }
 

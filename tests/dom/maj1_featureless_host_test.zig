@@ -43,7 +43,7 @@ const Fixture = struct {
         var ast = try rules.parseSelector(a, text, map);
         defer ast.deinit();
         var reads: dom.selector_matching.StateReads = .{};
-        var matcher = dom.selector_matching.StyleMatcher.initForHost(self.host, self.shadow, &reads) orelse return error.MissingMatcher;
+        var matcher = dom.selector_matching.StyleMatcher.initForHost(self.host, self.shadow, &reads, null) orelse return error.MissingMatcher;
         return matcher.matchesHost(self.host, &ast.selectors[0], pseudo);
     }
 
