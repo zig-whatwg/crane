@@ -914,7 +914,14 @@ pub fn notifyMutationObservers(agent: *MutationObserverAgent) !void {
             // free them all again, a double free whenever wrapping or the
             // call failed (lane leaks6).
             observer_registrations.invokeCallback(mo_instance, records.items) catch |err| {
-                log.warn("invoking an observer's callback failed: {s}", .{@errorName(err)});
+                // The host's abort ended the callback (a navigation away,
+                // Runtime.terminateExecution, the Browser's stop): no
+                // failure (engine.Error.ScriptAborted; GitHub #612).
+                if (err == error.ScriptAborted) {
+                    log.debug("an observer's callback was aborted", .{});
+                } else {
+                    log.warn("invoking an observer's callback failed: {s}", .{@errorName(err)});
+                }
             };
         }
     }

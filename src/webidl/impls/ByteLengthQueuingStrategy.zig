@@ -116,6 +116,9 @@ fn byteLengthSizeSteps(data: ?*anyopaque, arguments: []const runtime.JSValue) ru
                 error.OutOfMemory => error.OutOfMemory,
                 error.TypeError => error.TypeError,
                 error.ExceptionPending => error.ExceptionPending,
+                // An abort in flight: nothing to throw (engine.Error), as
+                // for a pending exception.
+                error.ScriptAborted => error.ExceptionPending,
                 error.NotSupported => error.NotSupported,
                 error.DataCloneError => error.DataCloneError,
                 error.OperationFailed, error.ExceptionReported, error.MutedScriptError => error.OperationFailed,

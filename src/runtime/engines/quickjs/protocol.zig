@@ -386,6 +386,13 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 /// destroyWindowRealm detached - with OperationFailed, nothing called, thrown
 /// or reported, as the V8 adapter does (engine_protocol.zig
 /// invokeCallbackFunction; tests/v8/page_realm_operations_test.zig pins it).
+/// TODO (once linked, with [script_abort] and [agent_kill]): a call the
+/// host's abort ended answers error.ScriptAborted, never OperationFailed and
+/// never a throw (engine.Error; GitHub #612): the interrupt handler
+/// (JS_SetInterruptHandler) that ends the script makes QuickJS throw an
+/// uncatchable error, which JS_IsUncatchableError tells apart from a
+/// script's throw. A killed agent's callback is refused with ScriptAborted
+/// too.
 // TODO(refcount step 7, docs/engine-protocol.md "Deferred teardown"): when
 // this adapter binds platform objects and invokes callbacks, it counts every
 // binding entry and every native-to-script callback invocation on the agent's

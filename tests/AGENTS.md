@@ -143,7 +143,10 @@ to read info logs): a Debug build's default would analyse and emit every
 `log.debug` site in every test executable, for output nobody prints (lane
 compiletime1). To read debug logs in a local diagnosis, build with
 `-Dtest-log-level=debug`, which compiles and prints them;
-tests/infra/test_log_level_test.zig pins the defaults.
+tests/infra/test_log_level_test.zig pins the defaults. A test that asserts a
+path logs no warning reads `@import("root").logs.warnings(.scope)` before and
+after it: the runner counts every thread's warn-and-above lines by scope, the
+busy Browser's excepted (GitHub #612).
 
 - **Seeds.** `zig build test` uses a seed hashed from each executable's bytes,
   printed in that suite's summary line, so an unchanged suite keeps its plan

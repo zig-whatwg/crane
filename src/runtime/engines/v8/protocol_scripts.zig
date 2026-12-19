@@ -70,10 +70,13 @@ pub fn prepareToRunScript(realm: Context) Error!ScriptScope {
         // its memory limit (memory_limit.zig; GH #418): "do not run", as HTML
         // "check if we can run script" answers for scripting disabled. One
         // load of the record the count is on.
+        // The refusal is an abort's (engine.killAgent: "every later entry
+        // into the agent's script fails as an aborted one does";
+        // engine.Error.ScriptAborted, GitHub #612), never the engine failing.
         const record: *protocol_agents.AgentRecord = @alignCast(@fieldParentPtr("prepared_scripts", count));
         if (record.memory_limit.isExceeded()) {
             entered.leave();
-            return error.OperationFailed;
+            return error.ScriptAborted;
         }
         count.* += 1;
     }
@@ -327,6 +330,26 @@ fn evaluate(scope: ScriptScope, source: engine.ScriptSource, url: []const u8, ho
     return evaluation;
 }
 
+/// Whether the host's abort ended `evaluation` (HTML 8.1.4.5 "abort a
+/// running script": abortRunningScript, abortInterruptedScript, killAgent,
+/// the memory limit; engine.Error.ScriptAborted, GitHub #612). V8's TryCatch
+/// catches the termination as it catches a throw (HasCaught), and the
+/// evaluation hands it on as what the script threw; the isolate is still
+/// terminating here, inside the evaluation's microtask-suppressed body,
+/// whose raised call depth made that TryCatch rethrow it (V8 api.cc
+/// TryCatch::~TryCatch). The question is asked here, as Blink asks
+/// isolate->IsExecutionTerminating() before it reports
+/// (bindings/core/v8/v8_initializer.cc MessageHandlerInMainThread; V8's own
+/// Isolate::ReportPendingMessages skips an exception script cannot catch;
+/// chromium 28518395e752, v8 a4ced0e705cf; BSD - the design, not the code).
+/// Reported, the termination reached the host's reporter as an uncaught
+/// exception. A parse error is never an abort: the script did not start.
+fn abortedEvaluation(isolate: *ffi.Isolate, evaluation: *const Evaluation) bool {
+    if (evaluation.parseFailed()) return false;
+    if (evaluation.thrown() == null) return false;
+    return ffi.v8_Isolate_IsExecutionTerminating(isolate);
+}
+
 /// Steps 5-8.3.1 of "run a classic script" - the evaluation, and the report
 /// of what it threw - as a body v8_RunWithMicrotasksSuppressed runs. V8's
 /// kAuto policy performs a microtask checkpoint whenever its call depth
@@ -350,6 +373,9 @@ const EvaluateAndReport = struct {
     failure: ?Error = null,
     /// Out: the evaluation threw, and it was reported.
     threw: bool = false,
+    /// Out: the host's abort ended the evaluation (`abortedEvaluation`):
+    /// nothing was reported.
+    aborted: bool = false,
     /// Out: the normal completion's value, OWNED, when kept.
     value: ?*ffi.Value = null,
 
@@ -362,7 +388,13 @@ const EvaluateAndReport = struct {
         };
         defer evaluation.free();
         // 8. An abrupt completion, rethrow errors false (8.3): 1. report an
-        // exception for the global.
+        // exception for the global - unless the host's abort ended the
+        // script, which HTML 8.1.4.5 ends "without an exception": there is
+        // nothing to report (`abortedEvaluation`).
+        if (abortedEvaluation(self.scope.isolate, &evaluation)) {
+            self.aborted = true;
+            return;
+        }
         if (evaluation.thrown()) |info| {
             var error_info = protocolErrorInfo(info, self.realm);
             // The parse error, as opposed to what evaluation threw.
@@ -380,6 +412,8 @@ const EvaluateAndReport = struct {
         ffi.v8_RunWithMicrotasksSuppressed(self.scope.isolate, run, self);
         cleanUpAfterRunningScript(self.scope);
         if (self.failure) |err| return err;
+        // The host's abort ended it: nothing reported, nothing pending.
+        if (self.aborted) return error.ScriptAborted;
         // 8.3.3: return the evaluation status - reported, nothing pending.
         if (self.threw) return error.ExceptionReported;
     }
@@ -423,6 +457,9 @@ const EvaluateRethrowing = struct {
     failure: ?Error = null,
     /// Out: v8_Script_RunRethrowingErrors' answer.
     outcome: c_int = 0,
+    /// Out: the host's abort ended the script - not a throw: what is in
+    /// flight is the termination (`abortedEvaluation`).
+    aborted: bool = false,
 
     fn run(data: ?*anyopaque) callconv(.c) void {
         const self: *EvaluateRethrowing = @ptrCast(@alignCast(data orelse return));
@@ -439,6 +476,9 @@ const EvaluateRethrowing = struct {
             return;
         };
         self.outcome = ffi.v8_Script_RunRethrowingErrors(self.scope.context(), text.text, name, text.line_offset, text.column_offset, self.host_defined, self.muted_errors);
+        // Asked inside the body, where the termination is still in force
+        // (`abortedEvaluation`).
+        if (self.outcome != 0 and self.outcome != 2) self.aborted = ffi.v8_Isolate_IsExecutionTerminating(isolate);
     }
 };
 
@@ -462,12 +502,15 @@ pub fn runClassicScriptRethrowingErrors(realm: Context, source: engine.ScriptSou
     // 8.1.1, 8.2.1, 9: clean up after running script.
     cleanUpAfterRunningScript(call.scope);
     if (call.failure) |err| return err;
+    // The host's abort ended it: the termination is in flight - nothing to
+    // throw over it (engine.Error.ScriptAborted).
+    if (call.aborted) return error.ScriptAborted;
     return switch (call.outcome) {
         // 10: a normal completion.
         0 => {},
         // 8.2.2: muted - nothing pending; the host throws the NetworkError.
         2 => error.MutedScriptError,
-        // 8.1.2: the original exception, pending; or a termination going on.
+        // 8.1.2: the original exception, pending.
         else => error.ExceptionPending,
     };
 }
@@ -537,8 +580,8 @@ pub fn evaluateClassicScriptToString(realm: Context, source: engine.ScriptSource
         report(entered.isolate, error_info, reporter);
         return error.ExceptionReported;
     }
-    // Null without a throw only for a terminating isolate.
-    const string = call.result orelse return error.OperationFailed;
+    // Null without a throw only for a terminating isolate: the host's abort.
+    const string = call.result orelse return error.ScriptAborted;
     defer ffi.v8_String_Dispose(string);
     const length = ffi.v8_String_Utf8Length(string);
     if (length <= 0) return allocator.alloc(u8, 0);

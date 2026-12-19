@@ -825,7 +825,14 @@ fn notifyIntersectionObservers(data: ?*anyopaque) void {
     for (observers) |held| {
         const internal = held.live() orelse continue;
         invokeCallback(internal) catch |err| {
-            log.warn("invoking an intersection observer's callback failed: {s}", .{@errorName(err)});
+            // The host's abort ended the callback (a navigation away,
+            // Runtime.terminateExecution, the Browser's stop): no failure
+            // (engine.Error.ScriptAborted; GitHub #612).
+            if (err == error.ScriptAborted) {
+                log.debug("an intersection observer's callback was aborted", .{});
+            } else {
+                log.warn("invoking an intersection observer's callback failed: {s}", .{@errorName(err)});
+            }
         };
         // Its entries delivered, an observer that observes nothing leaves
         // the list (`listWhileActive`).
