@@ -132,9 +132,10 @@ pub const BrowserHost = struct {
 
     /// A test's watch on the Browser's thread over one wait (GH #616,
     /// #631), test builds only: whether the thread still works - it is
-    /// runnable, or its CPU time moved since the last look, or the caller
-    /// saw a sign of work of its own (a page's count that grew) - and how
-    /// long it has done none of these. A host call's give-up
+    /// runnable, or it has used more than a quiet thread's share of CPU
+    /// (`quiet_cpu_share`) since its quiet stretch began, or the caller saw
+    /// a sign of work of its own (a page's count that grew) - and how long
+    /// it has done none of these. A host call's give-up
     /// (`waitWhileWorking`) and a test's own wait on a page's progress share
     /// it, so both tell a Browser that STOPPED from one a starved host makes
     /// slow the same way: `stopped` after `give_up.quiet_ms` without work,
@@ -151,6 +152,23 @@ pub const BrowserHost = struct {
         last: ?TestThreadState = null,
         /// The longest stretch without work so far.
         longest_quiet_ns: u64 = 0,
+        /// The CPU time the thread used in the current quiet stretch, its
+        /// looks only (`skip` leaves a probe's out).
+        stretch_cpu_ns: u64 = 0,
+
+        /// The CPU share of a quiet stretch at or under which the thread
+        /// is not working: 1 in 100. An idle Browser's loop still turns a
+        /// few times a second (tabclose1_idle_loop_test: "a handful of loop
+        /// turns a second", each waking for its timers and its inbox), and
+        /// each turn costs microseconds: well under 1%. Counted as work,
+        /// any movement of the CPU time kept an idle Browser from ever
+        /// reading stopped - the busy-page tests' wait on an idle page ran
+        /// to its 180 s whole limit, not its 30 s quiet one, once in 15 runs
+        /// on Linux (CPU time in 10 ms ticks) and in every run where it
+        /// moves by nanoseconds (GH #631). A thread at work uses most of
+        /// the stretch, and a starved one is runnable, which counts as work
+        /// whatever its share.
+        pub const quiet_cpu_share: u64 = 100;
 
         pub const Verdict = enum { working, quiet, stopped, limit };
 
@@ -165,14 +183,19 @@ pub const BrowserHost = struct {
         pub fn look(self: *TestWorkWatch, progressed: bool) Verdict {
             const now = platform.monotonicNow().ns;
             const state = self.give_up.read(self.tid);
+            if (state) |s| if (self.last) |l| {
+                self.stretch_cpu_ns +|= s.cpu_ns -| l.cpu_ns;
+            };
+            const stretch_ns = now - self.working_at;
             // A thread whose state cannot be read counts as working: the
             // whole limit still ends the wait.
-            const working = progressed or if (state) |s| s.runnable or (if (self.last) |l| l.cpu_ns != s.cpu_ns else false) else true;
+            const working = progressed or if (state) |s| s.runnable or self.stretch_cpu_ns *| quiet_cpu_share > stretch_ns else true;
             if (state) |s| self.last = s;
             self.looked_at = now;
             if (working) {
                 self.longest_quiet_ns = @max(self.longest_quiet_ns, now - self.working_at);
                 self.working_at = now;
+                self.stretch_cpu_ns = 0;
             }
             if (now - self.working_at >= self.give_up.quiet_ms *| std.time.ns_per_ms) return .stopped;
             if (now - self.began >= self.give_up.limit_ms *| std.time.ns_per_ms) return .limit;
@@ -1008,8 +1031,9 @@ pub const BrowserHost = struct {
     }
 
     /// Test builds (GH #616): wait for `signal` while the Browser's thread
-    /// works - it is runnable, or its CPU time moved since the last look -
-    /// and give up once it has done neither for `give_up.quiet_ms` (it
+    /// works - it is runnable, or it uses more than a quiet thread's share
+    /// of CPU (`TestWorkWatch`, which a test's wait on a page's progress
+    /// shares) - and give up once it has done neither for `give_up.quiet_ms` (it
     /// stopped: blocked, or waiting for what will not come), or once
     /// `give_up.limit_ms` have passed in all (it works and never answers).
     /// Whether `signal` was set. A starved host makes one unit of the
