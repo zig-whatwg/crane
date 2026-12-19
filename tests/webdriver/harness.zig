@@ -112,7 +112,7 @@ pub const Harness = struct {
     pub fn settle(self: *Harness) void {
         var turns: usize = 0;
         while (turns < 40) : (turns += 1) {
-            const worked = self.browser.runEventLoopBlocking(25) catch return;
+            const worked = self.browser.runEventLoopUntilIdle(25) catch return;
             if (!worked) return;
         }
     }
