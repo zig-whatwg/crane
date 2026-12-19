@@ -32,6 +32,16 @@
 //!   name (`const T = std.Io.Timestamp;`);
 //! - `js-clock`: `performance.now()` and `Date.now()` inside a string
 //!   literal - a script a test runs.
+//! - `host-limit` (GH #625): a limit a test passes to a BrowserHost call -
+//!   `evaluate`'s fifth argument, the `.timeout_ms` of the options literal of
+//!   `navigate`, `reload` or `traverseHistoryAndWait`, and the `.timeout_ms`
+//!   of any `NavigateOptions` value - that is not, directly,
+//!   `give_up.hostCall(...)` or `give_up.assertedTimeout(...)`. The product
+//!   applies that limit on the host's clock, so a test's give-up hides there
+//!   from the reads above: a 5 s limit a stalled host reaches without a
+//!   single read in the test. `hostCall` holds a give-up to the floor when
+//!   the test compiles; `assertedTimeout` names a product timeout the test
+//!   asserts, and says what. Its baseline is zero.
 //!
 //! Scanned: every .zig file under tests/, except tests/wpt/ (the WPT tree:
 //! never scanned or baselined, upstream or Crane's) and
@@ -88,12 +98,14 @@ pub fn scopeOf(path: []const u8) Scope {
 pub const Kind = enum {
     host_clock,
     js_clock,
+    host_limit,
 
     /// The kind's name in the baseline and the output.
     pub fn name(kind: Kind) []const u8 {
         return switch (kind) {
             .host_clock => "host-clock",
             .js_clock => "js-clock",
+            .host_limit => "host-limit",
         };
     }
 
@@ -433,6 +445,10 @@ const how =
     \\  a claim about order     -> count the events (tasks, records, binding entries), or wait for the event
     \\  a product's deadline    -> a controlled clock (the Browser's virtual clock, an injected one)
     \\  a hang to fail          -> tests/support/give_up.zig (Deadline: 30 s or more)
+    \\  a BrowserHost call's limit (host-limit)
+    \\                          -> give_up.hostCall(ms), 30 s or more: a give-up
+    \\                             give_up.assertedTimeout(ms, "what the test asserts"):
+    \\                             a product timeout the test asserts
     \\  a lower bound the product must honour
     \\                          -> give_up.Elapsed.expectAtLeast, or the read under
     \\                             `// wall-clock: lower bound: <why>`
@@ -468,12 +484,12 @@ pub fn main(init: std.process.Init) !void {
     const out = &stdout_writer.interface;
     defer out.flush() catch {};
 
-    var totals = [_]usize{ 0, 0 };
+    var totals = [_]usize{ 0, 0, 0 };
     for (sites.items) |site| totals[@backingInt(site.kind)] += 1;
 
     if (list) {
         for (sites.items) |site| try out.print("{s}:{d}:{d} {s}\n", .{ site.path, site.line, site.column, site.kind.name() });
-        try out.print("{d} host-clock + {d} js-clock reads left in test code\n", .{ totals[0], totals[1] });
+        try out.print("{d} host-clock + {d} js-clock reads and {d} host-limit left in test code\n", .{ totals[0], totals[1], totals[2] });
         return;
     }
 
@@ -484,7 +500,7 @@ pub fn main(init: std.process.Init) !void {
     var baseline_storage: Counts = .empty;
     const baseline: ?*const Counts = if (text) |t| blk: {
         baseline_storage = parseBaseline(arena, t) catch |err| {
-            try out.print("lint-test-clocks: {s} is malformed ({s}): every line is `path kind count`, kind host-clock or js-clock, count above 0.\n", .{ baseline_path, @errorName(err) });
+            try out.print("lint-test-clocks: {s} is malformed ({s}): every line is `path kind count`, kind host-clock, js-clock or host-limit, count above 0.\n", .{ baseline_path, @errorName(err) });
             try out.flush();
             std.process.exit(1);
         };
@@ -513,11 +529,11 @@ pub fn main(init: std.process.Init) !void {
     }
     if (decision.write or (baseline == null and update)) {
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = baseline_path, .data = try formatBaseline(arena, &current) });
-        try out.print("lint-test-clocks: baseline {s} - {d} host-clock + {d} js-clock reads left in test code.\n", .{ if (baseline == null) "recorded" else "lowered", totals[0], totals[1] });
+        try out.print("lint-test-clocks: baseline {s} - {d} host-clock + {d} js-clock reads and {d} host-limit left in test code.\n", .{ if (baseline == null) "recorded" else "lowered", totals[0], totals[1], totals[2] });
     } else if (decision.lowered > 0) {
         try out.print("lint-test-clocks: {d} key(s) paid down; record it with `zig build lint-test-clocks -- --update`.\n", .{decision.lowered});
     } else {
-        try out.print("lint-test-clocks: {d} host-clock + {d} js-clock reads left in test code, none above the baseline.\n", .{ totals[0], totals[1] });
+        try out.print("lint-test-clocks: {d} host-clock + {d} js-clock reads and {d} host-limit left in test code, none above the baseline.\n", .{ totals[0], totals[1], totals[2] });
     }
 }
 
@@ -651,6 +667,62 @@ test "a runner's or src/'s file counts only its test blocks" {
     });
 }
 
+test "host-limit: evaluate's fifth argument, a navigation's options literal and a NavigateOptions value are flagged at the limit (GH #625)" {
+    try expectScan(
+        \\fn f(host: *BrowserHost) !void {
+        \\    _ = try host.evaluate(a, tab, "1", .{}, 5_000);
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        \\    _ = try host.reload(a, tab, .{ .timeout_ms = give_up.default_ms });
+        \\    _ = try host.traverseHistoryAndWait(tab, -1, .{ .wait = .complete, .timeout_ms = limit });
+        \\    const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = 1_000 };
+        \\    const typed = BrowserHost.NavigateOptions{ .timeout_ms = 20_000 };
+        \\    _ = .{ options, typed };
+        \\}
+        \\
+    , .whole, &.{
+        .{ .line = 2, .column = 45, .kind = .host_limit },
+        .{ .line = 3, .column = 76, .kind = .host_limit },
+        .{ .line = 4, .column = 50, .kind = .host_limit },
+        .{ .line = 5, .column = 86, .kind = .host_limit },
+        .{ .line = 6, .column = 86, .kind = .host_limit },
+        .{ .line = 7, .column = 62, .kind = .host_limit },
+    });
+}
+
+test "host-limit: give_up.hostCall and give_up.assertedTimeout with its reason pass as the argument itself; through a variable, or with no reason, they do not (GH #625)" {
+    try expectScan(
+        \\fn f(host: *BrowserHost) !void {
+        \\    _ = try host.evaluate(a, tab, "1", .{}, give_up.hostCall(give_up.default_ms));
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(30_000) });
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .none });
+        \\    try expectError(error.Timeout, host.evaluate(a, tab, "new Promise(() => {})", .{ .await_promise = true }, give_up.assertedTimeout(20, "a promise that never settles times out")));
+        \\    const asserted = give_up.assertedTimeout(20, "the call times out");
+        \\    _ = try host.evaluate(a, tab, "1", .{}, asserted);
+        \\    _ = try host.evaluate(a, tab, "1", .{}, give_up.assertedTimeout(20, ""));
+        \\    _ = page.evaluate("1");
+        \\    _ = document.evaluate(a, b, c, d);
+        \\    _ = fixture.navigate(a, host, url, site);
+        \\}
+        \\
+    , .whole, &.{
+        .{ .line = 7, .column = 45, .kind = .host_limit },
+        .{ .line = 8, .column = 45, .kind = .host_limit },
+    });
+}
+
+test "host-limit: in src/ only a test block's host call counts; the product's own calls set product timeouts (GH #625)" {
+    const source =
+        \\fn product(host: *BrowserHost) void {
+        \\    _ = host.evaluate(a, t, s, .{}, 5_000);
+        \\}
+        \\test "t" {
+        \\    _ = host.evaluate(a, t, s, .{}, 5_000);
+        \\}
+        \\
+    ;
+    try expectScan(source, .tests_only, &.{.{ .line = 5, .column = 37, .kind = .host_limit }});
+}
+
 test "a file that does not parse is an error, not a pass" {
     try testing.expectError(error.ParseError, scan(testing.allocator, "fn f( {", .whole));
 }
@@ -682,6 +754,13 @@ test "the baseline round-trips sorted; a bad kind, a zero or a repeated key is m
     defer gpa.free(text);
     try testing.expect(std.mem.endsWith(u8, text, "tests/a.zig js-clock 1\ntests/b.zig host-clock 2\n"));
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig wall 1\n"));
+    var limits = try parseBaseline(gpa, "tests/a.zig host-limit 1\n");
+    defer {
+        var it = limits.keyIterator();
+        while (it.next()) |key| gpa.free(key.*);
+        limits.deinit(gpa);
+    }
+    try testing.expectEqual(@as(u32, 1), limits.get("tests/a.zig host-limit").?);
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig host-clock 0\n"));
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig host-clock 1\ntests/a.zig host-clock 2\n"));
 }
