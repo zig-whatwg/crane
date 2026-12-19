@@ -49,9 +49,12 @@
 //! their work scales with the host's speed. Their claim is that the
 //! navigation completes at all; before the give-up. The work each test lets
 //! its page do first is waited for by the page's own count, whose give-up
-//! restarts while the count grows, under a limit on the whole wait five
-//! times a starved host's time (`untilWork`, GH #605): a 30 s give-up on
-//! the whole wait failed a starved host whose page was still working.
+//! restarts while the count grows or the Browser's thread works, under a
+//! limit on the whole wait five times a starved host's time
+//! (busynav1_stream.zig `untilWork`, GH #605, #631): a 30 s give-up on the
+//! whole wait failed a starved host whose page was still working, and so
+//! did a 30 s give-up on the count alone, when one rendering update outlasted
+//! it.
 
 const std = @import("std");
 const testing = std.testing;
@@ -107,53 +110,6 @@ fn expectOrder(what: []const u8, legs: Legs) !void {
 // Pages whose tasks are each short: the navigation completes
 // ============================================================================
 
-/// The longest `untilWork` waits in all, its page working or not: a host too
-/// slow for the work fails by name with the count it reached
-/// (error.PageTooSlow) instead of holding a gate until the launcher's
-/// per-test timeout (300 s, which also covers the test's two navigations
-/// and its teardown) ends it unnamed. The starved hosts that failed the old
-/// wait were doing /feed.html's 40 pages in about 35 s; this is five times
-/// that.
-const work_limit_ms: u64 = 180_000;
-
-/// Wait until the page in `tab` has counted `work` units of its work
-/// (`window.n`). The give-up is on the page's own progress, not on the
-/// length of the wait (GH #605): how fast the page works is the host's
-/// speed - a starved host grew /feed.html to 38 of its 40 pages in the 30 s
-/// a give-up on the whole wait allowed - so the give-up restarts each time
-/// the count grows, and a page that counts nothing more for `guard_ms`, one
-/// that stopped working, fails (error.PageStoppedWorking). `work_limit_ms`
-/// bounds the whole wait.
-fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32) !void {
-    var counted: f64 = 0;
-    var stalled: give_up.Deadline = .start(guard_ms);
-    const whole: give_up.Deadline = .start(work_limit_ms);
-    while (true) {
-        const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, give_up.hostCall(guard_ms));
-        defer r.deinit(allocator);
-        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, r.json, .{});
-        defer parsed.deinit();
-        const n: f64 = switch (cdp.at(parsed.value, "value") orelse .null) {
-            .integer => |i| @floatFromInt(i),
-            .float => |f| f,
-            else => 0,
-        };
-        if (n >= @as(f64, @floatFromInt(work))) return;
-        if (n > counted) {
-            counted = n;
-            stalled = .start(guard_ms);
-        } else if (stalled.expired()) {
-            std.debug.print("the page stopped at {d} of {d} units of work: none more in {d} ms (the give-up)\n", .{ n, work, guard_ms });
-            return error.PageStoppedWorking;
-        }
-        if (whole.expired()) {
-            std.debug.print("the page was still working, at {d} of {d} units of work, when the wait's limit passed ({d} ms): the host is too slow for this test\n", .{ n, work, work_limit_ms });
-            return error.PageTooSlow;
-        }
-        sleepMs(20);
-    }
-}
-
 /// Open the busy page `path` in a tab of a fresh host, let it do `work`
 /// units of its work, then navigate the tab to /other.html as the address
 /// bar does: the new page loads (before the give-up).
@@ -171,7 +127,7 @@ fn navigateAwayFrom(path: []const u8, work: u32) !void {
     var url_buffer: [128]u8 = undefined;
     const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, path), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) });
     allocator.free(busy);
-    try untilWork(allocator, host, tab, work);
+    try stream_mod.untilWork(allocator, host, tab, work, stream_mod.host_give_up);
 
     const loaded = host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }) catch |err| {
         std.debug.print("{s}: the new page not loaded ({s})\n", .{ path, @errorName(err) });
@@ -255,7 +211,7 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
     allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/mixed.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
-    try untilWork(allocator, fx.host, fx.tab, 2_000);
+    try stream_mod.untilWork(allocator, fx.host, fx.tab, 2_000, stream_mod.host_give_up);
 
     const nav = try fx.sendOnly("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "/other.html")}), fx.page_session);
     const answered = (try answerWithin(&fx, nav)) orelse {

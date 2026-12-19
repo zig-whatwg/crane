@@ -130,6 +130,75 @@ pub const BrowserHost = struct {
 
     pub const TestGaveUp = enum(u8) { no, stopped, limit };
 
+    /// A test's watch on the Browser's thread over one wait (GH #616,
+    /// #631), test builds only: whether the thread still works - it is
+    /// runnable, or its CPU time moved since the last look, or the caller
+    /// saw a sign of work of its own (a page's count that grew) - and how
+    /// long it has done none of these. A host call's give-up
+    /// (`waitWhileWorking`) and a test's own wait on a page's progress share
+    /// it, so both tell a Browser that STOPPED from one a starved host makes
+    /// slow the same way: `stopped` after `give_up.quiet_ms` without work,
+    /// `limit` after `give_up.limit_ms` in all.
+    pub const TestWorkWatch = struct {
+        give_up: TestGiveUp,
+        tid: u64,
+        /// platform.monotonicNow() ns: when the watch began, when the
+        /// thread last worked, when it was last looked at.
+        began: u64,
+        working_at: u64,
+        looked_at: u64,
+        /// The thread's last reading.
+        last: ?TestThreadState = null,
+        /// The longest stretch without work so far.
+        longest_quiet_ns: u64 = 0,
+
+        pub const Verdict = enum { working, quiet, stopped, limit };
+
+        pub fn start(host: *BrowserHost, give_up: TestGiveUp) TestWorkWatch {
+            comptime if (!builtin.is_test) @compileError("BrowserHost.TestWorkWatch is a test's (GH #616, #631)");
+            const now = platform.monotonicNow().ns;
+            return .{ .give_up = give_up, .tid = host.browser_thread.load(.acquire), .began = now, .working_at = now, .looked_at = now };
+        }
+
+        /// Look at the thread now. `progressed`: the caller saw work of its
+        /// own since the last look.
+        pub fn look(self: *TestWorkWatch, progressed: bool) Verdict {
+            const now = platform.monotonicNow().ns;
+            // TODO(GH #631, red): the thread's state is not read yet.
+            const working = progressed;
+            self.looked_at = now;
+            if (working) {
+                self.longest_quiet_ns = @max(self.longest_quiet_ns, now - self.working_at);
+                self.working_at = now;
+            }
+            if (now - self.working_at >= self.give_up.quiet_ms *| std.time.ns_per_ms) return .stopped;
+            if (now - self.began >= self.give_up.limit_ms *| std.time.ns_per_ms) return .limit;
+            return if (working) .working else .quiet;
+        }
+
+        /// The time since the last look was the caller's own work on the
+        /// thread (a probe it posted and waited for).
+        pub fn skip(self: *TestWorkWatch) void {
+            // TODO(GH #631, red): counted as quiet, as a wall clock would.
+            _ = self;
+        }
+
+        /// Milliseconds since the watch began, at the last look.
+        pub fn waitedMs(self: *const TestWorkWatch) u64 {
+            return (self.looked_at - self.began) / std.time.ns_per_ms;
+        }
+
+        /// Milliseconds without work at the last look.
+        pub fn quietMs(self: *const TestWorkWatch) u64 {
+            return (self.looked_at - self.working_at) / std.time.ns_per_ms;
+        }
+
+        /// The longest stretch without work so far, in milliseconds.
+        pub fn longestQuietMs(self: *const TestWorkWatch) u64 {
+            return @max(self.longest_quiet_ns, self.looked_at - self.working_at) / std.time.ns_per_ms;
+        }
+    };
+
     /// The tab-scoped abort (`ScriptAbort`), for a host that drives a
     /// Browser without a BrowserHost, and for tests that read its bounds.
     pub const TabScriptAbort = ScriptAbort;

@@ -10,6 +10,7 @@
 const std = @import("std");
 const give_up = @import("give_up");
 const BrowserHost = @import("browser").BrowserHost;
+const Browser = @import("browser").Browser;
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("busynav1_site.zig");
 
@@ -41,7 +42,6 @@ pub fn giveUpWhenStopped(host: *BrowserHost) void {
 /// CPU, and its last reading - which a passing run's own output (the
 /// launcher keeps only a failure's) would not keep. Unset, nothing.
 fn noteToFile(note: BrowserHost.TestGiveUpNote) void {
-    const path = std.c.getenv("CRANE_GIVE_UP_LOG") orelse return;
     var line: [256]u8 = undefined;
     const text = std.fmt.bufPrint(&line, "give-up note: outcome={s} waited_ms={d} longest_quiet_ms={d} runnable={?} cpu={?d}\n", .{
         @tagName(note.outcome),
@@ -50,6 +50,12 @@ fn noteToFile(note: BrowserHost.TestGiveUpNote) void {
         if (note.state) |s| s.runnable else null,
         if (note.state) |s| s.cpu else null,
     }) catch return;
+    appendNote(text);
+}
+
+/// One line appended to the census's record (CRANE_GIVE_UP_LOG), if set.
+fn appendNote(text: []const u8) void {
+    const path = std.c.getenv("CRANE_GIVE_UP_LOG") orelse return;
     const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, @as(c_uint, 0o644));
     if (fd < 0) return;
     defer _ = std.c.close(fd);
@@ -63,6 +69,65 @@ fn readThread(tid: u64) ?BrowserHost.TestThreadState {
 
 pub fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
+}
+
+/// How long `untilWork` lets the Browser's thread run between two reads of
+/// the page's count: the stretch in which the thread is looked at.
+const probe_gap_ms: u64 = 20;
+
+/// Wait until the page in `tab` has counted `work` units of its work
+/// (`window.n`). How fast a page works is the host's speed (GH #605: a
+/// starved host grew /feed.html to 38 of its 40 pages in the 30 s a give-up
+/// on the whole wait allowed), and one unit of it can outlast any fixed
+/// window: at background QoS one rendering update of /feed.html outlasted
+/// the 30 s between two counts (GH #631). So the wait reads the Browser's
+/// thread as a host call does (BrowserHost.TestWorkWatch, GH #616): the page
+/// is still working while its count grows or the thread is runnable or
+/// using CPU, and it fails as stopped once it has done neither for
+/// `watch_give_up.quiet_ms` (error.PageStoppedWorking), or as too slow once
+/// `watch_give_up.limit_ms` have passed in all (error.PageTooSlow), before
+/// the launcher's per-test limit ends the test unnamed. The read of the
+/// count is this wait's own work on the thread, so the time it takes is
+/// judged neither work nor quiet (`TestWorkWatch.skip`): the thread is
+/// looked at in the gap between two reads.
+pub fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, work: u32, watch_give_up: BrowserHost.TestGiveUp) !void {
+    var watch: BrowserHost.TestWorkWatch = .start(host, watch_give_up);
+    var counted: f64 = 0;
+    while (true) {
+        const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, give_up.hostCall(guard_ms));
+        defer r.deinit(allocator);
+        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, r.json, .{});
+        defer parsed.deinit();
+        const n: f64 = switch (cdp.at(parsed.value, "value") orelse .null) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            else => 0,
+        };
+        if (n >= @as(f64, @floatFromInt(work))) {
+            // A wait that outlived a quiet limit without the count growing:
+            // what reading the thread kept going (the census reads these).
+            if (watch.longestQuietMs() >= watch_give_up.quiet_ms) {
+                var line: [160]u8 = undefined;
+                appendNote(std.fmt.bufPrint(&line, "progress-wait note: outcome=done waited_ms={d} longest_quiet_ms={d} work={d}\n", .{ watch.waitedMs(), watch.longestQuietMs(), work }) catch "");
+            }
+            return;
+        }
+        const grew = n > counted;
+        if (grew) counted = n;
+        watch.skip();
+        sleepMs(probe_gap_ms);
+        switch (watch.look(grew)) {
+            .working, .quiet => {},
+            .stopped => {
+                std.debug.print("the page stopped at {d} of {d} units of work: no more, and the Browser's thread neither runnable nor using CPU, for {d} ms (the give-up)\n", .{ n, work, watch.quietMs() });
+                return error.PageStoppedWorking;
+            },
+            .limit => {
+                std.debug.print("the page was still working, at {d} of {d} units of work, when the wait's limit passed ({d} ms): the host is too slow for this test\n", .{ n, work, watch_give_up.limit_ms });
+                return error.PageTooSlow;
+            },
+        }
+    }
 }
 
 /// The messages of a DevTools client, in the order they came: the order the
