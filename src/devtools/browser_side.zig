@@ -674,22 +674,34 @@ pub fn installAndWait(side: *BrowserSide) void {
 /// IOAgent::AttachDevToolsSession, DevToolsAgent::AttachDevToolsSessionImpl).
 pub const AttachTask = struct {
     session: *PageSession,
+    /// Held (`retain` at the post, `release` once run or dropped), as by
+    /// every task posted to the Browser's thread that names the record (GH
+    /// #199, #634). Unheld, it relied on an order: every attach is posted
+    /// by the devtools thread for a session of a live context, and the
+    /// server's stop and a context's disposal end every session (their
+    /// queued attaches with them, PendingTab.forget) and mark the context
+    /// disposed - whose later tab events it drops - before they post the
+    /// uninstall, so no attach was queued behind it. Held, it needs none.
     side: *BrowserSide,
 
     pub fn post(side: *BrowserSide, session: *PageSession) !void {
         const task = try side.allocator.create(AttachTask);
-        task.* = .{ .session = session, .side = side };
+        task.* = .{ .session = session, .side = side.retain() };
         if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
+        const side = task.side;
+        const session = task.session;
+        // The task goes before the record it is allocated from may.
+        side.allocator.destroy(task);
+        defer side.release();
         // The record stopped listening - the Browser crashed and ends now
         // (`endWithCrashedBrowser`), or the server let go: the session stays
         // unattached, and its DetachTask's drop frees it.
-        if (task.side.uninstalled) return;
-        task.session.attach(task.side, browser) catch {
+        if (side.uninstalled) return;
+        session.attach(side, browser) catch {
             log.warn("devtools: out of memory attaching a session", .{});
         };
     }
@@ -698,7 +710,9 @@ pub const AttachTask = struct {
         // The Browser went before the attach ran: the detach that follows
         // (posted later) frees the session through its own drop.
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 
