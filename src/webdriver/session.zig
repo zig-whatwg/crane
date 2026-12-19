@@ -51,7 +51,6 @@ pub const Session = struct {
     /// `allocator` must be thread-safe (the Browser's thread allocates from
     /// it).
     pub fn init(allocator: Allocator, options: Options) !*Session {
-        _ = options;
         const session = try allocator.create(Session);
         errdefer allocator.destroy(session);
 
@@ -61,6 +60,7 @@ pub const Session = struct {
 
         const host = BrowserHost.start(allocator, .{
             .snapshot_path = "", // Disable snapshot for faster startup in tests
+            .enable_test_utils = options.enable_test_utils,
         }) catch |err| {
             std.log.err("Failed to create browser: {}", .{err});
             return error.SessionNotCreated;

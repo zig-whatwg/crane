@@ -64,6 +64,8 @@ pub const Config = struct {
                 config.host = args[i];
             } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
                 // Verbose mode: would need build-time configuration in Zig 0.15+
+            } else if (std.mem.eql(u8, arg, "--enable-test-utils")) {
+                config.enable_test_utils = true;
             } else if (std.mem.eql(u8, arg, "--help")) {
                 return .help;
             } else return .{ .unknown = arg };
@@ -80,6 +82,10 @@ pub const Config = struct {
         \\  -p, --port PORT        Port to listen on (default: 9515)
         \\  -h, --host HOST        Host to bind to (default: 127.0.0.1)
         \\  -v, --verbose          Enable verbose logging
+        \\      --enable-test-utils
+        \\                         Expose the TestUtils namespace (TestUtils.gc()) in
+        \\                         every session's windows and workers, for running
+        \\                         tests; off by default
         \\      --help             Show this help message
         \\
         \\Examples:
