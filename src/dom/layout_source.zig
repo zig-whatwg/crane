@@ -27,6 +27,7 @@
 //! in `Source.scratch` (or in the node) until the next read.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const runtime = @import("runtime");
 const platform = @import("platform");
 const interfaces = @import("interfaces");
@@ -39,6 +40,7 @@ const shadows = @import("shadow_hosts.zig");
 const slots = @import("slot_helpers.zig");
 const style_engine = @import("style/engine.zig");
 const style_hooks = @import("style/hooks.zig");
+const element_style = @import("style/element_style.zig");
 const refcount = @import("refcount.zig");
 const document_internals = @import("document_internals.zig");
 const character_data = @import("character_data.zig");
@@ -139,6 +141,11 @@ pub const Source = struct {
     /// unscoped. A pass nests only inside another document's.
     passes: [pass_capacity]Pass = @splat(.{}),
     pass_depth: u32 = 0,
+    /// The :read-write tests `elementState` made for an editing host's
+    /// line (HTML's isContentEditable, which walks the ancestors), over the
+    /// Browser's reads: what a test reads to see that an element that
+    /// cannot be an editing host's root asks none (GitHub #637).
+    read_write_tests: u64 = 0,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -178,6 +185,7 @@ pub const Source = struct {
             .parent = parentOf,
             .beginPass = beginPass,
             .endPass = endPass,
+            .styleChanged = styleChanged,
         };
     }
 };
@@ -331,6 +339,9 @@ fn children(context: ?*anyopaque, id: LayoutNode, out: [*]LayoutNode, capacity: 
     if (base.node_type == NodeBase.ELEMENT_NODE) {
         openPassScope(source);
         const pseudos = style_engine.generatedPseudosForLayout(node);
+        // A pseudo-element with no box has nothing more for the layout to
+        // read (`styleChanged`): it was told so now.
+        if (element_style.existingOf(node)) |state| state.layout.listed(pseudos.before, pseudos.after, pseudos.marker);
         if (pseudos.marker) list.add(idOf(node, .marker));
         if (pseudos.before) list.add(idOf(node, .before));
         if (shadows.rootForHost(node)) |shadow| {
@@ -403,7 +414,7 @@ fn text(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Str {
     openPassScope(source);
     const held = (style_engine.computedStyle(resolved.node, pseudoName(resolved.pseudo)) catch return .empty) orelse return .empty;
     defer held.release();
-    const value = held.style.get(.content);
+    const value = (Read{ .style = held.style }).get(.content);
     if (value != .content) return .empty;
     source.scratch.clearRetainingCapacity();
     const content = value.content;
@@ -450,25 +461,138 @@ fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) b
     const held = (style_engine.computedStyle(resolved.node, pseudo) catch return false) orelse return false;
     defer held.release();
     fill(held.style, out);
-    if (resolved.pseudo == .none) elementState(resolved.node, held.style, out);
+    const state = element_style.existingOf(resolved.node);
+    if (resolved.pseudo == .none) {
+        const now = elementState(source, resolved.node, held.style);
+        out.line_if_empty = now.line_if_empty;
+        out.base_select = now.base_select;
+        out.picker_open = now.picker_open;
+        // What was answered is the layout's now (`styleChanged`).
+        if (state) |s| s.layout.answered(now.bits());
+    } else if (state) |s| s.layout.answeredPseudo(@tagName(resolved.pseudo));
     return true;
 }
 
-/// What an element's box takes from HTML's state rather than its style: an
-/// editing host keeps a line when empty (it matches :read-write and its
-/// parent does not - an input's or a textarea's box is replaced anyway);
-/// a customizable select (appearance: base-select) lays out its children,
-/// its picker's while it matches :open.
-fn elementState(element: *runtime.Instance, computed: *const ComputedStyle, out: *LayoutStyle) void {
-    if (html_pseudo_classes.matches(element, .read_write)) {
-        const parent = a11y.parent(element);
-        out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;
+/// Whether any value a layout reads of `id` may differ from what `style`
+/// last answered for it (protocol 6.9 LayoutSource.styleChanged; GitHub
+/// #637): its style, which of its pseudo-elements have boxes, theirs and
+/// their generated text. The style engine records it where a style is
+/// resolved, comparing the values the layout reads (`layoutValuesDiffer`;
+/// ElementStyle.layout) - the decision Blink's LayoutObject::SetStyle makes
+/// with ComputedStyle::VisualInvalidationDiff, Gecko's RestyleManager with
+/// ComputedStyle::CalcStyleDifference and WebKit's RenderElement::setStyle
+/// with Style::difference, once, when the style is computed. Its style and
+/// its pseudo-elements' that were resolved before are brought up to date
+/// first (resolving what is stale, as a read would); HTML's state that
+/// `style` adds (`elementState`) is compared with what was answered. Every
+/// unknown answers yes: no style state, no style, a state the engine made
+/// or dropped since.
+fn styleChanged(context: ?*anyopaque, id: LayoutNode) callconv(.c) bool {
+    const source = sourceOf(context);
+    const resolved = source.resolveId(id) orelse return true;
+    openPassScope(source);
+    const element = resolved.node;
+    const held = (style_engine.computedStyle(element, null) catch return true) orelse return true;
+    defer held.release();
+    const state = element_style.existingOf(element) orelse return true;
+    switch (resolved.pseudo) {
+        .none => {
+            inline for (.{ "before", "after", "marker" }) |pseudo_name| if (state.pseudoCached(pseudo_name) != null) {
+                const pseudo = (style_engine.computedStyle(element, pseudo_name) catch return true) orelse return true;
+                defer pseudo.release();
+            };
+            if (state.layout.anyChanged()) return true;
+            return elementState(source, element, held.style).bits() != state.layout.state;
+        },
+        else => |pseudo| {
+            const pseudo_name = @tagName(pseudo);
+            if (state.pseudoCached(pseudo_name) == null) return true;
+            const pseudo_held = (style_engine.computedStyle(element, pseudo_name) catch return true) orelse return true;
+            defer pseudo_held.release();
+            return state.layout.pseudoChanged(pseudo_name);
+        },
     }
-    const data = element_data.of(element) orelse return;
-    if (std.mem.eql(u8, data.localName(), "select") and computed.keyword(.appearance) == .base_select) {
+}
+
+/// What an element's box takes from HTML's state rather than its style
+/// (`elementState`).
+const ElementState = struct {
+    line_if_empty: bool = false,
+    base_select: bool = false,
+    picker_open: bool = false,
+
+    fn bits(self: ElementState) element_style.ElementStyle.LayoutRead.State {
+        return .{ .line_if_empty = self.line_if_empty, .base_select = self.base_select, .picker_open = self.picker_open };
+    }
+};
+
+/// What an element's box takes from HTML's state rather than its style: an
+/// editing host's line (`lineIfEmpty`); a customizable select (appearance:
+/// base-select) lays out its children, its picker's while it matches :open.
+fn elementState(source: *Source, element: *runtime.Instance, computed: *const ComputedStyle) ElementState {
+    var out: ElementState = .{ .line_if_empty = lineIfEmpty(source, element) };
+    const data = element_data.of(element) orelse return out;
+    if (std.mem.eql(u8, data.localName(), "select") and (Read{ .style = computed }).keyword(.appearance) == .base_select) {
         out.base_select = true;
         out.picker_open = html_pseudo_classes.matches(element, .open);
     }
+    return out;
+}
+
+/// Whether `element`'s box keeps a line when it has none: an empty editing
+/// host keeps the strut's (Blink's LayoutBlock::HasLineIfEmpty, asked of
+/// the root editable element; Gecko and WebKit give an empty editable block
+/// a line too, for the caret). HTML 6.8.4: "An editing host is either an
+/// HTML element with its contenteditable attribute in the true state or
+/// plaintext-only state, or a child HTML element of a Document whose design
+/// mode enabled is true" - here, as the engines ask it, the root of an
+/// editable region: an element that matches :read-write (HTML's
+/// isContentEditable, or a text control's own rule) whose flat-tree parent
+/// does not.
+///
+/// Without the ancestor walk where the answer is no ([ruling relay1-b]): an
+/// element with no contenteditable attribute is an editing host only as a
+/// child of a Document in design mode; otherwise it is editable only through
+/// its parent element (HTML 6.8.1: the attribute missing is the inherit
+/// state), so where that parent is also its flat-tree parent the two
+/// :read-write answers are one and it is no root. A text control on either
+/// side (input and textarea have a :read-write rule of their own), a parent
+/// that is a Document or a shadow root, and a slotted element (its flat-tree
+/// parent is its slot) take the full test. Debug builds take it anyway where
+/// the shortcut answered, and panic if the two differ.
+fn lineIfEmpty(source: *Source, element: *runtime.Instance) bool {
+    if (cannotBeEditingRoot(element)) {
+        if (builtin.mode == .debug and editingRoot(element)) std.debug.panic("layout_source: an element with no contenteditable attribute is the root of an editable region", .{});
+        return false;
+    }
+    source.read_write_tests += 1;
+    return editingRoot(element);
+}
+
+/// The shortcut's conditions (`lineIfEmpty`).
+fn cannotBeEditingRoot(element: *runtime.Instance) bool {
+    if (a11y.attribute(element, "contenteditable") != null) return false;
+    if (isTextControl(element)) return false;
+    const base = bridge.getNodeBase(element) orelse return false;
+    const parent = base.parent_node orelse return false;
+    if (parent.node_type != NodeBase.ELEMENT_NODE) return false;
+    const parent_element = parent.registeredInstance() orelse return false;
+    if (a11y.parent(element) != parent_element) return false;
+    return !isTextControl(parent_element);
+}
+
+fn isTextControl(element: *runtime.Instance) bool {
+    const data = element_data.of(element) orelse return false;
+    const local = data.localName();
+    return std.mem.eql(u8, local, "input") or std.mem.eql(u8, local, "textarea");
+}
+
+/// The full test: `element` matches :read-write and its flat-tree parent
+/// does not.
+fn editingRoot(element: *runtime.Instance) bool {
+    if (!html_pseudo_classes.matches(element, .read_write)) return false;
+    const parent = a11y.parent(element) orelse return true;
+    return !html_pseudo_classes.matches(parent, .read_write);
 }
 
 /// An image's decoded size (HTML "check the usability of the image
@@ -601,9 +725,124 @@ fn parentOf(context: ?*anyopaque, id: LayoutNode) callconv(.c) LayoutNode {
 // Computed values to LayoutStyle
 // ---------------------------------------------------------------------------
 
+/// The longhands a layout reads (GitHub #637): what `fill` turns into a
+/// LayoutStyle, what `elementState` reads beside it and what `text` reads
+/// of a pseudo-element - ONE table. They read a computed style only through
+/// `Read`, which rejects at compile time a longhand this table lacks, so the
+/// comparison a resolution makes for the layout (`layoutValuesDiffer`, the
+/// answer of `styleChanged`) covers every value a layout reads by
+/// construction; a test holds that it compares each one.
+pub const layout_longhands = [_]Longhand{
+    .display,                  .position,            .float,              .clear,
+    .box_sizing,               .width,               .height,             .min_width,
+    .min_height,               .max_width,           .max_height,         .margin_top,
+    .margin_right,             .margin_bottom,       .margin_left,        .padding_top,
+    .padding_right,            .padding_bottom,      .padding_left,       .top,
+    .right,                    .bottom,              .left,               .border_top_width,
+    .border_right_width,       .border_bottom_width, .border_left_width,  .border_top_style,
+    .border_right_style,       .border_bottom_style, .border_left_style,  .overflow_x,
+    .overflow_y,               .visibility,          .pointer_events,     .z_index,
+    .opacity,                  .font_size,           .line_height,        .font_family,
+    .font_weight,              .font_style,          .letter_spacing,     .word_spacing,
+    .text_indent,              .text_align,          .text_transform,     .white_space_collapse,
+    .text_wrap_mode,           .word_break,          .overflow_wrap,      .direction,
+    .writing_mode,             .baseline_shift,      .alignment_baseline, .list_style_position,
+    .aspect_ratio,             .content_visibility,  .contain,            .contain_intrinsic_width,
+    .contain_intrinsic_height, .margin_trim,         .appearance,         .content,
+};
+
+const Longhand = css.properties.Longhand;
+
+fn readsLonghand(comptime l: Longhand) bool {
+    inline for (layout_longhands) |known| if (known == l) return true;
+    return false;
+}
+
+fn checkRead(comptime l: Longhand) void {
+    if (!readsLonghand(l)) @compileError("dom.layout_source reads " ++ @tagName(l) ++ ", which layout_longhands lacks: add it there (GitHub #637), or a change of it never reaches the layout");
+}
+
+/// A computed style as a layout reads it: only `layout_longhands`.
+const Read = struct {
+    style: *const ComputedStyle,
+
+    fn get(self: Read, comptime l: Longhand) Value {
+        comptime checkRead(l);
+        return self.style.get(l);
+    }
+
+    fn keyword(self: Read, comptime l: Longhand) css.style_values.Keyword {
+        comptime checkRead(l);
+        return self.style.keyword(l);
+    }
+
+    fn display(self: Read) css.style_values.Display {
+        comptime checkRead(.display);
+        return self.style.display();
+    }
+
+    fn textTransform(self: Read) css.style_values.TextTransform {
+        comptime checkRead(.text_transform);
+        return self.style.textTransform();
+    }
+
+    /// Backgrounds 3 3.3: a none or hidden side has a used width of 0 - its
+    /// style read too.
+    fn undrawnBorderWidth(self: Read, comptime l: Longhand) bool {
+        comptime checkRead(l);
+        comptime checkRead(switch (l) {
+            .border_top_width => .border_top_style,
+            .border_right_width => .border_right_style,
+            .border_bottom_width => .border_bottom_style,
+            .border_left_width => .border_left_style,
+            else => @compileError("no side: " ++ @tagName(l)),
+        });
+        return self.style.undrawnBorderWidth(l);
+    }
+};
+
+/// `layout_longhands`' places in a computed style's value groups
+/// (css.computed_style.groups): for each group, the indexes the layout
+/// reads.
+const LayoutGroup = struct { group: u8, indexes: []const u8 };
+
+const layout_groups: []const LayoutGroup = blk: {
+    @setEvalBranchQuota(100_000);
+    const groups = css.computed_style.groups;
+    var out: []const LayoutGroup = &.{};
+    for (0..groups.count) |g| {
+        var indexes: []const u8 = &.{};
+        for (layout_longhands) |l| {
+            const loc = groups.location[@backingInt(l)];
+            if (loc.group == g) indexes = indexes ++ [_]u8{loc.index};
+        }
+        if (indexes.len > 0) out = out ++ [_]LayoutGroup{.{ .group = g, .indexes = indexes }};
+    }
+    break :blk out;
+};
+
+/// Whether a value a layout reads differs between two computed styles of
+/// one element (GitHub #637): the style engine's question at each
+/// resolution of a laid-out document's element, whose answer the layout
+/// asks first (`styleChanged`). A group the two share is skipped whole -
+/// Blink's DataRef groups and Gecko's style structs compare by pointer the
+/// same way - and the rest compare the layout's values one by one.
+pub fn layoutValuesDiffer(old: *const ComputedStyle, new: *const ComputedStyle) bool {
+    if (old == new) return false;
+    inline for (layout_groups) |g| {
+        const a = old.slots[g.group];
+        const b = new.slots[g.group];
+        if (a != b) inline for (g.indexes) |i| {
+            if (!css.computed_style.identical(a[i], b[i]) and !a[i].eql(b[i])) return true;
+        };
+    }
+    return false;
+}
+
 /// `computed`'s values as a layout reads them (platform.LayoutStyle): CSS's
 /// computed values typed, nothing resolved against a box.
-pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
+pub fn fill(style_values: *const ComputedStyle, out: *LayoutStyle) void {
+    const computed: Read = .{ .style = style_values };
     const display = computed.display();
     out.display = .{
         .box = switch (display.box) {
@@ -658,13 +897,13 @@ pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
     // item's automatic minimum is phase 3's).
     if (out.min_width.kind == .auto) out.min_width = LayoutLength.fixed(0);
     if (out.min_height.kind == .auto) out.min_height = LayoutLength.fixed(0);
-    const sides = [4]struct { css.properties.Longhand, css.properties.Longhand, css.properties.Longhand, css.properties.Longhand }{
+    const sides = [4]struct { Longhand, Longhand, Longhand, Longhand }{
         .{ .margin_top, .padding_top, .top, .border_top_width },
         .{ .margin_right, .padding_right, .right, .border_right_width },
         .{ .margin_bottom, .padding_bottom, .bottom, .border_bottom_width },
         .{ .margin_left, .padding_left, .left, .border_left_width },
     };
-    for (sides, 0..) |side, i| {
+    inline for (sides, 0..) |side, i| {
         out.margin[i] = size(computed.get(side[0]));
         out.padding[i] = size(computed.get(side[1]));
         out.inset[i] = size(computed.get(side[2]));
@@ -962,4 +1201,32 @@ fn aspectRatio(value: Value, out: *LayoutStyle) void {
     out.aspect_ratio_auto = auto;
     if (count == 2 and numbers[1] > 0) out.aspect_ratio = numbers[0] / numbers[1];
     if (count == 1) out.aspect_ratio = numbers[0];
+}
+
+/// A value unlike `v`: what the comparison must tell apart (it compares
+/// values, never parses them).
+fn otherValue(v: Value) Value {
+    if (v == .keyword and v.keyword == .auto) return .{ .keyword = .none };
+    return .{ .keyword = .auto };
+}
+
+test "every longhand the layout reads is compared at a resolution: a change of any one is a difference, a colour's none ([ruling relay1-a] 1)" {
+    const base = try ComputedStyle.initial(std.testing.allocator);
+    defer base.release();
+    try std.testing.expect(!layoutValuesDiffer(base, base));
+    inline for (layout_longhands) |l| {
+        const other = try base.clone(std.testing.allocator);
+        defer other.release();
+        try other.set(l, otherValue(base.get(l)));
+        if (!layoutValuesDiffer(base, other)) {
+            std.debug.print("layoutValuesDiffer misses {t}\n", .{l});
+            return error.TestUnexpectedResult;
+        }
+    }
+    inline for (.{ .color, .background_color, .border_top_color, .outline_color, .text_decoration_line }) |l| {
+        const other = try base.clone(std.testing.allocator);
+        defer other.release();
+        try other.set(l, otherValue(base.get(l)));
+        try std.testing.expect(!layoutValuesDiffer(base, other));
+    }
 }

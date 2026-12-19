@@ -1121,6 +1121,14 @@ pub const protocol = struct {
         return total;
     }
 
+    /// Test control: how this Browser's incremental layouts checked the
+    /// styles reported to them (kit/html_layout Layout.rechecks; GitHub
+    /// #637): read in full, or skipped on the source's answer that no value
+    /// a box reads changed.
+    pub fn layoutStyleRechecks(browser: *platform.BrowserPlatform) html_layout.Rechecks {
+        return State.of(browser).extra.layout.rechecks;
+    }
+
     /// Test control: how many source nodes box generation read for this
     /// Browser's documents (kit/html_layout Tree.visits), over their
     /// layouts' lives: an insertion reads the inserted node alone, not its
