@@ -1100,6 +1100,19 @@ pub const protocol = struct {
         return State.of(browser).extra.layout.verifications;
     }
 
+    /// Test control: turn that verification on or off for this Browser's
+    /// layouts, returning what it was (Debug builds verify by default): a
+    /// test counting what an incremental pass ALONE reads turns it off for
+    /// that read - the verification's whole-document layout reads every
+    /// style inside the same pass - and puts it back with a `defer`
+    /// (GitHub #586).
+    pub fn setLayoutVerification(browser: *platform.BrowserPlatform, on: bool) bool {
+        const layout = &State.of(browser).extra.layout;
+        const was = layout.verify_incremental;
+        layout.verify_incremental = on;
+        return was;
+    }
+
     /// Test control: how many times a box of this Browser's documents was
     /// laid out (not answered from its cache), over its layouts' lives.
     pub fn layoutBoxLayouts(browser: *platform.BrowserPlatform) u64 {
