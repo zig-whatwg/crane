@@ -12,6 +12,7 @@
 //! Spec: https://fetch.spec.whatwg.org/#populate-request-from-client
 
 const std = @import("std");
+const invariant = @import("invariant");
 const request_mod = @import("request.zig");
 const InternalRequest = request_mod.InternalRequest;
 const CookieJar = request_mod.CookieJar;
@@ -34,7 +35,8 @@ const opaque_site_prefix = "null ";
 /// origin never meet, and two opaque origins' meet only when they are one
 /// origin. In `buffer`.
 pub fn writeOpaqueTopLevelSite(buffer: *[opaque_top_level_site_len]u8, nonce: u128) []const u8 {
-    return std.fmt.bufPrint(buffer, opaque_site_prefix ++ "{x:0>32}", .{nonce}) catch unreachable;
+    // The buffer is the form's exact length: the write cannot run out.
+    return std.fmt.bufPrint(buffer, opaque_site_prefix ++ "{x:0>32}", .{nonce}) catch |err| invariant.unexpected(err, @src());
 }
 
 /// Whether `site` - a network partition key's top-level site - is an opaque

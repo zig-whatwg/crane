@@ -1054,7 +1054,6 @@ test "HttpCache: an opaque top-level site's partition is kept in memory, never i
     // names an origin that never recurs, so the disk level neither keeps
     // nor reads it. A tuple site's partition, beside it, is kept as before.
     const testing = std.testing;
-    const request_client = @import("../internal/request_client.zig");
     var opaque_buf: [request_client.opaque_top_level_site_len]u8 = undefined;
     const opaque_site = request_client.writeOpaqueTopLevelSite(&opaque_buf, 0x5eed_0000_0000_0000_0000_0000_0000_0001);
     var tmp = testing.tmpDir(.{});
