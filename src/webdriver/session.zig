@@ -41,10 +41,17 @@ pub const Session = struct {
     /// thread (remote_end.zig): made there at New Session, ended there.
     remote: ?*RemoteEnd = null,
 
+    /// What a session's Browser is launched with.
+    pub const Options = struct {
+        /// The testing APIs (BrowserConfig.enable_test_utils, GitHub #601).
+        enable_test_utils: bool = false,
+    };
+
     /// Create a new session with a fresh Browser on a thread of its own.
     /// `allocator` must be thread-safe (the Browser's thread allocates from
     /// it).
-    pub fn init(allocator: Allocator) !*Session {
+    pub fn init(allocator: Allocator, options: Options) !*Session {
+        _ = options;
         const session = try allocator.create(Session);
         errdefer allocator.destroy(session);
 
@@ -530,6 +537,10 @@ pub const Session = struct {
 pub const SessionManager = struct {
     allocator: Allocator,
     sessions: std.StringHashMap(*Session),
+    /// Whether each session's Browser exposes the testing APIs
+    /// (BrowserConfig.enable_test_utils, GitHub #601): the server's
+    /// --enable-test-utils.
+    enable_test_utils: bool = false,
 
     pub fn init(allocator: Allocator) SessionManager {
         return .{
@@ -547,7 +558,7 @@ pub const SessionManager = struct {
     }
 
     pub fn createSession(self: *SessionManager) !*Session {
-        const session = try Session.init(self.allocator);
+        const session = try Session.init(self.allocator, .{ .enable_test_utils = self.enable_test_utils });
         errdefer session.deinit();
 
         try self.sessions.put(session.id, session);
