@@ -338,6 +338,9 @@ pub fn processFilesWith(
 
     // Every definition is in: resolve duplicate definitions, or fail.
     try ir.finish();
+    // A testing spec's definitions are namespaces the binding installs per
+    // realm (testing_specs.zig, GitHub #601): anything else stops codegen.
+    try ir.checkTestingSpecs();
     // The legacy window aliases golden rule 2 leaves out (alias_removals.zig).
     try ir.removeWindowAliases(&@import("alias_removals.zig").table);
     // The interface objects golden rule 2 leaves off some globals

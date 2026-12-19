@@ -156,6 +156,14 @@ pub const NetworkRequest = struct {
     /// connection share its transfer joins. Null: a transfer of its own (a
     /// unit test's). BORROWED: the Browser outlives its requests.
     network: ?*@import("network_context.zig").NetworkContext = null,
+    /// What, with the URL's origin, identifies the connections the request
+    /// may go out on (Fetch 2.6 "obtain a connection" steps 1.2-1.3): its
+    /// network partition key and includeCredentials
+    /// (network_context.ConnectionKey): the connection pool its transfer
+    /// joins (Transfer.create) and the slot group it counts in
+    /// (network_context.connectionGroupOf). The default: no key, no
+    /// credentials - a request made outside Fetch.
+    connection_key: @import("network_context.zig").ConnectionKey = .{},
     /// Enable verbose logging (for debugging)
     verbose: bool = false,
     /// Send this request only on an HTTP/2 connection, and on any other

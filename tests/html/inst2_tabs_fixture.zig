@@ -72,6 +72,7 @@ pub const Fixture = struct {
             .snapshot_path = "",
             .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
             .focus = focus,
+            .enable_test_utils = true,
         });
         errdefer self.browser.deinit();
         try self.showHostPage(host_url);

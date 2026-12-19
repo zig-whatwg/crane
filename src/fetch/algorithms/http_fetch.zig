@@ -2311,6 +2311,15 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         // and its Browser's connections.
         .cert_options = if (request.network) |context| context.certOptions() else .{},
         .network = request.network,
+        // HTTP-network fetch: "Let networkPartitionKey be the result of
+        // determining the network partition key given request", then
+        // "obtain a connection, given networkPartitionKey, request's URL,
+        // includeCredentials" - the connections the request may go out on
+        // are its key's and its credentials' alone (GH #611).
+        .connection_key = .{
+            .partition = request.network_partition_key,
+            .credentials = httpNetworkFetchUsesCookies(request),
+        },
         .verbose = false,
         .owned_values = owned_values,
     };
@@ -2594,6 +2603,28 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
         .proxy = proxyOf(request),
         .cert_options = if (request.network) |context| context.certOptions() else .{},
         .network = request.network,
+        // The preflight's connection key: the ORIGINAL request's network
+        // partition key, and no credentials ([ruling net11-3]; GH #611).
+        // CORS-preflight fetch step 1 makes `preflight` a new request with
+        // no client and no reserved client, so "determine the network
+        // partition key" given it is null (step 3): read literally, every
+        // top-level site's preflights to a host would share one pool, a
+        // channel that links them - while the CORS-preflight cache keys its
+        // entries by the original request's key. Its includeCredentials is
+        // false as the spec says (mode "cors", tainting "cors", credentials
+        // mode "same-origin"). The browsers do the same: Chromium's
+        // preflight carries the request's IsolationInfo, and so its
+        // NetworkAnonymizationKey, with credentials mode omit (services/
+        // network/cors/preflight_controller.cc CreatePreflightRequest,
+        // 7c3f6fb5ae); Gecko clones the original channel's load info, its
+        // partitioned origin attributes, and makes it LOAD_ANONYMOUS
+        // (netwerk/protocol/http/nsCORSListenerProxy.cpp
+        // nsCORSListenerProxy::StartCORSPreflight, 2161b67e58); Safari 27.3
+        // passes the preflighted subtests of fetch/connection-pool/
+        // network-partition-key.html, whose server checks each OPTIONS
+        // request's connection (wpt.fyi 2026-12-18, 378208ebc4). Filed as
+        // whatwg/fetch#1989; recorded in docs/deviations.md.
+        .connection_key = .{ .partition = request.network_partition_key, .credentials = false },
         .emulated_latency_ms = net_cond.latency_ms,
         .max_recv_speed_bps = net_cond.download_bps,
         .max_send_speed_bps = net_cond.upload_bps,

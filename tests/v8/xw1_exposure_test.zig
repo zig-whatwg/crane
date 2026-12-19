@@ -116,10 +116,11 @@ pub fn checkWithSnapshot(snapshot: ?[]const u8) !void {
     interfaces.process_hooks.startHooksForTest();
     // A standalone runtime of this test's own, the process's given back
     // after (test_process.OwnRuntime).
-    const own_runtime = test_process.OwnRuntime.begin(testing.allocator);
+    const own_runtime = test_process.OwnRuntime.beginWith(testing.allocator, .{ .test_utils = true });
     defer own_runtime.end();
     var browser = runtime.BrowserScope.init(testing.allocator);
     defer browser.deinit();
+    browser.test_utils = true;
     const hooks: engine.HostHooks = .{};
     const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = snapshot != null, .hooks = &hooks, .allocator = testing.allocator });
     defer engine.destroyAgent(agent);

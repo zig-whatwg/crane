@@ -292,7 +292,7 @@ fn droppedListsPass(browser: *browser_mod.Browser, page: anytype, script: []cons
 /// list is dropped and the page collects twice.
 fn retainedAfterDroppedLists(lists: bool) !Retained {
     var counting: CountingAllocator = .{ .child = testing.allocator };
-    const browser = try browser_mod.Browser.init(counting.allocator(), .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(counting.allocator(), .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;

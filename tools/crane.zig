@@ -184,6 +184,8 @@ pub const usage =
     \\  --no-startup-window              Do not navigate the initial tab on startup
     \\  --disable-back-forward-cache     Keep no page in the back/forward cache (a
     \\                                   traversal back loads the page again)
+    \\  --enable-test-utils              Expose the TestUtils namespace (TestUtils.gc()) to
+    \\                                   pages and workers, for running tests; off by default
     \\  --headless[=new|old]             Accepted (Crane is always headless)
     \\  --check-leaks                    Use leak-checking allocator and report at exit
     \\  --version, -v                    Print version and commit SHA

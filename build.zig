@@ -2761,17 +2761,6 @@ pub fn build(b: *std.Build) void {
         .engine_link = tests_engine_link,
     };
 
-    // WHATWG TestUtils Standard - Build-time gating
-    // Per spec: "must not be enabled in the default shipping configuration of user agents"
-    // See: https://testutils.spec.whatwg.org/
-    // Default is true for development builds; production builds should use -Denable-test-utils=false
-    const enable_test_utils = b.option(
-        bool,
-        "enable-test-utils",
-        "Enable TestUtils namespace (WHATWG TestUtils Standard). " ++
-            "Disable with -Denable-test-utils=false for production builds.",
-    ) orelse true;
-
     // The kit's options: which network library and whether it speaks HTTP/2
     // (kit_build.declareOptions), declared here, in this place of the order.
     const kit_options = kit_build.declareOptions(b);
@@ -2869,7 +2858,6 @@ pub fn build(b: *std.Build) void {
     // ========================================================================
 
     const build_options = b.addOptions();
-    build_options.addOption(bool, "enable_test_utils", enable_test_utils);
     // Crane's version (build.zig.zon) and commit (-Dcrane-git-sha), for what
     // Crane states to pages and clients: the user agent (fetch), CDP and MCP
     // (devtools), WebDriver's browserVersion and libcrane's crane_version().
@@ -5934,6 +5922,8 @@ pub fn build(b: *std.Build) void {
     // keep these Debug native tests separate from the std-only harness modules above.
     const command_lifetime_test = "tests/wpt_runner/ar3_command_lifetime_test.zig";
     const crashtest_execution_test = "tests/wpt_runner/crashtest_execution_test.zig";
+    // The runner's Browser and its TestUtils switch (GitHub #601).
+    const runner_test_utils_test = "tests/wpt_runner/tu1_runner_test_utils_test.zig";
     // The directory's std-only modules (harness_sources, above) and these tests.
     recordSuiteDir(b, test_selection, "tests/wpt_runner");
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "wpt_runner")) {
@@ -5960,6 +5950,9 @@ pub fn build(b: *std.Build) void {
         }
         if (test_selection.file == null or std.mem.eql(u8, test_selection.file.?, crashtest_execution_test)) {
             _ = addTestRoot(b, test_step, crashtest_execution_test, "crashtest-execution", null, target, &command_test_imports, true, launch, tests_engine_link);
+        }
+        if (test_selection.file == null or std.mem.eql(u8, test_selection.file.?, runner_test_utils_test)) {
+            _ = addTestRoot(b, test_step, runner_test_utils_test, "tu1-runner-test-utils", null, target, &command_test_imports, true, launch, tests_engine_link);
         }
     }
 

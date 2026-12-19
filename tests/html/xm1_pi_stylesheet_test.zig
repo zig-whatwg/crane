@@ -14,7 +14,7 @@ fn openXml(browser: *browser_mod.Browser, source: []const u8) !void {
 }
 
 fn exercise() !void {
-    const browser = try browser_mod.Browser.init(std.testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(std.testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     try openXml(browser,
         \\<?xml version="1.0"?>

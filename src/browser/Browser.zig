@@ -222,6 +222,21 @@ pub const BrowserConfig = struct {
     /// worker's), never the process (GH #418). Null, the default: the
     /// engine's own ceiling, which it sizes from the machine's memory.
     js_memory_limit: ?usize = null,
+    /// Whether the Browser's realms expose the testing APIs - the TestUtils
+    /// Standard's TestUtils namespace, TestUtils.gc() (GitHub #601). Off by
+    /// default: the Standard's section 3 lets them be enabled only "in
+    /// testing configurations ... when a specific non-default preference is
+    /// set", and a page that can force a full collection at will reaches
+    /// collection-timing bugs from the web. A launch option, never a build:
+    /// WPT runs the release build exactly and turns it on, as Gecko's WPT
+    /// profile sets dom.testing.testutils.enabled (StaticPrefList.yaml,
+    /// default false) and Chromium's WPT runs pass --js-flags=--expose-gc
+    /// (V8's expose_gc, default false) to the shipped binary. crane's
+    /// --enable-test-utils and the C API's enable_test_utils set it. Every
+    /// realm of the Browser follows it (its scope's `test_utils`), its
+    /// workers' included; a Browser made with a Profile must ask for the
+    /// Profile's setting (error.ProfileTestUtilsDiffers).
+    enable_test_utils: bool = false,
 
     pub const HttpCacheConfig = @import("fetch").network.NetworkContext.HttpCacheConfig;
 
@@ -451,6 +466,12 @@ pub const Browser = struct {
         // writer and timers (lane conc1 B5c-1): a Browser of it names that
         // directory or none.
         if (config.profile) |profile| if (config.profile_dir) |dir| if (!profile.hasDirectory(dir)) return error.ProfileDirectoryDiffers;
+        // The same for the testing APIs (GitHub #601): the realms a Profile
+        // hosts - its shared and service workers - serve every Browser of
+        // it, so its Browsers ask for its setting (Profile.Options
+        // .enable_test_utils), which crane and CDP give both from one
+        // command line.
+        if (config.profile) |profile| if (profile.scope.test_utils != config.enable_test_utils) return error.ProfileTestUtilsDiffers;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
         // A Profile's network is configured once, by its first Browser, and a
         // Browser that asks for other options is refused here, before
@@ -493,6 +514,10 @@ pub const Browser = struct {
         // Before its first supplement: the profile-owned ones are the
         // Profile's from the start.
         if (config.profile) |profile| scope.profile = profile.scope;
+        // The testing APIs (GitHub #601), before its first realm: every realm
+        // of the Browser - its workers' too - reads its scope's switch as its
+        // namespaces are installed (runtime.ContextData.exposesTestUtils).
+        scope.test_utils = config.enable_test_utils;
         // The config turns the poison on, never off: a Debug build's scope
         // poisons already (runtime.BrowserScope.poisonsFreedStateByDefault).
         // And with it the heap's bug-finding detection, which no default

@@ -60,6 +60,12 @@ pub const Profile = struct {
         /// platform locks it, error.ProfileInUse when another holds it).
         /// Null: in memory. Copied.
         profile_dir: ?[]const u8 = null,
+        /// Whether the realms the Profile hosts - its shared and service
+        /// workers, which serve every Browser of it - expose the testing
+        /// APIs (BrowserConfig.enable_test_utils, GitHub #601). Its Browsers
+        /// ask for the same, or Browser.init refuses them
+        /// (error.ProfileTestUtilsDiffers), as with `profile_dir`.
+        enable_test_utils: bool = false,
     };
 
     /// A Profile held by its maker: `release` it when done; each Browser
@@ -73,6 +79,9 @@ pub const Profile = struct {
         errdefer allocator.destroy(scope);
         scope.* = runtime.BrowserScope.init(allocator);
         errdefer scope.deinit();
+        // The testing APIs of the realms it hosts (GitHub #601): set before
+        // any, and its Browsers ask for the same (Browser.init).
+        scope.test_utils = options.enable_test_utils;
         // Its own heap, with no Browser's platform state (its seed the
         // OS's, a test's in a test build), and its general allocator when
         // the platform selects Crane's pools and the reservation has them -

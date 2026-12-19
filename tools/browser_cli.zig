@@ -79,6 +79,16 @@ pub const Options = struct {
     /// (content_navigation_policy.cc IsBackForwardCacheDisabledByCommandLine);
     /// Playwright launches Chrome with it.
     disable_back_forward_cache: bool = false,
+    /// `--enable-test-utils` (GitHub #601): every Browser the command line
+    /// makes exposes the testing APIs - the TestUtils Standard's TestUtils
+    /// namespace, TestUtils.gc() - which a shipping configuration must not
+    /// (the Standard's section 3), so they are off without it
+    /// (BrowserConfig.enable_test_utils): the default Browser, each renderer
+    /// of its context and their Profile (`defaultProfile`), and each browser
+    /// context's, which CDP and MCP make from the same config. For running
+    /// tests (web-platform-tests), as Chrome's WPT runs pass
+    /// --js-flags=--expose-gc and Firefox's set dom.testing.testutils.enabled.
+    enable_test_utils: bool = false,
     /// A leak-checking allocator (std's DebugAllocator; per-allocation stack
     /// traces with CRANE_LEAK_TRACES=1) instead of libc malloc; what leaked
     /// is reported at exit.
@@ -1009,6 +1019,8 @@ pub fn parse(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
             // A switch Chrome reads by its presence (base::CommandLine
             // HasSwitch), whatever value it is given.
             options.disable_back_forward_cache = true;
+        } else if (std.mem.eql(u8, arg, "--enable-test-utils")) {
+            options.enable_test_utils = true;
         } else if (std.mem.eql(u8, arg, "--check-leaks")) {
             options.check_leaks = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
@@ -1570,7 +1582,8 @@ pub fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyR
 /// context a CDP client makes (Chrome's off-the-record profiles take the
 /// command line's proxy). --user-data-dir is its profile directory (decision
 /// D6, the user 2026-11-21) unless --isolated forces an in-memory one.
-/// --disable-back-forward-cache keeps no page in its back/forward cache. Its
+/// --disable-back-forward-cache keeps no page in its back/forward cache;
+/// --enable-test-utils exposes the TestUtils namespace (GitHub #601). Its
 /// general memory is the Browser's heap (`.crane`, allocator hardening batch
 /// B), never the embedder option `.host`: crane is the browser.
 pub fn browserConfig(options: Options, rules: ?*ProxyRules) BrowserConfig {
@@ -1586,6 +1599,7 @@ pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*brows
         .proxy = if (rules) |r| .{ .rules = r } else options.proxy,
         .accept_insecure_certs = options.accept_insecure_certs,
         .profile = profile,
+        .enable_test_utils = options.enable_test_utils,
     };
     if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
     if (options.disable_back_forward_cache) config.back_forward_cache_size = 0;
@@ -1605,7 +1619,7 @@ pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*brows
 pub fn defaultProfile(allocator: std.mem.Allocator, options: Options) !?*browser_mod.Profile {
     if (browser_mod.RendererPool.limitOf(options.renderer_process_limit) <= 1) return null;
     const profile_dir = if (options.isolated) null else options.user_data_dir;
-    return try browser_mod.Profile.create(allocator, .{ .profile_dir = profile_dir });
+    return try browser_mod.Profile.create(allocator, .{ .profile_dir = profile_dir, .enable_test_utils = options.enable_test_utils });
 }
 
 /// The origins --remote-allow-origins lists (comma-separated), at most 32.
