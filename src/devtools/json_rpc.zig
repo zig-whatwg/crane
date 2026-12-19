@@ -179,9 +179,7 @@ pub const Compiled = struct {
     }
 
     fn print(self: *Compiled, comptime format: []const u8, args: anytype) Allocator.Error!void {
-        var buffer: [64]u8 = undefined;
-        const text = std.fmt.bufPrint(&buffer, format, args) catch unreachable;
-        try self.bytes(text);
+        try self.out.print(self.allocator, format, args);
     }
 
     /// `value` as Stringify.write writes it.
@@ -199,6 +197,9 @@ pub const Compiled = struct {
             .null => try self.bytes("null"),
             .optional => if (value) |payload| try self.write(payload) else try self.bytes("null"),
             .@"enum" => |info| {
+                // hasdecl: T is a CDP answer's type or one inside it (the
+                // generated protocol types, std.json.Value): a jsonStringify
+                // there is pub, as std.json.Stringify's own probe needs.
                 if (comptime std.meta.hasFn(T, "jsonStringify")) return self.delegate(value);
                 if (info.mode == .nonexhaustive) return self.delegate(value);
                 switch (value) {
@@ -211,6 +212,9 @@ pub const Compiled = struct {
                 return self.delegate(value);
             },
             .@"struct" => |info| {
+                // hasdecl: T is a CDP answer's type or one inside it (the
+                // generated protocol types): a jsonStringify there is pub, as
+                // std.json.Stringify's own probe needs.
                 if (comptime std.meta.hasFn(T, "jsonStringify")) return self.delegate(value);
                 if (info.is_tuple) return self.delegate(value);
                 try self.byte('{');
@@ -326,8 +330,9 @@ pub const Compiled = struct {
 /// else \u00XX in lower case.
 fn escapeOf(c: u8) []const u8 {
     const table = comptime blk: {
+        const hex = "0123456789abcdef";
         var t: [0x20][]const u8 = undefined;
-        for (0..0x20) |b| t[b] = std.fmt.comptimePrint("\\u{x:0>4}", .{b});
+        for (0..0x20) |b| t[b] = "\\u00" ++ [_]u8{ hex[b >> 4], hex[b & 0xf] };
         t[0x08] = "\\b";
         t[0x0C] = "\\f";
         t['\n'] = "\\n";
@@ -346,6 +351,7 @@ fn escapeOf(c: u8) []const u8 {
 /// compile time (a field name, an enum's tag).
 fn quoted(comptime text: []const u8) []const u8 {
     comptime {
+        @setEvalBranchQuota(100_000);
         var out: []const u8 = "\"";
         for (text) |c| {
             out = out ++ if (c >= 0x20 and c != '"' and c != '\\') &[_]u8{c} else escapeOf(c);
