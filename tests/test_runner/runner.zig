@@ -52,6 +52,36 @@ const suite = @import("suite.zig");
 /// the one a test makes for itself (a Browser per thread in a race test).
 pub const poisoning = @import("poisoning.zig");
 
+/// What the process logged at warn and above, by scope: a test file reaches
+/// it as `@import("root").logs`. A test that asserts a path logs no warning
+/// reads its scope's count before and after the steps it checks
+/// (`warnings(.scope)`). Every thread of the process counts - a Browser's
+/// own thread included - except the many-Browsers variant's busy Browser,
+/// whose logs belong to no test. A count only rises (GitHub #612: an
+/// observer callback a host abort ended logged a warning, which nothing
+/// could read).
+pub const logs = struct {
+    /// A scope's count: one container per scope, made at compile time.
+    fn Scope(comptime scope: @EnumLiteral()) type {
+        return struct {
+            const name = @tagName(scope);
+            // process-wide: a count of log lines, raised by every thread
+            // that logs in `scope`, read by the tests; never reset.
+            var warnings: std.atomic.Value(usize) = .init(0);
+        };
+    }
+
+    /// How many lines `scope` has logged at warn or above so far.
+    pub fn warnings(comptime scope: @EnumLiteral()) usize {
+        return Scope(scope).warnings.load(.monotonic);
+    }
+
+    fn count(comptime message_level: std.log.Level, comptime scope: @EnumLiteral()) void {
+        if (@backingInt(message_level) > @backingInt(std.log.Level.warn)) return;
+        _ = Scope(scope).warnings.fetchAdd(1, .monotonic);
+    }
+};
+
 // process-wide: decided once, in `main`, from CRANE_POISON_FREES, before the
 // first test and the first thread, and only read after - by each test's
 // std.testing.allocator (`initTestAllocator`) and by every
@@ -588,6 +618,7 @@ pub fn log(
         );
         return;
     }
+    logs.count(message_level, scope);
     if (@backingInt(message_level) <= @backingInt(testing.log_level)) {
         std.debug.print(
             "[" ++ @tagName(scope) ++ "] (" ++ @tagName(message_level) ++ "): " ++ format ++ "\n",

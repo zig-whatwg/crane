@@ -337,11 +337,11 @@ pub const NetworkScheduler = struct {
         };
         // From here the exchange's end frees the transfer.
         errdefer ex.release();
-        // HTTP/1.x connections to one destination are limited per Browser
-        // (network_context.max_connections_per_host): the context counts
-        // them, across its agents.
+        // HTTP/1.x connections to one destination under one connection key
+        // are limited per Browser (network_context.max_connections_per_host,
+        // connectionGroupOf): the context counts them, across its agents.
         if (request.network) |context| {
-            if (network_context.destinationOf(&ex.destination_buf, request.url)) |found| {
+            if (network_context.connectionGroupOf(&ex.destination_buf, request.url, request.connection_key)) |found| {
                 ex.network = context;
                 ex.destination_len = found.len;
             }
@@ -881,7 +881,7 @@ pub const Exchange = struct {
     /// and its urgency, which orders the others (GH #561).
     slot_ask: network_context.SlotAsk = .normal,
     network: ?*NetworkContext = null,
-    destination_buf: [network_context.max_host_key]u8 = undefined,
+    destination_buf: [network_context.max_group_key]u8 = undefined,
     destination_len: usize = 0,
 
     // -- The agent's alone ---------------------------------------------------

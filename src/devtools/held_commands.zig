@@ -590,10 +590,24 @@ fn setOf(comptime names: []const []const u8) std.StaticStringMap(void) {
 }
 
 /// One Browser's cross-document navigations in flight, by navigable: from
-/// their request's start (`request_started`) to their commit or their end
-/// without one (`committed`, `aborted`), or their navigable's end. Chrome's
-/// RenderFrameDevToolsAgentHost::navigation_requests_. On the Browser's
-/// thread (BrowserSide.navigations).
+/// their request's start (`request_started`) until their commit or their end
+/// without one (`committed`, `aborted`) reaches the sessions' channel, or
+/// their navigable's end. Chrome's RenderFrameDevToolsAgentHost::
+/// navigation_requests_. On the Browser's thread (BrowserSide.navigations).
+///
+/// The end is marked (`markEnded`) on the Browser's thread and taken out
+/// (`end`) by a session message posted then (domains/page.zig
+/// NavigationEnd), so a command posted to a session before the navigation
+/// ended is held, however late the Browser's thread reaches it (GH #613).
+/// Chrome's UI thread sees a command arrive, holds it in pending_messages_,
+/// hears DidFinishNavigation and detaches a session in one order. Crane's
+/// devtools thread is where commands arrive, and the Browser's thread is
+/// where navigations end. The session channel (host_bridge.
+/// postSessionMessage) is the one order the two share. The Browser's thread
+/// takes a navigation's response ahead of every posted task (event_loop
+/// runBetweenTasks). Ended there, at once, a navigation let a command that
+/// came before its end run unheld, in the new document, and a detach that
+/// came before it found nothing to drop.
 pub const InFlight = struct {
     entries: std.ArrayListUnmanaged(Entry) = .empty,
 
@@ -601,6 +615,9 @@ pub const InFlight = struct {
         navigable: u64,
         navigation_id: u64,
         mode: Mode = .all,
+        /// It ended on the Browser's thread; its end has not reached the
+        /// sessions' channel yet. It holds until then.
+        ended: bool = false,
     };
 
     pub fn deinit(self: *InFlight, allocator: Allocator) void {
@@ -614,8 +631,21 @@ pub const InFlight = struct {
         try self.entries.append(allocator, .{ .navigable = navigable, .navigation_id = navigation_id });
     }
 
-    /// It ended. True when it was in flight and `navigable` has no other
-    /// navigation in flight now: its sessions' held commands may go.
+    /// It ended on the Browser's thread: kept, marked, until its end reaches
+    /// the sessions' channel (`end`). True when it was in flight and not
+    /// marked before: the caller posts that end.
+    pub fn markEnded(self: *InFlight, navigable: u64, navigation_id: u64) bool {
+        for (self.entries.items) |*entry| if (entry.navigable == navigable and entry.navigation_id == navigation_id) {
+            if (entry.ended) return false;
+            entry.ended = true;
+            return true;
+        };
+        return false;
+    }
+
+    /// Its end reached the sessions' channel: it goes. True when it was in
+    /// flight and `navigable` has no other navigation in flight now: its
+    /// sessions' held commands may go.
     pub fn end(self: *InFlight, navigable: u64, navigation_id: u64) bool {
         for (self.entries.items, 0..) |entry, i| if (entry.navigable == navigable and entry.navigation_id == navigation_id) {
             _ = self.entries.swapRemove(i);
@@ -719,6 +749,42 @@ test "a navigable whose navigations are all kExecutionOnly holds in that mode; o
     try testing.expectEqual(@as(?Mode, .execution_only), record.modeOf(5));
     try record.begin(testing.allocator, 5, 2);
     try testing.expectEqual(@as(?Mode, .all), record.modeOf(5));
+}
+
+test "a navigation that ended holds until its end reaches the sessions' channel, and is marked once (GH #613)" {
+    var record: InFlight = .{};
+    defer record.deinit(testing.allocator);
+    try record.begin(testing.allocator, 7, 1);
+    try testing.expect(record.markEnded(7, 1));
+    // Marked, it still holds: a command posted before its end waits for it.
+    try testing.expectEqual(@as(?Mode, .all), record.modeOf(7));
+    try testing.expectEqual(@as(usize, 1), record.count());
+    // A second end of it (an abort after its commit) posts nothing more, and
+    // one never begun marks nothing.
+    try testing.expect(!record.markEnded(7, 1));
+    try testing.expect(!record.markEnded(7, 2));
+    // Its end reaches the channel: the record lets its sessions' commands go.
+    try testing.expect(record.end(7, 1));
+    try testing.expectEqual(@as(?Mode, null), record.modeOf(7));
+    try testing.expectEqual(@as(usize, 0), record.count());
+}
+
+test "of two navigations that ended, the commands go only when the end of the last reaches the channel" {
+    var record: InFlight = .{};
+    defer record.deinit(testing.allocator);
+    try record.begin(testing.allocator, 7, 1);
+    try record.begin(testing.allocator, 7, 2);
+    try testing.expect(record.markEnded(7, 1));
+    try testing.expect(record.markEnded(7, 2));
+    try testing.expect(!record.end(7, 1));
+    try testing.expectEqual(@as(?Mode, .all), record.modeOf(7));
+    try testing.expect(record.end(7, 2));
+    // A navigable that went takes its marked navigations along: their ends,
+    // when they reach the channel, find nothing.
+    try record.begin(testing.allocator, 9, 3);
+    try testing.expect(record.markEnded(9, 3));
+    record.forget(9);
+    try testing.expect(!record.end(9, 3));
 }
 
 test "a crashed page's browser answers: each one Chrome's browser gives at once is a command it answers itself, or Page.crash, which its handler refuses for a crashed target" {

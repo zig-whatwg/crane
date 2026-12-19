@@ -7,10 +7,13 @@
 //! configuration.
 //!
 //! It holds:
-//! - the connection share: curl's connection cache and DNS cache (a curl
-//!   share handle), which every transfer of the Browser joins - so the
-//!   Browser reuses its own connections and never another Browser's, which
-//!   would let one profile observe another's;
+//! - Fetch 2.6's connection pool, by key (`pools`): a curl share handle -
+//!   connections, DNS lookups and TLS sessions - per network partition key
+//!   and credentials, which each transfer of the Browser joins by its
+//!   request's (`ConnectionKey`) - so the Browser reuses its own
+//!   connections and never another Browser's, which would let one profile
+//!   observe another's, and one top-level site's or credentials class's
+//!   never another's (GH #611);
 //! - its options (BrowserConfig): the user agent string - Fetch's
 //!   "environment default `User-Agent` value" its requests send and
 //!   navigator.userAgent reads -, its proxy, and its TLS options
@@ -41,16 +44,17 @@
 //!
 //! Reached from every thread of the Browser - of each of its Profile's
 //! Browsers: the options are fixed by `configure` before any request, the
-//! share is made once under `mutex` and locked by curl through its lock
-//! callbacks, and the gate is under `mutex`.
+//! pools are made and let go under `mutex` and each share is locked by curl
+//! through its lock callbacks, and the gate is under `mutex`.
 //!
 //! What stays process-wide is curl's global initialization (curl_backend's
 //! reference count), which crane.Process holds from its start to its end: a
 //! context takes none of it.
 //!
-//! The connection share is the platform's (src/platform/kit/curl/share.zig):
+//! A connection share is the platform's (src/platform/kit/curl/share.zig):
 //! curl's share handle with its own locks, which this context makes on the
-//! first transfer that needs it and ends with itself - the way the platform
+//! first transfer of its key that needs it and ends when nothing of it can
+//! be reused any more (`Pool`), or with itself - the way the platform
 //! protocol's BrowserPlatform will hold the whole network once transfers move
 //! behind it (docs/platform-protocol.md 3.3). This file names no curl.
 
@@ -99,15 +103,22 @@ pub const NetworkContext = struct {
     pub const scope_owner = .profile;
 
     allocator: Allocator,
-    /// Guards the share's making and the CONNECTING gate.
+    /// Guards the pools, the slots and the CONNECTING gate.
     mutex: std.Io.Mutex = .init,
-    /// The connection and DNS cache every transfer of the Browser joins,
-    /// with locks of its own (kit/curl): made on first use
-    /// (`connectionShare`), null until then or if curl could not make one
-    /// (then nothing is pooled).
-    share: ?*Share = null,
-    /// Whether the share was tried: it is made once.
-    share_tried: bool = false,
+    /// Fetch 2.6's connection pool, by key (`Pool`, `poolKeyOf`): each a
+    /// curl share - connections, DNS lookups, TLS sessions - with locks of
+    /// its own (kit/curl), made by the first transfer of its key
+    /// (`connectionPool`) and let go once idle (`pool_idle_ns`,
+    /// `max_idle_pools`). OWNS its pools and their keys.
+    pools: std.StringHashMapUnmanaged(*Pool) = .empty,
+    /// Its keys come and go with the Browser's top-level sites, for the
+    /// Browser's whole life (infra.tombstones).
+    pools_guard: TombstoneGuard = .{},
+    /// When the idle pools were last looked over (`sweepPools`).
+    pools_swept_ns: u64 = 0,
+    /// curl could not make a share once (out of memory): said once; each
+    /// transfer then opens its own connection.
+    share_failed: bool = false,
     /// What `configure` set. OWNED copies.
     tls: CertVerifyOptions = .{},
     /// Security.setIgnoreCertificateErrors' override of `tls`'s checks
@@ -128,7 +139,8 @@ pub const NetworkContext = struct {
     /// WebSocket's CONNECTING gate: one holder per host and port.
     connecting: ConnectingGate = .{},
     /// HTTP/1.x connections per destination: at most `max_connections_per_
-    /// host` transfers in flight to one scheme, host and port, Browser-wide.
+    /// host` transfers in flight to one scheme, host and port under one
+    /// connection key (`connectionGroupOf`), Browser-wide.
     slots: ConnectionSlots = .{},
     /// The user agent string `configure` set (OWNED); null: the default.
     user_agent: ?[]u8 = null,
@@ -379,11 +391,16 @@ pub const NetworkContext = struct {
         self.http_cache = null;
         self.preflight_cache.deinit();
         self.auth_entries.deinit();
-        if (self.share) |share| share.destroy();
-        self.share = null;
-        self.share_tried = false;
-        // After the share closed the connections it kept: no connection of
-        // the Browser reads the chain any more.
+        // Every transfer has ended, so no pool has a user: each share
+        // closes the connections it kept.
+        var pools = self.pools.valueIterator();
+        while (pools.next()) |pool| pool.*.destroy(self.allocator);
+        self.pools.deinit(self.allocator);
+        self.pools = .empty;
+        self.pools_guard = .{};
+        self.share_failed = false;
+        // After the shares closed the connections they kept: no connection
+        // of the Browser reads the chain any more.
         self.trust.deinit();
         self.connecting.deinit(self.allocator);
         self.slots.deinit(self.allocator);
@@ -633,19 +650,183 @@ pub const NetworkContext = struct {
         return options;
     }
 
-    /// The connection share a transfer of this Browser joins, made on first
-    /// use; null when curl cannot make one. curl's global state is
-    /// initialized first (curl_backend's Transfer.create does).
-    pub fn connectionShare(self: *NetworkContext) ?*Share {
+    /// The pool of `key`'s connections a transfer joins (its share's
+    /// CURLOPT_SHARE), made on its key's first use; null when curl cannot
+    /// make one. The transfer holds it until curl has let go of its handle
+    /// (`releaseConnectionPool`). curl's global state is initialized first
+    /// (curl_backend's Transfer.create does).
+    pub fn connectionPool(self: *NetworkContext, key: ConnectionKey) ?*Pool {
+        return self.acquirePoolAt(key, platform.monotonicNow().ns);
+    }
+
+    /// A transfer that joined `pool` has been cleaned up (curl_easy_cleanup:
+    /// its handle no longer counts on the share).
+    pub fn releaseConnectionPool(self: *NetworkContext, pool: *Pool) void {
+        self.releasePoolAt(pool, platform.monotonicNow().ns);
+    }
+
+    /// How many pools the context keeps, busy and idle (a test's signal).
+    pub fn connectionPoolCount(self: *NetworkContext) usize {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        if (self.share_tried) return self.share;
-        self.share_tried = true;
-        self.share = Share.create(self.allocator) catch null;
-        // No share: each transfer opens its own connection, which exhausts
-        // sockets after roughly 25 requests.
-        if (self.share == null) log.warn("no connection share; connections will not be pooled", .{});
-        return self.share;
+        return self.pools.count();
+    }
+
+    fn acquirePoolAt(self: *NetworkContext, key: ConnectionKey, now_ns: u64) ?*Pool {
+        var doomed: ?*Pool = null;
+        const pool = pool: {
+            std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.mutex);
+            self.sweepPools(now_ns, &doomed);
+            break :pool self.takePool(key);
+        };
+        // The shares let go close their connections outside the lock: a
+        // transfer of another key need not wait for them.
+        destroyPools(self.allocator, doomed);
+        return pool;
+    }
+
+    fn releasePoolAt(self: *NetworkContext, pool: *Pool, now_ns: u64) void {
+        var doomed: ?*Pool = null;
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.mutex);
+            invariant.assert(pool.users > 0, @src());
+            pool.users -= 1;
+            if (pool.users == 0) {
+                pool.idle_since_ns = now_ns;
+                self.capIdlePools(&doomed);
+            }
+            self.sweepPools(now_ns, &doomed);
+        }
+        destroyPools(self.allocator, doomed);
+    }
+
+    /// Fetch 2.6 "obtain a connection" step 1.2: "Let connections be a set
+    /// of connections in the user agent's connection pool whose key equals
+    /// key, origin is same origin with url's origin, and credentials is
+    /// credentials." curl matches a connection's origin - scheme, host and
+    /// port - in its share (lib/url.c url_match_conn); the key and the
+    /// credentials choose the share. So step 1.3 - "If connections is not
+    /// empty ..., then return one of connections" - reuses only a connection
+    /// of `key`, and step 4.8 appends a new one to `key`'s pool. Under
+    /// `mutex`.
+    ///
+    /// The engines keep the same key, each in its own shape (read
+    /// 2026-12-18; measured the same day, wpt-results/lanes/net11/probes/
+    /// 611: Chrome 159, Firefox 161 and Safari 27.3 each kept a credentialed
+    /// and an anonymous fetch to one host, and two top-level sites' fetches
+    /// to one third-party host, on separate connections, and reused one
+    /// within a key):
+    /// - Chromium keeps one socket pool whose groups are keyed by
+    ///   destination, privacy mode (the request's credentials) and
+    ///   NetworkAnonymizationKey (net/socket/client_socket_pool.h
+    ///   ClientSocketPool::GroupId; partitioned by default in Chrome,
+    ///   chrome/app/chrome_main_delegate.cc PartitionByDefault), and keys
+    ///   its TLS session cache (net/ssl/ssl_client_session_cache.h Key) and
+    ///   host cache (net/base/features.cc
+    ///   kSplitHostCacheByNetworkAnonymizationKey) the same way
+    ///   (7c3f6fb5ae).
+    /// - Gecko keys its connection entries by a hash key with an anonymous
+    ///   flag and the origin attributes' partition key (netwerk/protocol/
+    ///   http/nsHttpConnectionInfo.cpp BuildHashKey; StoragePrincipalHelper::
+    ///   GetOriginAttributesForHttpConnection), and its DNS cache by the
+    ///   same suffix (netwerk/dns/nsHostRecord.h nsHostKey; 2161b67e58).
+    /// - WebKit gives each credentials class an NSURLSession of its own -
+    ///   its own connection cache (NetworkSessionCocoa::
+    ///   sessionWrapperForTask, by StoredCredentialsPolicy; 9611764c3c); the
+    ///   split by top-level site Safari shows is CFNetwork's, not readable.
+    /// libcurl's connection cache has no key of its own to add (url_match_
+    /// conn compares the origin and the TLS options), so Crane keeps
+    /// WebKit's shape ([ruling net11-2]): a curl share per key, holding the
+    /// key's connections, its DNS lookups ("resolve an origin" results "may
+    /// be cached. If they are cached, key should be used as part of the
+    /// cache key", Fetch 2.5) and its TLS sessions (the note under "obtain a
+    /// connection": TLS session identifiers are not reused across
+    /// credentials; a shared session cache links a third party across the
+    /// sites that embed it - Sy, Burkert, Federrath and Fischer, "Tracking
+    /// Users across the Web via TLS Session Resumption", ACSAC 2018).
+    fn takePool(self: *NetworkContext, key: ConnectionKey) ?*Pool {
+        // Its name, on the stack - a top-level site too long for it (a host
+        // of hundreds of bytes) is named on the heap.
+        var buffer: [pool_key_buffer]u8 = undefined;
+        const heap_name: ?[]u8 = if (poolKeyLen(key) > buffer.len) (self.allocator.alloc(u8, poolKeyLen(key)) catch return null) else null;
+        defer if (heap_name) |n| self.allocator.free(n);
+        const name = writePoolKey(heap_name orelse &buffer, key);
+        if (self.pools.get(name)) |pool| {
+            pool.users += 1;
+            return pool;
+        }
+        const share = (Share.create(self.allocator) catch null) orelse {
+            // No share: this transfer opens its own connection, which, for
+            // every transfer, exhausts sockets after roughly 25 requests.
+            if (!self.share_failed) log.warn("no connection share; connections will not be pooled", .{});
+            self.share_failed = true;
+            return null;
+        };
+        const pool = self.allocator.create(Pool) catch {
+            share.destroy();
+            return null;
+        };
+        const owned = self.allocator.dupe(u8, name) catch {
+            share.destroy();
+            self.allocator.destroy(pool);
+            return null;
+        };
+        pool.* = .{ .key = owned, .share = share, .users = 1 };
+        self.pools_guard.beforeInsert(&self.pools);
+        self.pools.put(self.allocator, owned, pool) catch {
+            pool.destroy(self.allocator);
+            return null;
+        };
+        return pool;
+    }
+
+    /// The idle pools whose connections curl would no longer reuse
+    /// (`pool_idle_ns`) go onto `doomed`, out of the map; looked over at
+    /// most once a second. Under `mutex`.
+    fn sweepPools(self: *NetworkContext, now_ns: u64, doomed: *?*Pool) void {
+        if (now_ns -| self.pools_swept_ns < std.time.ns_per_s) return;
+        self.pools_swept_ns = now_ns;
+        while (true) {
+            var it = self.pools.valueIterator();
+            const expired = while (it.next()) |pool| {
+                if (pool.*.users == 0 and now_ns -| pool.*.idle_since_ns >= pool_idle_ns) break pool.*;
+            } else break;
+            self.dropPool(expired, doomed);
+        }
+    }
+
+    /// While more than `max_idle_pools` pools are idle, the one idle the
+    /// longest goes onto `doomed`. Under `mutex`.
+    fn capIdlePools(self: *NetworkContext, doomed: *?*Pool) void {
+        while (true) {
+            var idle: usize = 0;
+            var oldest: ?*Pool = null;
+            var it = self.pools.valueIterator();
+            while (it.next()) |pool| {
+                if (pool.*.users != 0) continue;
+                idle += 1;
+                if (oldest == null or pool.*.idle_since_ns < oldest.?.idle_since_ns) oldest = pool.*;
+            }
+            if (idle <= max_idle_pools) return;
+            self.dropPool(oldest.?, doomed);
+        }
+    }
+
+    /// `pool`, idle, leaves the map for `doomed`. Under `mutex`.
+    fn dropPool(self: *NetworkContext, pool: *Pool, doomed: *?*Pool) void {
+        if (self.pools.remove(pool.key)) self.pools_guard.noteRemoval(&self.pools);
+        pool.next = doomed.*;
+        doomed.* = pool;
+    }
+
+    fn destroyPools(allocator: Allocator, doomed: ?*Pool) void {
+        var next = doomed;
+        while (next) |pool| {
+            next = pool.next;
+            pool.destroy(allocator);
+        }
     }
 
     /// The Browser's network thread, made on first use (curl's global state
@@ -734,6 +915,107 @@ pub const NetworkContext = struct {
         return group.multiplexed;
     }
 };
+
+/// Fetch 2.6: "Each connection is identified by an associated key (a network
+/// partition key), origin (an origin), and credentials (a boolean)." The
+/// origin is the request URL's; this is the rest.
+pub const ConnectionKey = struct {
+    /// The request's network partition key (Fetch 2.7), serialized: its
+    /// client's top-level site (InternalRequest.network_partition_key, as
+    /// the HTTP cache partition takes it). Null: the request has no client.
+    /// BORROWED.
+    ///
+    /// Its second key is null ([ruling net11-1]), which Fetch 2.7 step 5
+    /// allows ("null or an implementation-defined value"). The engines
+    /// differ: Chromium's NetworkAnonymizationKey adds an is_cross_site bit
+    /// (net/base/network_anonymization_key.h), so a cross-site iframe's
+    /// requests to its own host do not share its top-level page's
+    /// connections to that host; Gecko's partition key for network state is
+    /// the top-level site alone, and Safari's connections follow it too -
+    /// measured 2026-12-18 (wpt-results/lanes/net11/probes/611), Firefox 161
+    /// and Safari 27.3 sent such an iframe's navigation and fetch on the
+    /// page's own connection, Chrome 159 on a new one. Null is chosen on its
+    /// merits, not by the count: both ends of that shared connection already
+    /// sit under one top-level site, so it links nothing across sites; the
+    /// HTTP cache and the connections keep one key; and a page's frames
+    /// open fewer connections.
+    partition: ?[]const u8 = null,
+    /// HTTP-network-or-cache fetch's includeCredentials.
+    credentials: bool = false,
+};
+
+/// One key's connections (Fetch 2.6's connection pool, the part of it whose
+/// key and credentials are one `ConnectionKey`): a curl share holding them,
+/// with the DNS lookups and TLS sessions made for them (kit/curl share.zig),
+/// and how many transfers have joined it. A NetworkContext's
+/// (`NetworkContext.pools`), under its `mutex`.
+///
+/// It lives while a transfer holds it, and after its last one let go until
+/// nothing in it could be reused - `pool_idle_ns` - or until more than
+/// `max_idle_pools` pools are idle and it has been idle the longest.
+pub const Pool = struct {
+    /// Its name in `NetworkContext.pools` (`writePoolKey`). OWNED.
+    key: []u8,
+    share: *Share,
+    /// The transfers that joined its share and that curl has not cleaned
+    /// up: curl's own count of the share's handles (a share with one is
+    /// never cleaned up: curl_share_cleanup refuses, CURLSHE_IN_USE).
+    users: usize = 0,
+    /// When its last user let go (the platform's monotonic clock, ns),
+    /// while `users` is 0.
+    idle_since_ns: u64 = 0,
+    /// Pools on their way out of the map, to be destroyed outside its lock.
+    next: ?*Pool = null,
+
+    /// The curl share handle a transfer joins (CURLOPT_SHARE).
+    pub fn curlShare(self: *Pool) *anyopaque {
+        return self.share.curlShare();
+    }
+
+    fn destroy(self: *Pool, allocator: Allocator) void {
+        // Closes the connections it kept, an HTTP/2 one with a GOAWAY.
+        self.share.destroy();
+        allocator.free(self.key);
+        allocator.destroy(self);
+    }
+};
+
+/// How long a pool with no transfer is kept: curl's own age past which an
+/// idle connection is not reused but closed (CURLOPT_MAXAGE_CONN, 118 s by
+/// default: lib/url.c Curl_init_userdefined), rounded up - so letting a pool
+/// go then loses no connection curl would have reused.
+pub const pool_idle_ns: u64 = 120 * std.time.ns_per_s;
+
+/// How many pools with no transfer a context keeps at most; past it the one
+/// idle the longest goes, closing its connections. Each pool keeps its own
+/// connections, so a Browser that visits many top-level sites would
+/// otherwise keep up to two minutes of them all open - WebKit bounds its
+/// sessions isolated by first party the same way, least recently used first
+/// (NetworkSessionCocoa.mm maxNumberOfIsolatedSessions, 10). Sixteen: a
+/// page's two credentials classes for each of eight recent top-level sites.
+pub const max_idle_pools = 16;
+
+/// The bytes a pool's name takes on the stack before it goes to the heap:
+/// a top-level site of an ordinary host fits.
+const pool_key_buffer = 512;
+
+/// How long `key`'s pool name is (`writePoolKey`).
+fn poolKeyLen(key: ConnectionKey) usize {
+    return 2 + if (key.partition) |partition| partition.len else 0;
+}
+
+/// `key`'s pool name into `out` (`poolKeyLen` bytes at least): its
+/// credentials - "c" credentialed, "a" anonymous - then "|" and its network
+/// partition key, empty for none. The partition is a serialized site, which
+/// holds no "|" (a forbidden host code point, URL 3.1), so no two keys share
+/// a name.
+fn writePoolKey(out: []u8, key: ConnectionKey) []const u8 {
+    const partition = key.partition orelse "";
+    out[0] = if (key.credentials) 'c' else 'a';
+    out[1] = '|';
+    @memcpy(out[2..][0..partition.len], partition);
+    return out[0 .. 2 + partition.len];
+}
 
 /// How many HTTP/1.x connections a Browser opens to one destination at once.
 /// Every browser has six: Chromium, g_max_sockets_per_group's kNormal entry
@@ -929,9 +1211,8 @@ pub const max_waiter_passes = 6;
 
 /// The destination a connection is for - "scheme://host:port", the port
 /// explicit - from a request URL (with no userinfo: buildNetworkRequest
-/// strips it). Chromium groups its sockets by scheme, host and port the same
-/// way (ClientSocketPool::GroupId). `buffer` holds the result; a URL whose
-/// destination does not fit gives null, and is not limited.
+/// strips it): Fetch 2.6's connection origin. `buffer` holds the result; a
+/// URL whose destination does not fit gives null, and is not limited.
 pub fn destinationOf(buffer: *[max_host_key]u8, url: []const u8) ?[]const u8 {
     const scheme_end = std.mem.indexOf(u8, url, "://") orelse return null;
     const scheme = url[0..scheme_end];
@@ -950,6 +1231,36 @@ pub fn destinationOf(buffer: *[max_host_key]u8, url: []const u8) ?[]const u8 {
     return std.fmt.bufPrint(buffer, "{s}://{s}:{s}", .{ scheme, host, port }) catch null;
 }
 
+/// The longest connection group key a transfer keeps (`connectionGroupOf`).
+pub const max_group_key = 2 * max_host_key + 8;
+
+/// The group of HTTP/1.1 connection slots a transfer to `url` under `key`
+/// counts in (`ConnectionSlots`): its pool's name (`writePoolKey`: its
+/// credentials and network partition key), "|", and its destination
+/// (`destinationOf`) - all three of what identifies a connection (Fetch
+/// 2.6), as Chromium's ClientSocketPool::GroupId keys a socket group by
+/// destination, privacy mode and NetworkAnonymizationKey. So the six
+/// connections a destination gets (`max_connections_per_host`), its three
+/// urgent spares, its waiters and whether it speaks HTTP/2 are each key's
+/// own: measured 2026-12-18 (wpt-results/lanes/net11/probes/611), Chrome
+/// 159, Firefox 161 and Safari 27.3 each sent a request at once while six
+/// credentialed requests to its host, or six of another top-level site's,
+/// were held, and held one of the same key (Gecko: nsHttpConnectionMgr::
+/// AtActiveConnectionLimit counts the connection entry of the request's
+/// hash key; WebKit: each credentials class's NSURLSession has its own
+/// connection cache). `buffer` holds the result; a key or destination that
+/// does not fit gives null, and is not limited.
+pub fn connectionGroupOf(buffer: *[max_group_key]u8, url: []const u8, key: ConnectionKey) ?[]const u8 {
+    var destination_buf: [max_host_key]u8 = undefined;
+    const destination = destinationOf(&destination_buf, url) orelse return null;
+    const name_len = poolKeyLen(key);
+    if (name_len + 1 + destination.len > buffer.len) return null;
+    _ = writePoolKey(buffer, key);
+    buffer[name_len] = '|';
+    @memcpy(buffer[name_len + 1 ..][0..destination.len], destination);
+    return buffer[0 .. name_len + 1 + destination.len];
+}
+
 /// The connection slots of a Browser's destinations (`max_connections_per_
 /// host` each) and the destinations that multiplex. NOT locked: the
 /// context's mutex guards it.
@@ -959,8 +1270,9 @@ pub fn destinationOf(buffer: *[max_host_key]u8, url: []const u8) ?[]const u8 {
 /// (group_map_), each with its own queue of the requests waiting for a socket
 /// (Group's unbound requests), and a released socket goes to its own group's
 /// next request (ReleaseSocket -> OnAvailableSocketSlot ->
-/// ProcessPendingRequest). So here: a group per destination, found by its
-/// key, holding its used slots, its waiters - an urgent class's queue
+/// ProcessPendingRequest). So here: a group per destination under one
+/// connection key (`connectionGroupOf`), found by its key, holding its used
+/// slots, its waiters - an urgent class's queue
 /// served before the ordinary ones (`SlotClass`), and the ordinary waiters
 /// in a queue per urgency, each in arrival order (`handOnOrdinary`: Chromium's
 /// RequestQueue, net/base/priority_queue.h, is a list per priority) - and
@@ -1870,6 +2182,115 @@ test "a request URL's destination is its scheme, host and port" {
     try std.testing.expectEqualStrings("http://[::1]:80", destinationOf(&buffer, "http://[::1]/x").?);
     try std.testing.expectEqual(@as(?[]const u8, null), destinationOf(&buffer, "data:text/plain,x"));
     try std.testing.expectEqual(@as(?[]const u8, null), destinationOf(&buffer, "http:///x"));
+}
+
+test "a destination's connection group is its key's: each credentials class and top-level site, and no key, has its own (GH #611)" {
+    var a: [max_group_key]u8 = undefined;
+    var b: [max_group_key]u8 = undefined;
+    const url = "http://h.test:8080/x?y";
+    try std.testing.expectEqualStrings("c|http://a.test|http://h.test:8080", connectionGroupOf(&a, url, .{ .partition = "http://a.test", .credentials = true }).?);
+    try std.testing.expectEqualStrings("a|http://a.test|http://h.test:8080", connectionGroupOf(&a, url, .{ .partition = "http://a.test" }).?);
+    try std.testing.expectEqualStrings("a||http://h.test:8080", connectionGroupOf(&a, url, .{}).?);
+    // Two top-level sites' groups for one destination differ.
+    try std.testing.expect(!std.mem.eql(u8, connectionGroupOf(&a, url, .{ .partition = "http://a.test" }).?, connectionGroupOf(&b, url, .{ .partition = "http://b.test" }).?));
+    // A key past the buffer is no group (not limited), as a destination
+    // past it is.
+    var long_site_buf: [max_group_key]u8 = @splat('x');
+    @memcpy(long_site_buf[0..7], "http://");
+    const long_site: []const u8 = &long_site_buf;
+    try std.testing.expectEqual(@as(?[]const u8, null), connectionGroupOf(&a, url, .{ .partition = long_site }));
+    try std.testing.expectEqual(@as(?[]const u8, null), connectionGroupOf(&a, "data:,x", .{ .partition = "http://a.test" }));
+}
+
+test "six connection slots per connection group: another key's transfer to the destination takes its own at once (GH #611)" {
+    var slots: ConnectionSlots = .{};
+    defer slots.deinit(std.testing.allocator);
+    var a: [max_group_key]u8 = undefined;
+    var b: [max_group_key]u8 = undefined;
+    const url = "http://h.test/";
+    const anonymous = connectionGroupOf(&a, url, .{ .partition = "http://a.test" }).?;
+    const credentialed = connectionGroupOf(&b, url, .{ .partition = "http://a.test", .credentials = true }).?;
+    var holders: [8]u8 = undefined;
+    for (holders[0..6]) |*h| try std.testing.expect(try slots.tryTake(std.testing.allocator, anonymous, h, .normal));
+    try std.testing.expect(!try slots.tryTake(std.testing.allocator, anonymous, &holders[6], .normal));
+    try std.testing.expect(try slots.tryTake(std.testing.allocator, credentialed, &holders[7], .normal));
+    for (&holders) |*h| slots.release(std.testing.allocator, h);
+    try std.testing.expectEqual(@as(usize, 0), slots.takenCount());
+}
+
+test "a connection key's pool: one per key, its transfers share it; another credentials class, top-level site or no key has its own (GH #611)" {
+    const curl_backend = @import("curl_backend.zig");
+    try curl_backend.globalInit();
+    defer curl_backend.globalCleanup();
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+
+    const keys = [_]ConnectionKey{
+        .{ .partition = "http://a.test", .credentials = true },
+        .{ .partition = "http://a.test" },
+        .{ .partition = "http://b.test", .credentials = true },
+        .{},
+    };
+    var pools: [keys.len]*Pool = undefined;
+    for (keys, &pools) |key, *pool| pool.* = context.acquirePoolAt(key, 0) orelse return error.NoShare;
+    for (pools, 0..) |pool, i| for (pools[i + 1 ..]) |other| {
+        try std.testing.expect(pool != other);
+        try std.testing.expect(pool.share != other.share);
+    };
+    // The same key again: the same pool, with two users.
+    const again = context.acquirePoolAt(keys[0], 0) orelse return error.NoShare;
+    try std.testing.expectEqual(pools[0], again);
+    try std.testing.expectEqual(@as(usize, 2), again.users);
+    context.releasePoolAt(again, 0);
+    for (pools) |pool| context.releasePoolAt(pool, 0);
+    try std.testing.expectEqual(keys.len, context.connectionPoolCount());
+}
+
+test "an idle pool is let go once curl would reuse none of its connections (pool_idle_ns); one in use, or idle less, stays (GH #611)" {
+    const curl_backend = @import("curl_backend.zig");
+    try curl_backend.globalInit();
+    defer curl_backend.globalCleanup();
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+
+    const s = std.time.ns_per_s;
+    const old = context.acquirePoolAt(.{ .partition = "http://old.test" }, 1 * s) orelse return error.NoShare;
+    context.releasePoolAt(old, 2 * s);
+    const busy = context.acquirePoolAt(.{ .partition = "http://busy.test" }, 2 * s) orelse return error.NoShare;
+    // Idle for less than pool_idle_ns: kept.
+    const recent = context.acquirePoolAt(.{ .partition = "http://recent.test" }, 2 * s + pool_idle_ns - s) orelse return error.NoShare;
+    context.releasePoolAt(recent, 2 * s + pool_idle_ns - s);
+    try std.testing.expectEqual(@as(usize, 3), context.connectionPoolCount());
+    // Past it: the idle one goes, the busy and the recent ones stay.
+    const later = context.acquirePoolAt(.{ .partition = "http://busy.test" }, 2 * s + pool_idle_ns + s) orelse return error.NoShare;
+    try std.testing.expectEqual(busy, later);
+    try std.testing.expectEqual(@as(usize, 2), context.connectionPoolCount());
+    try std.testing.expectEqual(@as(?*Pool, null), context.pools.get("a|http://old.test"));
+    context.releasePoolAt(later, 2 * s + pool_idle_ns + s);
+    context.releasePoolAt(busy, 2 * s + pool_idle_ns + s);
+}
+
+test "past max_idle_pools idle pools, the one idle the longest is let go; a busy pool is never counted (GH #611)" {
+    const curl_backend = @import("curl_backend.zig");
+    try curl_backend.globalInit();
+    defer curl_backend.globalCleanup();
+    var context = NetworkContext.init(std.testing.allocator);
+    defer context.deinit();
+
+    var names: [max_idle_pools + 2][32]u8 = undefined;
+    const busy = context.acquirePoolAt(.{ .partition = "http://busy.test" }, 0) orelse return error.NoShare;
+    for (&names, 0..) |*name, i| {
+        const site = try std.fmt.bufPrint(name, "http://s{d}.test", .{i});
+        const pool = context.acquirePoolAt(.{ .partition = site }, i) orelse return error.NoShare;
+        context.releasePoolAt(pool, i);
+    }
+    // The busy one and the newest max_idle_pools idle ones.
+    try std.testing.expectEqual(@as(usize, max_idle_pools + 1), context.connectionPoolCount());
+    try std.testing.expectEqual(@as(?*Pool, null), context.pools.get("a|http://s0.test"));
+    try std.testing.expectEqual(@as(?*Pool, null), context.pools.get("a|http://s1.test"));
+    try std.testing.expect(context.pools.get("a|http://s2.test") != null);
+    try std.testing.expect(context.pools.get("a|http://busy.test") != null);
+    context.releasePoolAt(busy, max_idle_pools + 2);
 }
 
 test "the CONNECTING gate keeps one holder per host and port" {

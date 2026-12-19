@@ -334,36 +334,88 @@ pub fn onBrowserMilestone(side: *BrowserSide, milestone: *const frames.Milestone
 
 /// The Browser's record of the tabs' cross-document navigations in flight
 /// (BrowserSide.navigations), whose sessions hold the commands the page
-/// answers (held_commands.zig): from a navigation's request start until it
-/// commits or ends, or its tab goes. Chrome keeps it on the page's agent
+/// answers (held_commands.zig): from a navigation's request start until its
+/// commit or its end without one reaches the sessions' channel
+/// (`NavigationEnd`), or its tab goes. Chrome keeps it on the page's agent
 /// host, for its frame only (RenderFrameDevToolsAgentHost::
 /// DidStartNavigation returns for another frame tree node's navigation):
 /// a frame's navigation holds nothing. When a tab's last one ends, its
 /// sessions' held commands go, from a session message of their own
 /// (PageSession.scheduleRelease) - after the commit, in the new document.
+///
+/// The start is recorded here, on the Browser's thread, when the request
+/// starts. A command posted before it that the thread reaches after it is
+/// held, and runs in the new document. Chrome decides at the command's
+/// arrival on its UI thread, so it would send such a command to the
+/// document being replaced. Holding it is the safe side: no command runs in
+/// a document that is going. Page.navigate's own turn runs the session's
+/// earlier messages first (host_bridge.postSessionMessageUrgent), so a
+/// navigation CDP starts is exact. Only one the page starts itself can meet
+/// the difference (docs/deviations.md). The end goes through the channel,
+/// as Chrome orders it (held_commands.InFlight; GH #613).
 fn noteNavigationInFlight(side: *BrowserSide, milestone: *const frames.Milestone) void {
     const navigable = milestone.navigable_id;
-    const ended = switch (milestone.event) {
+    switch (milestone.event) {
         .request_started => {
             if (!isTab(side, navigable)) return;
             side.navigations.begin(side.allocator, navigable, milestone.navigation_id) catch {
                 log.warn("out of memory: the commands of tab {d} are not held for its navigation", .{navigable});
             };
-            return;
         },
-        .committed => milestone.navigation_id != 0 and side.navigations.end(navigable, milestone.navigation_id),
-        .aborted => side.navigations.end(navigable, milestone.navigation_id),
-        .navigable_destroyed => {
-            side.navigations.forget(navigable);
-            return;
-        },
-        else => return,
-    };
-    if (!ended) return;
-    for (side.sessions.items) |session| {
-        if (session.tab == navigable) session.scheduleRelease();
+        .committed => if (milestone.navigation_id != 0) NavigationEnd.post(side, navigable, milestone.navigation_id),
+        .aborted => NavigationEnd.post(side, navigable, milestone.navigation_id),
+        .navigable_destroyed => side.navigations.forget(navigable),
+        else => {},
     }
 }
+
+/// A tab's navigation ended on the Browser's thread: its end reaches the
+/// sessions in their channel, behind every message posted to them before it
+/// (held_commands.InFlight says why). Until it runs, the tab holds: a
+/// command that came before the end is held, and a detach that came before
+/// it drops what its session held. When it runs, the navigation leaves the
+/// record and, if it was the tab's last, the sessions' held commands go.
+const NavigationEnd = struct {
+    side: *BrowserSide,
+    navigable: u64,
+    navigation_id: u64,
+
+    fn post(side: *BrowserSide, navigable: u64, navigation_id: u64) void {
+        if (!side.navigations.markEnded(navigable, navigation_id)) return;
+        const task = side.allocator.create(NavigationEnd) catch {
+            // No memory for the task: the end goes now, as it would at the
+            // front of the channel.
+            log.warn("out of memory: tab {d}'s navigation ends ahead of its sessions' queued commands", .{navigable});
+            return endNow(side, navigable, navigation_id);
+        };
+        task.* = .{ .side = side, .navigable = navigable, .navigation_id = navigation_id };
+        // Refused, the Browser ends: `drop` ran, and the record goes with
+        // the side.
+        _ = host_bridge.postSessionMessage(side.host, task, run, drop);
+    }
+
+    fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
+        _ = browser;
+        const task: *NavigationEnd = @ptrCast(@alignCast(context.?));
+        defer task.side.allocator.destroy(task);
+        // The record stopped listening (a crash, the server's uninstall): no
+        // session is left to release.
+        if (task.side.uninstalled) return;
+        endNow(task.side, task.navigable, task.navigation_id);
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const task: *NavigationEnd = @ptrCast(@alignCast(context.?));
+        task.side.allocator.destroy(task);
+    }
+
+    fn endNow(side: *BrowserSide, navigable: u64, navigation_id: u64) void {
+        if (!side.navigations.end(navigable, navigation_id)) return;
+        for (side.sessions.items) |session| {
+            if (session.tab == navigable) session.scheduleRelease();
+        }
+    }
+};
 
 /// Whether `navigable` is a top-level traversable: a tab.
 fn isTab(side: *BrowserSide, navigable: u64) bool {
