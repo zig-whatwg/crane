@@ -614,7 +614,7 @@ const Pass = struct {
                 }
                 for (wanted, 0..) |pseudo, slot| {
                     if (pseudo.id == 0) {
-                        if (self.hasPseudoBox(index, slot)) std.debug.panic("html_layout: styleChanged answered unchanged for an element whose pseudo-element {d} went", .{slot});
+                        if (self.ownPseudoBox(index, slot)) std.debug.panic("html_layout: styleChanged answered unchanged for an element whose pseudo-element {d} went", .{slot});
                         continue;
                     }
                     const boxed = tree.of(pseudo) orelse {
@@ -637,6 +637,34 @@ const Pass = struct {
             },
             else => {},
         }
+    }
+
+    /// `hasPseudoBox` for the element's own pseudo-element (Debug's
+    /// `verifyUnchanged`): a box of that kind in its level whose node the
+    /// source still names as the element's. Its level may hold a display:
+    /// contents child's pseudo-element boxes too, and a pseudo-element taken
+    /// out with its report not read yet names another parent, or none.
+    fn ownPseudoBox(self: *Pass, index: Index, slot: usize) bool {
+        const kind: platform.LayoutNodeKind = switch (slot) {
+            0 => .marker,
+            1 => .before,
+            else => .after,
+        };
+        const tree = self.tree;
+        const element = tree.get(index).node;
+        var it = tree.children(index);
+        while (it.next()) |child| {
+            const c = tree.get(child);
+            if (c.node_kind == kind and self.reader.parent(c.node).id == element.id) return true;
+            if (c.node.id == 0) {
+                var inner = tree.children(child);
+                while (inner.next()) |grandchild| {
+                    const g = tree.get(grandchild);
+                    if (g.node_kind == kind and self.reader.parent(g.node).id == element.id) return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// A pseudo-element box's generated text (its `content`, read when laid
