@@ -3,7 +3,7 @@ const std = @import("std");
 const browser_mod = @import("browser");
 
 fn exercise() !void {
-    const browser = try browser_mod.Browser.init(std.testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(std.testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.TestUnexpectedResult;

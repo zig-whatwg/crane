@@ -10,6 +10,9 @@ pub const TestUtils = struct {
     pub const Meta = struct {
         pub const name = "TestUtils";
         pub const is_namespace = true;
+        /// A testing API (codegen testing_specs.zig): installed only in a
+        /// realm whose Browser enables them (BrowserConfig.enable_test_utils).
+        pub const testing_only = true;
         pub const extended_attributes = .{
             .{ .name = "Exposed", .value = .{ .identifier_list = &.{ "Window", "Worker" } } },
         };

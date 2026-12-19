@@ -3,19 +3,24 @@
 //! WHATWG TestUtils Standard: https://testutils.spec.whatwg.org/
 //!
 //! TestUtils provides in-browser APIs for testing browser implementations.
-//! These APIs must NOT be enabled in the default shipping configuration - they
-//! are only available with special build flags or non-default preferences.
+//! Section 3: they "must not be enabled in the default shipping
+//! configuration of user agents", only in testing configurations.
 //!
 //! ## Primary API
 //!
 //! - `gc()`: Triggers garbage collection and returns a Promise that resolves
 //!   when GC completes. Per spec, GC runs "in parallel" (on a background thread).
 //!
-//! ## Compile-time Gating
+//! ## Availability: a run-time switch (GitHub #601)
 //!
-//! TestUtils should only be available when built with `-Denable-test-utils=true`.
-//! This implementation provides the core functionality; build system integration
-//! controls whether it's exposed to JavaScript.
+//! Every build has this implementation; a realm exposes it only when its
+//! Browser was launched with the testing APIs on (BrowserConfig
+//! .enable_test_utils: crane's --enable-test-utils, the C API's
+//! enable_test_utils, the WPT runner's Browser). Codegen marks the namespace
+//! `testing_only` (src/webidl/codegen/testing_specs.zig) and the binding
+//! installs it per realm (runtime.ContextData.exposesTestUtils) - as Gecko's
+//! [Pref="dom.testing.testutils.enabled"] and V8's --expose-gc, never a
+//! build of its own, since WPT runs the release build exactly.
 //!
 //! ## Engine Abstraction
 //!

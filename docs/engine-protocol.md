@@ -506,6 +506,16 @@ entered per call.
   [Global] object of the realm. The answer is the realm's creation answer: a
   Window realm reused across in-page loads keeps it. The JavaScriptCore and
   QuickJS adapters must hide the same constructs once linked.
+- **Testing APIs (GitHub #601):** a namespace codegen marks `testing_only`
+  (`Meta.testing_only`: the TestUtils Standard's TestUtils, listed in
+  src/webidl/codegen/testing_specs.zig) is installed in a realm only when
+  `ContextData.exposesTestUtils()` says so - its Browser scope's switch
+  (`BrowserScope.test_utils`, from `BrowserConfig.enable_test_utils`; a
+  Profile-hosted worker's, its Profile's), read as the realm's namespaces
+  are installed, before its script runs. A realm with no Browser scope
+  exposes none. The V8 adapter checks it in `namespace.zig`
+  (`namespaceIsExposed`); the JavaScriptCore and QuickJS adapters must do the
+  same once linked (tests/v8/tu1_test_utils_exposure_test.zig).
 - **Shared memory exposure:** `WindowRealmOptions`, `WorkerRealmOptions` and
   `WorkletRealmOptions` each require `agent_cluster_cross_origin_isolated`
   (no default: every caller decides): whether the agent cluster of the agent

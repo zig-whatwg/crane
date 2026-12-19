@@ -453,6 +453,18 @@ fn loadSuite(arena: Allocator, io: Io, path: []const u8, root: []const u8) !suit
 
 const Inputs = struct { suite: suite.Suite, pins: []const engines.Pin };
 
+/// Whether the crane at `binary` takes `--enable-test-utils` (GitHub #601):
+/// its `--help` lists it. A console from before the switch exposes
+/// TestUtils in every page and refuses a switch it does not know, so its
+/// collecting launches go as they were timed (engines.Pin.test_utils_switch).
+fn craneTakesTestUtilsSwitch(arena: Allocator, io: Io, path: []const u8, binary: []const u8) bool {
+    const help = std.process.run(arena, io, .{ .argv = &.{ binary, "--help" } }) catch |err| fail("{s}: {s} --help: {t}", .{ path, binary, err });
+    if (!help.term.success()) fail("{s}: {s} --help did not exit 0", .{ path, binary });
+    const takes = engines.usageListsTestUtilsSwitch(help.stdout);
+    std.debug.print("perf_bench: {s}: collecting launches {s}\n", .{ binary, if (takes) "pass " ++ engines.crane_collect_flag else "as before " ++ engines.crane_collect_flag ++ " (TestUtils in every page)" });
+    return takes;
+}
+
 /// The window rule's input checks (every list non-empty, every binary its
 /// pinned bytes), with each count printed.
 fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
@@ -463,10 +475,13 @@ fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
     var pins: std.ArrayList(engines.Pin) = .empty;
     for (pin_paths) |path| {
         const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(64 * 1024)) catch |err| fail("pin {s}: {t}", .{ path, err });
-        const pin = engines.parsePin(arena, text) catch |err| fail("pin {s}: {t}", .{ path, err });
+        var pin = engines.parsePin(arena, text) catch |err| fail("pin {s}: {t}", .{ path, err });
         var hex: [64]u8 = undefined;
         engines.sha256File(io, pin.binary, &hex) catch |err| fail("{s}: {s}: {t}", .{ path, pin.binary, err });
         if (!std.mem.eql(u8, &hex, pin.sha256)) fail("{s}: {s} is not the pinned binary (sha256 {s}, pinned {s})", .{ path, pin.binary, &hex, pin.sha256 });
+        // GitHub #601: whether the console's collecting launches turn
+        // TestUtils on with its switch, or it predates the switch.
+        if (pin.name.isCrane() and engines.craneBinaryOf(pin.binary) == .crane) pin.test_utils_switch = craneTakesTestUtilsSwitch(arena, io, path, pin.binary);
         if (pin.webdriver) |wd| Io.Dir.cwd().access(io, wd, .{}) catch fail("{s}: webdriver {s} missing", .{ path, wd });
         // A shared window's tips are several `crane` pins (checkPinSet).
         if (args.get("shared") == null) for (pins.items) |p| if (p.name == pin.name) fail("two pins for {s}", .{@tagName(pin.name)});

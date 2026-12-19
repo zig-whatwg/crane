@@ -91,7 +91,7 @@ const Reading = struct {
 };
 
 fn openHost() !*browser_mod.Browser {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     errdefer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;

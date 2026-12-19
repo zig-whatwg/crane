@@ -3813,6 +3813,18 @@ fn namespaceStub(model: ?*const ir_mod.IR, name: []const u8, function: []const u
     return index.isStub(name, function);
 }
 
+/// A testing API's mark in a namespace's Meta (testing_specs.zig, GitHub
+/// #601): `testing_only`, which the binding reads to install the namespace
+/// only in a realm whose Browser enables the testing APIs. Nothing for any
+/// other namespace.
+pub fn writeNamespaceTesting(w: *std.Io.Writer, model: ?*const ir_mod.IR, name: []const u8) !void {
+    const m = model orelse return;
+    if (!m.testingOnly(name)) return;
+    try w.writeAll("        /// A testing API (codegen testing_specs.zig): installed only in a\n");
+    try w.writeAll("        /// realm whose Browser enables them (BrowserConfig.enable_test_utils).\n");
+    try w.writeAll("        pub const testing_only = true;\n");
+}
+
 pub fn generateNamespace(
     allocator: std.mem.Allocator,
     namespace: types.Namespace,
@@ -3874,6 +3886,9 @@ pub fn generateNamespace(
     try w.print("    pub const Meta = struct {{\n", .{});
     try w.print("        pub const name = \"{s}\";\n", .{namespace.name});
     try w.writeAll("        pub const is_namespace = true;\n");
+    // GitHub #601: a testing spec's namespace says so; the binding installs
+    // it only where the realm's Browser enables testing APIs.
+    try writeNamespaceTesting(w, model, namespace.name);
     // WebIDL exposed: a namespace and each of its partial members carry
     // their own exposure. The binding chooses using this realm's scope.
     try w.writeAll("        pub const extended_attributes = .{\n");

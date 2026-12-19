@@ -156,7 +156,7 @@ const Page = struct {
         errdefer server.stop();
         const base = try std.fmt.allocPrint(testing.allocator, "http://127.0.0.1:{d}/", .{server.listener.port()});
         errdefer testing.allocator.free(base);
-        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
         errdefer browser.deinit();
         try browser.navigateWithOptions(base, .window, .{ .skip_load = true });
         const page = browser.current_context orelse return error.NoPage;
