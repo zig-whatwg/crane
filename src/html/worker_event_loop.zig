@@ -339,6 +339,7 @@ pub const WorkerEventLoop = struct {
                 if (self.suspension) |hooks| hooks.hold_limit(hooks.context);
             }
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
+            if (comptime builtin.is_test) if (self.probe.before_park_wait) |hold| hold.call(hold.context);
             self.sink.waitForWork(null);
         }
         // Resumed: its host hears it before the held tasks run. Closing: its
@@ -641,6 +642,13 @@ const WaitProbe = struct {
     /// posted from another thread - the moment a wait that reads the wake
     /// word itself would sleep through. Set before the loop turns.
     before_wait: ?runtime.task_sink.Hold = null,
+    /// Called on the loop's thread when a suspended worker's loop has
+    /// looked at what was posted and at its hold budget's trip and is about
+    /// to wait (`parkWhileSuspended`): a test lands a bare notify there - a
+    /// port message's trip (port_channels End.post) posts no task - the
+    /// moment a wait that reads the wake word itself would sleep through.
+    /// Set before the loop turns.
+    before_park_wait: ?runtime.task_sink.Hold = null,
 };
 
 comptime {

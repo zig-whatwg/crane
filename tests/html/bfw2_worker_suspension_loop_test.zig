@@ -193,3 +193,37 @@ test "bfw2: what is posted to a suspended worker past its budget asks its host, 
     try Heard.waitFor(&heard.resumed, 1);
     try testing.expectEqual(@as(u64, 0), sink.heldBytes());
 }
+
+/// The trip a port message makes (port_channels End.post: a charge past the
+/// budget and a bare notify, no task), landed once - at the moment the
+/// parked loop has looked at its trip and is about to wait.
+const LateTrip = struct {
+    sink: *runtime.TaskSink,
+    landed: std.atomic.Value(bool) = .init(false),
+
+    fn hold(self: *LateTrip) runtime.task_sink.Hold {
+        return .{ .context = self, .call = land };
+    }
+
+    fn land(context: *anyopaque) void {
+        const self: *LateTrip = @ptrCast(@alignCast(context));
+        if (self.landed.swap(true, .acq_rel)) return;
+        if (self.sink.chargeHeld(task_sink.hold_budget_bytes + 1)) self.sink.notify();
+    }
+};
+
+test "bfw2: a trip that lands as the parked loop is about to wait - a port message's bare notify - is answered, not slept through" {
+    var heard: Heard = .{};
+    var running: Running = undefined;
+    try running.make();
+    running.loop.suspension = heard.hooks();
+    var late: LateTrip = .{ .sink = running.link.worker_sink };
+    running.loop.probe.before_park_wait = late.hold();
+    try running.spin();
+    defer running.stop();
+
+    _ = running.link.suspendExecution();
+    try Heard.waitFor(&heard.parked, 1);
+    try Heard.waitFor(&heard.limits, 1);
+    try testing.expect(late.landed.load(.acquire));
+}
