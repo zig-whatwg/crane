@@ -202,6 +202,21 @@ fn textOn(host: *BrowserHost, source: []const u8, open: bool) ![]u8 {
     return job.text.?;
 }
 
+/// The Browser's page, once it shows: the host's navigation commits on the
+/// Browser's thread after the job that started it, and script run before
+/// then would run in the realm it replaces (as conc1's openPage waits).
+fn openPage(host: *BrowserHost) !void {
+    testing.allocator.free(try textOn(host, "''", true));
+    const deadline = give_up.Deadline.default();
+    while (true) {
+        const href = try textOn(host, "location.href", false);
+        defer testing.allocator.free(href);
+        if (std.mem.eql(u8, href, base_url)) return;
+        try deadline.check("the page to show");
+        std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
+    }
+}
+
 /// The Browser's page's `state` once it is no longer 'pending'.
 fn stateOn(host: *BrowserHost) ![]u8 {
     const deadline = give_up.Deadline.default();
@@ -219,7 +234,8 @@ fn stateOn(host: *BrowserHost) ![]u8 {
 fn sharedWorkerOn(profile: *Profile, test_utils: bool) ![]u8 {
     const host = try BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .enable_test_utils = test_utils });
     defer host.stop();
-    const window = try textOn(host, "typeof TestUtils", true);
+    try openPage(host);
+    const window = try textOn(host, "typeof TestUtils", false);
     defer testing.allocator.free(window);
     try testing.expectEqualStrings(if (test_utils) "object" else "undefined", window);
     testing.allocator.free(try textOn(host, shared_script ++ "\n''", false));
