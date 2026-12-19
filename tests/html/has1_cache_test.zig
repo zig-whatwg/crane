@@ -457,3 +457,38 @@ fn readerScopeWalksOnce() !void {
 test "a whole-tree read with no style update walks the section's :has() once for all its titles" {
     try helpers.onFreshThread(readerScopeWalksOnce);
 }
+
+// ---------------------------------------------------------------------------
+// A layout pass with no style update
+// ---------------------------------------------------------------------------
+
+fn layoutPassWalksOnce() !void {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    // No transition: a geometry read runs no style update, and the layout
+    // pass resolves the titles it reads, through the pass's TreeStyleReader
+    // scope (dom.layout_source openPassScope; GitHub #586). Debug builds lay
+    // out the whole document in the pass (kit html_layout verify.zig), so
+    // it reads every title.
+    const page = try openCards(100,
+        \\.card { margin: 4px; }
+        \\.card .title { color: rgb(10, 20, 30); }
+        \\.section:has(.flag) .title { color: rgb(0, 124, 0); }
+    );
+    defer page.close();
+    try page.run("globalThis.span = cards[7].querySelector('.meta span'); cards[3].clientHeight;");
+    var i: usize = 0;
+    while (i < 2) : (i += 1) {
+        const during = try countsDuring(page,
+            \\span.classList.toggle('flag');
+            \\cards[11].clientHeight;
+        );
+        if (during.evaluations != 1 or during.hits < 99) std.debug.print("layout pass after toggle {d}: the section's :has(.flag) was walked {d} times, answered {d}\n", .{ i, during.evaluations, during.hits });
+        try testing.expectEqual(@as(usize, 1), during.evaluations);
+        try testing.expect(during.hits >= 99);
+        try page.run(title_check);
+    }
+}
+
+test "a layout pass with no style update walks the section's :has() once for all its titles" {
+    try helpers.onFreshThread(layoutPassWalksOnce);
+}
