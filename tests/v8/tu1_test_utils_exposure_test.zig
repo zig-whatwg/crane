@@ -130,6 +130,8 @@ test "tu1 codegen marks TestUtils, and only the TestUtils Standard's constructs,
     const marked = comptime if (@hasDecl(namespaces.TestUtils.Meta, "testing_only")) namespaces.TestUtils.Meta.testing_only else false;
     try testing.expect(marked);
     inline for (.{ "console", "CSS", "WebAssembly" }) |name| {
+        // hasdecl: generated namespaces, whose Meta declares testing_only
+        // pub when it declares it at all.
         try testing.expect(!@hasDecl(@field(namespaces, name).Meta, "testing_only"));
     }
 }

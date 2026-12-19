@@ -1054,7 +1054,12 @@ pub const WindowRealmOptions = struct {
     /// Window first, comes from that Browser's slab and arena. A frame
     /// passes its parent's. BORROWED: the Browser outlives its realms. Null
     /// for a realm no Browser made (a unit test's): its objects come from the
-    /// standalone scope (runtime.initializeRuntime).
+    /// standalone scope (runtime.initializeRuntime). The realm's testing
+    /// APIs follow it too: a namespace codegen marks `testing_only`
+    /// (TestUtils) is installed only where ContextData.exposesTestUtils()
+    /// says so, before the realm's script runs (GitHub #601) - in every
+    /// realm the adapter makes, a worker's (its host records its Browser
+    /// scope in `on_realm`) and an isolated world's included.
     browser_scope: ?*runtime.BrowserScope = null,
     /// HTML "create a new realm", the customization for the global object:
     /// the host makes the realm's Window. `global_this` is BORROWED until

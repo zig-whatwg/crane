@@ -323,8 +323,11 @@ pub const IR = struct {
     /// Whether `name` is a testing API (testing_specs.zig, GitHub #601):
     /// its definition - not a partial of it - comes from a listed file.
     pub fn testingOnly(self: *const IR, name: []const u8) bool {
-        _ = self;
-        _ = name;
+        const list = self.occurrences.get(name) orelse return false;
+        for (list.items) |occurrence| {
+            if (occurrence.definition.isPartial()) continue;
+            if (testing_specs.find(self.testing_files, occurrence.file) != null) return true;
+        }
         return false;
     }
 
@@ -333,7 +336,31 @@ pub const IR = struct {
     /// definition a listed file makes, and on a partial namespace it makes of
     /// a namespace no listed file defines.
     pub fn checkTestingSpecs(self: *const IR) !void {
-        _ = self;
+        var failed = false;
+        var iter = self.occurrences.iterator();
+        while (iter.next()) |entry| {
+            const name = entry.key_ptr.*;
+            for (entry.value_ptr.items) |occurrence| {
+                if (testing_specs.find(self.testing_files, occurrence.file) == null) continue;
+                switch (occurrence.definition) {
+                    // The binding installs a namespace per realm, where the
+                    // realm's Browser decides (namespace.zig
+                    // namespaceIsExposed): supported - unless it is a
+                    // partial of a shipping namespace, whose members would
+                    // ship with it.
+                    .namespace => |ns| if (ns.partial and !self.testingOnly(name)) {
+                        // Printed, not logged: the caller reports the error.
+                        std.debug.print("  error: {s}, a testing spec (testing_specs.zig), extends namespace {s}, which ships: its members would be exposed in every realm\n", .{ occurrence.file, name });
+                        failed = true;
+                    },
+                    else => {
+                        std.debug.print("  error: {s}, a testing spec (testing_specs.zig), defines {s}, which is not a namespace: only a namespace is installed where the realm's Browser enables testing APIs\n", .{ occurrence.file, name });
+                        failed = true;
+                    },
+                }
+            }
+        }
+        if (failed) return error.TestingSpecDefinition;
     }
 
     /// `file` (a source key) comes from a supplementary source - Crane's own

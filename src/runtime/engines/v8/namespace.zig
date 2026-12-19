@@ -39,9 +39,24 @@ const interface = @import("interface.zig");
 /// binding is made from through this module).
 pub const generated_namespaces = @import("namespaces");
 
-/// Generated namespaces obey both [Exposed] and [SecureContext]. A small
-/// hand-written binding test with no metadata keeps its existing behavior.
+/// Generated namespaces obey both [Exposed] and [SecureContext], and a
+/// testing API (`Meta.testing_only`) is installed only in a realm whose
+/// Browser enables it. A small hand-written binding test with no metadata
+/// keeps its existing behavior.
 pub fn namespaceIsExposed(comptime Namespace: type, context: *v8.Context) bool {
+    // GitHub #601: the TestUtils Standard's section 3 - its constructs "must
+    // not be enabled in the default shipping configuration", only "when a
+    // specific non-default preference is set". The preference is the realm's
+    // Browser's (runtime.ContextData.exposesTestUtils), read here, as each
+    // realm is made, before its script runs: Gecko checks TestUtils.webidl's
+    // [Pref="dom.testing.testutils.enabled"] as each global's properties are
+    // defined, and V8 installs --expose-gc's gc() into each new context
+    // (bootstrapper.cc Genesis::InstallExtensions). A context no realm was
+    // made for exposes none.
+    if (comptime testingOnly(Namespace)) {
+        const realm = context_manager.get(context) orelse return false;
+        if (!realm.exposesTestUtils()) return false;
+    }
     if (@hasDecl(Namespace, "Meta") and @hasDecl(Namespace.Meta, "extended_attributes")) {
         if (!interface.interfaceIsExposedInScope(Namespace, interface.realmExposureScope(context))) return false;
         inline for (Namespace.Meta.extended_attributes) |attr| {
@@ -51,6 +66,17 @@ pub fn namespaceIsExposed(comptime Namespace: type, context: *v8.Context) bool {
         }
     }
     return true;
+}
+
+/// Whether codegen marked `Namespace` a testing API: a namespace of a file
+/// src/webidl/codegen/testing_specs.zig lists (GitHub #601).
+fn testingOnly(comptime Namespace: type) bool {
+    // hasdecl: generated namespaces declare `pub const Meta`; codegen writes
+    // `pub const testing_only = true;` into a testing spec's namespace's Meta
+    // only (generator.zig writeNamespaceTesting); a hand-written binding
+    // test's namespace has neither.
+    if (!@hasDecl(Namespace, "Meta") or !@hasDecl(Namespace.Meta, "testing_only")) return false;
+    return Namespace.Meta.testing_only;
 }
 
 /// The realm a namespace operation that takes one (`runtime.Context`) is
