@@ -15,8 +15,10 @@
 //! call before the Browser stops), so no session outlives it.
 //!
 //! Reference counted (GH #199): the server holds the record for its
-//! context's life, and every task the devtools thread posts to the Browser's
-//! thread that names it holds it until the task has run or been dropped.
+//! context's life, and every task posted to the Browser's thread that names
+//! it holds it until the task has run or been dropped - the devtools
+//! thread's, and the Browser thread's own (a navigation's end, domains/
+//! page.zig NavigationEnd: GH #634).
 //! The uninstall is a session message, which a pause of the Browser's
 //! thread (the CPU throttle's debt, the debugger) runs ahead of the tasks
 //! posted before it, and a task the devtools thread runs after the server's
@@ -234,7 +236,7 @@ pub const BrowserSide = struct {
     /// Thread-safe.
     allocator: Allocator,
     /// The server's reference and one per task posted to the Browser's
-    /// thread that names the record (`retain`, `release`).
+    /// thread that names the record, from any thread (`retain`, `release`).
     refs: std.atomic.Value(u32) = .init(1),
     /// Browser thread only: `uninstall` has run. The server may be gone; a
     /// task that runs now reaches neither it nor the Browser's listeners.

@@ -375,7 +375,34 @@ fn noteNavigationInFlight(side: *BrowserSide, milestone: *const frames.Milestone
 /// command that came before the end is held, and a detach that came before
 /// it drops what its session held. When it runs, the navigation leaves the
 /// record and, if it was the tab's last, the sessions' held commands go.
+///
+/// It holds the record (`BrowserSide.retain`) until it has run or been
+/// dropped, as every task posted to the Browser's thread that names the
+/// record does (GH #199) - though the Browser's own thread posts it. The
+/// channel is shared: the server's stop queues the record's uninstall in it
+/// (browser_side.uninstallAndWaitAborting) and lets go of the record once
+/// that has run (Server.freeContext), while the embedder's Browser runs on.
+/// A navigation that ends between the uninstall's post and its run queues
+/// its end behind it, so the end runs - or, when the Browser ends first, is
+/// dropped - after the server let go. Unheld, it read the freed record's
+/// allocator to free itself (GH #634). Chrome posts no such task: the
+/// navigation's end reaches the sessions on the UI thread at once
+/// (RenderFrameDevToolsAgentHost::DidFinishNavigation calls each session's
+/// ResumeSendingMessagesToAgent, and the held messages live in the
+/// session's own pending_messages_, freed with it), and where its record
+/// may end within a call it holds it (`protect = this`, a scoped_refptr;
+/// content/browser/devtools/render_frame_devtools_agent_host.cc, chromium
+/// df2800ae4ad8). Gecko's posted debugger runnables hold their record the
+/// same way (dom/workers/WorkerDebugger.cpp PostDebuggerMessageRunnable's
+/// nsMainThreadPtrHandle<WorkerDebugger>, firefox 59ad67f0633a); WebKit's
+/// carry only a copy of their message and find the controller when they
+/// run (Source/WebCore/workers/WorkerInspectorProxy.cpp
+/// sendMessageToWorkerInspectorController, WebKit 5dcdbdf5bfac). Crane's
+/// end holds the record, as Chrome's and Gecko's do: a copy would not do,
+/// since it needs the record's navigations and sessions when it runs, and
+/// the record's `uninstalled` says they are gone.
 const NavigationEnd = struct {
+    /// Held: `retain` at the post, `release` once run or dropped.
     side: *BrowserSide,
     navigable: u64,
     navigation_id: u64,
@@ -388,25 +415,31 @@ const NavigationEnd = struct {
             log.warn("out of memory: tab {d}'s navigation ends ahead of its sessions' queued commands", .{navigable});
             return endNow(side, navigable, navigation_id);
         };
-        task.* = .{ .side = side, .navigable = navigable, .navigation_id = navigation_id };
-        // Refused, the Browser ends: `drop` ran, and the record goes with
-        // the side.
+        task.* = .{ .side = side.retain(), .navigable = navigable, .navigation_id = navigation_id };
+        // Refused, the Browser ends: `drop` ran and let go of the record.
         _ = host_bridge.postSessionMessage(side.host, task, run, drop);
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         _ = browser;
         const task: *NavigationEnd = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
+        const side = task.side;
+        const navigable = task.navigable;
+        const navigation_id = task.navigation_id;
+        // The task goes before the record it is allocated from may.
+        side.allocator.destroy(task);
+        defer side.release();
         // The record stopped listening (a crash, the server's uninstall): no
         // session is left to release.
-        if (task.side.uninstalled) return;
-        endNow(task.side, task.navigable, task.navigation_id);
+        if (side.uninstalled) return;
+        endNow(side, navigable, navigation_id);
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *NavigationEnd = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 
     fn endNow(side: *BrowserSide, navigable: u64, navigation_id: u64) void {
