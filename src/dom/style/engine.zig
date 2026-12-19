@@ -2729,7 +2729,22 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
             // out). A narrower test - the inherited values a box reads -
             // left styles stale under stylerecalc1's forced-read fuzz, so
             // every serial move counts until that gap is found.
-            const reaches_layout = @import("../refcount.zig").layoutWatched(res.document) and serial != serial_before;
+            const laid_out = @import("../refcount.zig").layoutWatched(res.document);
+            const reaches_layout = laid_out and serial != serial_before;
+            // GitHub #637: whether a value the layout reads moved, decided
+            // here, where the old and the new style are both at hand - Blink's
+            // LayoutObject::SetStyle (ComputedStyle::VisualInvalidationDiff),
+            // Gecko's ComputedStyle::CalcStyleDifference and WebKit's
+            // RenderElement::setStyle (Style::difference) decide it at their
+            // style recalc. The layout asks it before reading the element
+            // again (dom.layout_source `styleChanged`); setCached marks it
+            // moved, and only this comparison, in a laid-out document, puts
+            // the mark back.
+            const layout_same = laid_out and if (state.cached) |old|
+                old.rendered == resolved.rendered and old.generated == res.generated and !@import("../layout_source.zig").layoutValuesDiffer(old.style, resolved.style)
+            else
+                false;
+            const layout_was = state.layout;
             const deps: element_style.SingletonDeps = .{
                 .any_focus = reads.any_focus,
                 .was_focused = is_focused_now,
@@ -2756,6 +2771,7 @@ fn resolvedStyleWith(element: *runtime.Instance, pseudo: ?[]const u8, given_walk
             // the update's walk of this subtree may not take it as theirs
             // (Walk.resolved). A kept one is, so they stand.
             if (subtree_marked and state.cached.?.serial != serial_before) state.walk.resolved = true;
+            if (layout_same) state.layout.own = layout_was.own;
             if (reaches_layout) @import("../layout_source.zig").changed(e, .inherited);
         }
         const cached = state.cached.?;
@@ -2917,6 +2933,13 @@ fn pseudoStyle(res: *Resolution, element: *runtime.Instance, node: *NodeBase, st
         .any_active = reads.any_active,
         .any_target = reads.any_target,
     };
+    // GitHub #637: as an element's resolution (resolvedStyleWith), whether a
+    // value the layout reads of the pseudo-element's box moved.
+    const layout_same = @import("../refcount.zig").layoutWatched(res.document) and if (previous) |prev|
+        prev.rendered == resolved.rendered and !@import("../layout_source.zig").layoutValuesDiffer(prev.style, resolved.style)
+    else
+        false;
+    const layout_was = state.layout;
     try state.setPseudoCached(p, .{
         .style = resolved.style,
         .base = resolved.base,
@@ -2930,6 +2953,7 @@ fn pseudoStyle(res: *Resolution, element: *runtime.Instance, node: *NodeBase, st
         .parent_base_serial = own.base_serial,
         .rendered = resolved.rendered,
     });
+    if (layout_same) state.layout.restorePseudo(p, layout_was);
     return &state.pseudoCached(p).?.cached;
 }
 

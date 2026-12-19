@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
+const style_mod = @import("style.zig");
 
 const LayoutNode = platform.LayoutNode;
 const LayoutStyle = platform.LayoutStyle;
@@ -23,6 +24,11 @@ pub const Node = struct {
     /// Freed (`free`): its id names nothing, as a LayoutNode kept past its
     /// node's end does in Crane.
     freed: bool = false,
+    /// What `style` last answered of it - its style, and an element's
+    /// pseudo-element children's styles and text - as a fingerprint
+    /// (`fingerprint`): what `styleChanged` compares (GitHub #637); null
+    /// before the first answer.
+    answered: ?u64 = null,
 };
 
 /// Node 1 is the document; ids are indexes + 1.
@@ -147,6 +153,7 @@ pub const TestTree = struct {
             .quirksMode = quirksOf,
             .revision = revisionOf,
             .parent = parentOf,
+            .styleChanged = styleChangedOf,
         };
     }
 
@@ -199,10 +206,47 @@ pub const TestTree = struct {
     }
 
     fn styleOf(context: ?*anyopaque, node: LayoutNode, out: *LayoutStyle) callconv(.c) bool {
-        const n = of(context).nodeOf(node) orelse return false;
+        const self = of(context);
+        const n = self.nodeOf(node) orelse return false;
         if (!n.has_style) return false;
         out.* = n.style;
+        n.answered = self.fingerprint(n);
         return true;
+    }
+
+    /// Exactly what Crane's answer approximates from above: whether the node
+    /// differs from what `style` last answered of it (GitHub #637).
+    fn styleChangedOf(context: ?*anyopaque, node: LayoutNode) callconv(.c) bool {
+        const self = of(context);
+        const n = self.nodeOf(node) orelse return true;
+        const answered = n.answered orelse return true;
+        return self.fingerprint(n) != answered;
+    }
+
+    /// A node's style - and an element's pseudo-element children's, with
+    /// their text - as a number that moves when any moves.
+    fn fingerprint(self: *TestTree, n: *const Node) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        mix(&hasher, n);
+        if (n.kind == .element) for (n.children.items) |child| {
+            const c = self.nodeOf(.{ .id = child }) orelse continue;
+            switch (c.kind) {
+                .before, .after, .marker => {
+                    hasher.update(std.mem.asBytes(&child));
+                    mix(&hasher, c);
+                },
+                else => {},
+            }
+        };
+        return hasher.final();
+    }
+
+    fn mix(hasher: *std.hash.Wyhash, n: *const Node) void {
+        const has_style: u8 = @intFromBool(n.has_style);
+        hasher.update(std.mem.asBytes(&has_style));
+        const style_hash = style_mod.hashStyle(&n.style);
+        hasher.update(std.mem.asBytes(&style_hash));
+        hasher.update(n.text);
     }
 
     fn naturalOf(context: ?*anyopaque, node: LayoutNode) callconv(.c) platform.NaturalSize {
