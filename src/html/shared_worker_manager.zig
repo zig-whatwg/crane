@@ -671,6 +671,9 @@ pub const SharedWorkerManager = struct {
     /// constructor matches it any more - a page connecting meanwhile starts
     /// a new worker instead of resuming one whose lock was broken. The
     /// caller wakes it (its termination) and evicts the pages. Any thread.
+    /// The same steps end a suspended shared worker whose held tasks passed
+    /// its hold budget (GitHub #633; worker_host `evictOwnerPages`, saying
+    /// "masked"): its pages could not be shown again without replaying them.
     ///
     /// A Browser whose cache refuses (a page of it is being restored) keeps
     /// the worker; the pages another Browser doomed before it stay doomed,

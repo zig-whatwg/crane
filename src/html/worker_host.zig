@@ -778,6 +778,12 @@ pub const WorkerHost = struct {
     /// closing flag of the worker's global scope.
     link: *WorkerLink,
 
+    /// The Browser's (or Profile's) live workers, which its thread joins its
+    /// own nested workers through (WorkerThread.registry): where a hold
+    /// budget's trip finds the pages that keep it suspended
+    /// (`holdLimitReached`). Null where no Browser runs the worker.
+    worker_registry: ?*WorkerRegistry = null,
+
     /// A dedicated worker's implicit port: its end of the channel whose other
     /// end is its Worker object's outside port ("run a worker" onComplete
     /// steps 3-5). Bound to this host on the worker's loop - its messages are
@@ -1066,6 +1072,8 @@ pub const WorkerHost = struct {
         thread.loop.deferred_teardown = &self.agent_host.deferred_teardown;
         // The worker agent's fetches, which its loop pumps.
         thread.loop.fetches = &self.agent_host.fetches;
+        // Its suspension's reports, on its own thread (GitHub #632, #633).
+        self.installSuspensionHooks(thread);
         const runs = thread.link.publishAgent(agent);
         self.script_url = try allocator.dupe(u8, start.script_url);
         self.name = try allocator.dupe(u8, start.name);
@@ -1079,6 +1087,52 @@ pub const WorkerHost = struct {
             start.policy_container = null;
         }
         return runs;
+    }
+
+    /// What the worker's loop tells this host of its suspension (HTML "run
+    /// a worker" step 8: a dedicated worker whose owner Document the
+    /// back/forward cache keeps, a shared worker none of whose owners is
+    /// fully active), on the worker's own thread between tasks
+    /// (WorkerEventLoop.parkWhileSuspended). A service worker is never
+    /// suspended; its host installs none.
+    fn installSuspensionHooks(self: *Self, thread: *WorkerThread) void {
+        self.worker_registry = thread.registry;
+        thread.loop.suspension = .{ .context = self, .changed = suspensionChanged, .hold_limit = holdLimitReached };
+    }
+
+    /// The worker parked for its suspension (`suspended`), or was resumed:
+    /// its realm's service worker client hears it (dom.service_worker_clients
+    /// `workerSuspended`) - a shared worker's is kept from its park to its
+    /// resumption (GitHub #632, [ruling bfw2-2]).
+    ///
+    /// Reported from here, not from the step that suspends the worker: that
+    /// step runs under the worker registry's lock (WorkerRegistry.
+    /// markSubtree) or the shared worker manager's, and the service worker
+    /// manager takes the worker registry's lock under its own (its job
+    /// thread's start: Manager.jobLink -> startJobThread ->
+    /// WorkerRegistry.register), so telling it there would take the two
+    /// locks in the other order. Here no lock is held. And here is where
+    /// the suspension takes effect: a worker still running a script when it
+    /// was suspended uses its registration until that script ends.
+    fn suspensionChanged(context: *anyopaque, suspended: bool) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const realm = self.realm orelse return;
+        @import("dom").service_worker_clients.workerSuspended(realm, suspended);
+    }
+
+    /// What the suspended worker holds passed its hold budget (runtime.
+    /// task_sink `hold_budget_bytes`, GitHub #633, [ruling bfw2-3]): the
+    /// pages that keep it suspended are evicted, saying "masked"
+    /// (`evictOwnerPages`). Its loop asks once per suspension; a page that
+    /// cannot be doomed now (it is being restored) resumes the worker, which
+    /// starts its budget again.
+    fn holdLimitReached(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        const registry = self.worker_registry orelse return;
+        const scope = self.browser_scope orelse return;
+        if (evictOwnerPages(registry, scope, self.link, .masked)) {
+            log.debug("a suspended worker held more than its budget: its pages are evicted", .{});
+        }
     }
 
     /// A SERVICE worker's host, made on its own thread by its start step
@@ -2541,6 +2595,19 @@ pub fn linkOfScope(ctx: runtime.Context) ?*WorkerLink {
 /// cache's locks, briefly, in that order (no path takes the lock registry's
 /// lock while holding one of them), and posts.
 pub fn evictForLockContention(registry: *WorkerRegistry, scope: *runtime.BrowserScope, link: *WorkerLink) bool {
+    return evictOwnerPages(registry, scope, link, .weblocks_contention);
+}
+
+/// The pages that keep the suspended worker of `link` suspended are doomed
+/// and evicted, recording `reason` - `evictForLockContention`'s steps, for
+/// any cause: a lock contention ("weblocks-contention"), or what the worker
+/// holds passing its hold budget ("masked", GitHub #633, [ruling bfw2-3];
+/// WorkerHost.holdLimitReached, on the worker's own thread). A dedicated
+/// root's owner page; a shared root's owner pages, all of them, unless one
+/// is fully active - and the shared worker closes now, its held tasks
+/// dropped with its loop. Whether the pages were doomed. Any thread, with
+/// no lock held but the lock registry's (see `evictForLockContention`).
+pub fn evictOwnerPages(registry: *WorkerRegistry, scope: *runtime.BrowserScope, link: *WorkerLink, reason: @import("dom").bfcache.Reason) bool {
     if (!link.isSuspended()) return false;
     const root = registry.ownerChainRoot(link);
     defer root.release();
@@ -2555,7 +2622,7 @@ pub fn evictForLockContention(registry: *WorkerRegistry, scope: *runtime.Browser
                 _ = root.terminate();
                 // Each owner Browser's pages, from a task of its own window
                 // loop (a Profile's Browsers share the worker).
-                for (groups) |group| @import("dom").bfcache.queueRealmEvictions(group.scope orelse scope, group.sink orelse root.owner_sink, group.realms, .weblocks_contention);
+                for (groups) |group| @import("dom").bfcache.queueRealmEvictions(group.scope orelse scope, group.sink orelse root.owner_sink, group.realms, reason);
                 return true;
             },
         }
@@ -2564,7 +2631,7 @@ pub fn evictForLockContention(registry: *WorkerRegistry, scope: *runtime.Browser
     const realms = [_]*const anyopaque{realm};
     if (!@import("dom").bfcache.doomRealms(scope, &realms)) return false;
     // A closed sink - its loop has ended, the Browser with it - drops it.
-    @import("dom").bfcache.queueRealmEvictions(scope, root.owner_sink, &realms, .weblocks_contention);
+    @import("dom").bfcache.queueRealmEvictions(scope, root.owner_sink, &realms, reason);
     return true;
 }
 

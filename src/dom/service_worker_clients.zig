@@ -93,6 +93,13 @@ pub const Implementation = struct {
     /// realm is no client (an opaque origin's, a Browser-less realm, one
     /// ended). Optional: an owner that keeps no ids leaves it out.
     client_id: ?*const fn (realm: runtime.Context) ?[client_id_len]u8 = null,
+    /// The worker whose realm is `realm` parked for its suspension (HTML
+    /// "run a worker" step 8; `suspended` true), or was resumed - on the
+    /// worker's own thread, between tasks, no lock held
+    /// (html.WorkerEventLoop.parkWhileSuspended). A shared worker's client is
+    /// kept from its park to its resumption, as a cached page's clients are
+    /// (GitHub #632). Optional: an owner that keeps no clients leaves it out.
+    suspended: ?*const fn (realm: runtime.Context, suspended: bool) void = null,
 };
 
 /// The length of an environment's id: a UUID's string form.
@@ -124,6 +131,14 @@ pub fn routeOfReserved(reserved: ?*anyopaque) ?fetch.internal.ServiceWorkerRoute
 pub fn created(realm: runtime.Context, init: ClientInit) void {
     const impl = implementation.get() orelse return;
     impl.created(realm, init);
+}
+
+/// The worker whose realm is `realm` parked for its suspension, or was
+/// resumed (`Implementation.suspended`).
+pub fn workerSuspended(realm: runtime.Context, suspended: bool) void {
+    const impl = implementation.get() orelse return;
+    const step = impl.suspended orelse return;
+    step(realm, suspended);
 }
 
 /// Let go of a reserved client never handed to `created`.

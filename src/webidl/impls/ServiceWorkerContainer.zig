@@ -61,6 +61,9 @@ pub fn installHooks() void {
         .terminate_running = &service_worker.realm.terminateRunning,
         .focused = &service_worker.realm.documentFocused,
         .client_id = &service_worker.realm.clientIdOfRealm,
+        // A shared worker whose owners are all cached is kept while it is
+        // suspended (GitHub #632).
+        .suspended = &service_worker.realm.workerSuspended,
     });
 }
 

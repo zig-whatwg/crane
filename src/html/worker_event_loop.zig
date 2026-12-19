@@ -116,15 +116,21 @@ pub const WorkerEventLoop = struct {
     microtasks: ?*QueuedMicrotask = null,
     /// What a test build holds (`WaitProbe`); nothing outside one.
     probe: if (builtin.is_test) WaitProbe else void = if (builtin.is_test) .{} else {},
-    /// TODO(bfw2, GitHub #632, #633): who hears the worker's park and
-    /// resumption, and the hold budget's trip. Stub for the red tests: never
-    /// called yet.
+    /// Who hears, on this thread, that the worker parked for its suspension
+    /// or was resumed, and that what it holds passed its budget
+    /// (`parkWhileSuspended`): its worker host (worker_host
+    /// `installSuspensionHooks`). Null: nobody (a loop with no host).
     suspension: ?SuspensionHooks = null,
 
-    /// TODO(bfw2): stub.
+    /// What a suspended worker's loop tells its host, on the worker's own
+    /// thread between tasks - holding no lock, with no script running.
     pub const SuspensionHooks = struct {
         context: *anyopaque,
+        /// It parked (`true`): its suspension has taken effect - or it was
+        /// resumed (`false`) and runs again, its held tasks first.
         changed: *const fn (context: *anyopaque, suspended: bool) void,
+        /// What it holds passed its hold budget (runtime.task_sink
+        /// `hold_budget_bytes`, GitHub #633): once per suspension.
         hold_limit: *const fn (context: *anyopaque) void,
     };
 
@@ -311,15 +317,34 @@ pub const WorkerEventLoop = struct {
     /// check that finds the flag still set is followed by a wait that the
     /// post ends (TaskSink.waitForWork returns at once when the post is
     /// already there).
+    ///
+    /// Its host hears the park and the resumption (`suspension`): a shared
+    /// worker's service worker client is kept from its park to its
+    /// resumption (GitHub #632). What is posted while it waits is metered
+    /// (runtime.task_sink `hold_budget_bytes`, GitHub #633): the post that
+    /// passes the budget wakes it, and it asks its host, once, to evict the
+    /// pages that keep it suspended. Both here, on the worker's own thread
+    /// between tasks, holding no lock: the evictions take the worker
+    /// registry's, the shared worker manager's and the cache's locks, and
+    /// the service worker manager takes its own.
     fn parkWhileSuspended(self: *WorkerEventLoop) bool {
         if (!self.link.isSuspended() or !self.link.runsTasks()) return false;
         self.suspend_clock.stop();
         defer self.suspend_clock.start();
+        if (self.suspension) |hooks| hooks.changed(hooks.context, true);
         while (true) {
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
             self.takePosted();
+            if (self.sink.takeHoldTrip()) {
+                if (self.suspension) |hooks| hooks.hold_limit(hooks.context);
+            }
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
             self.sink.waitForWork(null);
+        }
+        // Resumed: its host hears it before the held tasks run. Closing: its
+        // end follows, and nothing is reported.
+        if (self.link.runsTasks()) {
+            if (self.suspension) |hooks| hooks.changed(hooks.context, false);
         }
         return true;
     }
