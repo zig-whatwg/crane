@@ -39,6 +39,11 @@ pub const Fixture = struct {
         /// (PlatformBrowserOptions.virtual_clock): its time moves only when
         /// its loop is idle with a timer due, or when the test moves it.
         virtual_clock: bool = false,
+        /// The host's calls give up on a Browser that stopped, not one a
+        /// starved host makes slow (BrowserHost.test_give_up, GH #616): set
+        /// on the host before anything is asked of it, so the fixture's own
+        /// navigation waits that way too. Null: real-time limits.
+        give_up: ?BrowserHost.TestGiveUp = null,
     };
 
     /// A tab on the site's page; a server on the host's Browser (a context
@@ -49,6 +54,7 @@ pub const Fixture = struct {
         errdefer site.stop();
         const host = try BrowserHost.start(allocator, .{ .platform = .{ .virtual_clock = options.virtual_clock } });
         errdefer host.stop();
+        host.test_give_up = options.give_up;
         const tab = try host.createTab(.{});
         var url_buffer: [96]u8 = undefined;
         const loaded = try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 });

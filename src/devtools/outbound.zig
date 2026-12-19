@@ -88,8 +88,22 @@ pub const Outbound = struct {
     }
 
     fn pushItem(self: *Outbound, item: Item) void {
+        self.pushItemUnless(null, item);
+    }
+
+    /// `push` for a session's link (`SessionLink.send`): dropped, and freed,
+    /// once `ended` is set too. Read under the queue's lock, which
+    /// `SessionLink.end` sets it under, so the message is queued before
+    /// anything the ending thread queues after the end, or not at all
+    /// (GH #613: an answer queued after its session's detachedFromTarget).
+    fn pushLinked(self: *Outbound, ended: *const std.atomic.Value(bool), message: []u8) void {
+        self.pushItemUnless(ended, .{ .bytes = message, .kind = .message });
+    }
+
+    fn pushItemUnless(self: *Outbound, ended: ?*const std.atomic.Value(bool), item: Item) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
-        if (self.closed or self.finishing) {
+        const link_ended = if (ended) |flag| flag.load(.acquire) else false;
+        if (self.closed or self.finishing or link_ended) {
             std.Io.Threaded.mutexUnlock(&self.mutex);
             self.allocator.free(item.bytes);
             return;
@@ -220,7 +234,7 @@ pub const SessionLink = struct {
             return;
         }
         if (self.tracks) if (responseId(message)) |id| self.answered(id);
-        self.outbound.push(message);
+        self.outbound.pushLinked(&self.ended, message);
     }
 
     /// Any thread, before the command goes to whoever answers it: `id`
@@ -256,7 +270,7 @@ pub const SessionLink = struct {
 
     /// The id of the response `message` is - Crane's encoders and V8's
     /// inspector both write a response's "id" first - or null for an event.
-    fn responseId(message: []const u8) ?i64 {
+    pub fn responseId(message: []const u8) ?i64 {
         const prefix = "{\"id\":";
         if (!std.mem.startsWith(u8, message, prefix)) return null;
         var stop: usize = prefix.len;
@@ -265,7 +279,13 @@ pub const SessionLink = struct {
         return std.fmt.parseInt(i64, message[prefix.len..stop], 10) catch null;
     }
 
+    /// Nothing more is sent. Set under the queue's lock, where `send`
+    /// reads it as it queues: a message another thread sends is queued
+    /// before what this thread queues after the end - the detachedFromTarget
+    /// that follows a page half's end - or dropped (GH #613).
     pub fn end(self: *SessionLink) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.outbound.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.outbound.mutex);
         self.ended.store(true, .release);
     }
 };
@@ -323,6 +343,39 @@ test "a session link outlives its session; an ended link sends nothing" {
     defer taken.deinit(std.testing.allocator);
     _ = try out.takeAll(&taken);
     try std.testing.expectEqual(@as(usize, 0), taken.items.len);
+}
+
+test "a link ended on one thread while another sends on it: what it sent is queued before what the ending thread queues next, or not at all (GH #613)" {
+    const Sender = struct {
+        fn run(link: *SessionLink, started: *std.atomic.Value(bool)) void {
+            started.store(true, .release);
+            for (0..64) |i| {
+                const message = std.fmt.allocPrint(std.testing.allocator, "{{\"id\":{d},\"result\":{{}}}}", .{i}) catch return;
+                link.send(message);
+            }
+        }
+    };
+    for (0..200) |_| {
+        const out = try Outbound.create(std.testing.allocator);
+        defer out.release();
+        const link = try SessionLink.create(std.testing.allocator, out, "S");
+        defer link.release();
+        var started: std.atomic.Value(bool) = .init(false);
+        const sender = try std.Thread.spawn(.{}, Sender.run, .{ link, &started });
+        while (!started.load(.acquire)) std.atomic.spinLoopHint();
+        // The devtools thread's detach: the page half's link ends, then the
+        // event is queued.
+        link.end();
+        out.push(try std.testing.allocator.dupe(u8, "detachedFromTarget"));
+        sender.join();
+        var taken: std.ArrayList(Item) = .empty;
+        defer {
+            for (taken.items) |m| std.testing.allocator.free(m.bytes);
+            taken.deinit(std.testing.allocator);
+        }
+        _ = try out.takeAll(&taken);
+        try std.testing.expectEqualStrings("detachedFromTarget", taken.items[taken.items.len - 1].bytes);
+    }
 }
 
 test "a tracking link forgets each id its response answers, keeps the rest in order, and an ended link forgets nothing (GH #420)" {

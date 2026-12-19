@@ -1522,6 +1522,14 @@ pub const Server = struct {
             t.attached_sessions -|= 1;
             if (t.attached_sessions == 0) self.targetChanged(t);
         }
+        // Nothing of its page half reaches the client after its
+        // detachedFromTarget: the half's link ends here, before that event is
+        // queued, and an answer the half sends later - for a command posted
+        // before the detach, which still runs on the Browser's thread ahead
+        // of the half's DetachTask - goes nowhere (GH #613). Chrome's
+        // DevToolsSession ends on the UI thread with the detach, and a
+        // renderer's reply that comes after it finds no session to carry it.
+        if (session.page) |page| page.link.end();
         if (notify) if (session.parent) |parent| {
             if (session.target) |t| parent.emit(protocol.Target.detachedFromTarget, .{ .sessionId = session.id.slice(), .targetId = t.id.slice() });
         };

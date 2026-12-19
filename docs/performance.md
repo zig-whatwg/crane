@@ -502,6 +502,36 @@ Measured (Linux, `perf stat`, 7 launches each, cold / warm, M instructions, base
 Every answer was the same, base against tip, on the four local pages, and the accessibility tree
 also on three live ones (the frame ids, random per process, set aside).
 
+**What take_snapshot pays over the tree** (lane snap2, GitHub #618). The MCP server is a CDP client
+of the page, as chrome-devtools-mcp is: it calls `getFullAXTree`, receives the tree as JSON, builds
+Puppeteer's AXNode tree and prints the nodes it keeps. Each step's cost was measured by doing that
+one step twice in one scratch build (an environment switch, never merged) and differencing the
+two-point counts with and without it (warm M instructions a call, 7 launches a point, 5 for the
+doubled steps):
+
+| step | 40-deep page | documentation page | article |
+|---|---|---|---|
+| the call over `getFullAXTree` | 212.6 (23%) | 1,197.3 (43%) | 3,664.0 (24.5%) |
+| writing the tree's JSON (inside `getFullAXTree`) | 54.1 | 309.7 | 977.1 |
+| carrying it (`SessionLink.send` to `LocalLink.receive`) | a pointer handed on, no copy | | |
+| parsing it into `std.json.Value` | 154.0 | 887.0 | 2,776.2 |
+| building the AXNode tree | 15.1 | 84.9 | 242.7 |
+| keeping and serializing the kept nodes | 21.9 | 116.7 | 345.7 |
+| printing the text | 6.2 | 29.7 | 88.0 |
+
+The parse was three quarters of it, 124 instructions a byte: `std.json.Value` copies every string
+and builds a hash map for every object, the name `sources` Puppeteer never reads included. The
+client now keeps the answer's text (`Client.callText`, the answer known by the id Crane's encoders
+write first) and `ax_tree.readAnswer` reads it once with std.json's scanner into the fields
+Puppeteer's AXNode reads, every other value skipped and strings left in the text - projection
+pushdown, the method of Mison (Li et al., VLDB 2017). take_snapshot, warm: 922.0 to 821.9 M on the
+40-deep page, 2,779.6 to 2,207.5 on the documentation page, 14,957.0 to 13,171.3 on the article
+(cold 958.7/2,991.9/17,707.9 to 858.9/2,418.8/15,922.1); every snapshot and every `getFullAXTree`
+answer byte-identical, base against tip, on nine pages (three live). What is left over the tree on
+the documentation page is 625 M: the scanner about 296 M of it (42 instructions a byte; a
+structural index that skips the unread values, as simdjson's does, is the next step), the kept
+nodes' serializing and printing most of the rest.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
@@ -1949,7 +1979,16 @@ peak .0052 / .0022, collected .0057 / .0030: nearer a Mac's, still outside it.
 [ruling mgpair1-1]) each side may be several windows of one tip and base over disjoint workloads (a pair too
 long for one window), each judged by its own verdict, their rows together covering what the diff needs; and
 the memory window need not share the Linux window's tip: it stands for the lane's tip on its own, so a file
-of the lane's changed after it needs main's `evidence-stands` ruling for its tree.
+of the lane's changed after it needs main's `evidence-stands` ruling for its tree. Such a ruling may name the
+kinds it covers (lane mgtool3, GitHub #602): `cost-memory` lets the memory window stand while the instruction
+window at the same tree, which a per-call change can move, is refused (`cost-instructions`).
+
+**Rows main added after a pair** (lane mgtool3, GitHub #619, [ruling mgtool3-1]): merge_gate holds each pair to
+`tests/perf/suite.json` at its own tip. A row main added later is required only when a row-map line of the
+lane's own diff names it by a glob (a WIDE line and the baseline name no row in particular); the others are
+listed in a NOTE. A required new row is measured by a window over only the rows the older pair's tip lacked, at
+the merged tip: it joins the older pair. seq1 re-ran its whole suite (65-68 min on linux-1) for mdperf1's four
+dump rows, about 1% of a window's time ([ruling seq1-12]).
 
 **What merge_gate reads** (`tools/merge_gate.zig` `linux_verdicts`): `accepted` since 2026-12-13 ([ruling shadow2-2]):
 a Linux instruction window is the pair for time and instructions where no Mac pair is, and a memory-relevant diff

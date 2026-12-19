@@ -2,11 +2,14 @@
 //! reach directly (module `kit_curl_share`): the connection share below, and
 //! the network options a transfer is made with (`options`).
 //!
-//! A connection share: curl's connection cache and DNS cache, one
-//! per Browser's network context (fetch.network.NetworkContext), which every
-//! transfer of that Browser joins (CURLOPT_SHARE) and no other Browser's
-//! does - so a Browser reuses its own connections and never observes
-//! another's.
+//! A connection share: curl's connection cache, DNS cache and TLS session
+//! cache, one per connection key of a Browser's network context
+//! (fetch.network.NetworkContext's pools: a network partition key and
+//! credentials, Fetch 2.6), which every transfer of that key joins
+//! (CURLOPT_SHARE) and no other key's or Browser's does - so a Browser
+//! reuses its own connections and TLS sessions and never observes
+//! another's, and one top-level site's or credentials class's are never
+//! another's (GH #611).
 //!
 //! curl locks a share's data through the lock callbacks it is given, from
 //! whichever thread runs a transfer - the window agent's or a worker's. The
@@ -75,6 +78,7 @@ const CURLSHOPT_USERDATA: c_uint = 5;
 /// curl_lock_data: the kinds of data a share holds, each locked on its own.
 pub const LockData = enum(c_int) {
     dns = 3,
+    ssl_session = 4,
     connect = 5,
 };
 
@@ -103,6 +107,12 @@ pub const Share = struct {
         _ = curl_share_setopt(handle, CURLSHOPT_UNLOCKFUNC, @as(*const anyopaque, @ptrCast(&unlock)));
         _ = curl_share_setopt(handle, CURLSHOPT_SHARE, @as(c_int, @backingInt(LockData.connect)));
         _ = curl_share_setopt(handle, CURLSHOPT_SHARE, @as(c_int, @backingInt(LockData.dns)));
+        // The TLS sessions its connections made, resumed only by its own:
+        // without it they sit in the multi handle's cache, shared by every
+        // share's transfers (lib/vtls/vtls_scache.c cf_ssl_scache_get) -
+        // Fetch's note under "obtain a connection": TLS session identifiers
+        // are not reused across connections whose credentials differ.
+        _ = curl_share_setopt(handle, CURLSHOPT_SHARE, @as(c_int, @backingInt(LockData.ssl_session)));
         return self;
     }
 

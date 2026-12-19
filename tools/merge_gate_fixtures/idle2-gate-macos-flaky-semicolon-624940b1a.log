@@ -1,0 +1,47 @@
+crane-remote: another job for mirror 'idle2-m' (pid 84991, this Mac) is running; waiting
+crane-remote: idle2-m placed on macos-1.local (build slot 3; waited 1s; est 68 min from steps history)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 43665 on macos-1.local; its output: /Users/bcardarella/crane-work/idle2-m/tmp/crane-remote-43585.log (printed when it ends)
+crane-remote: tree 624940b1a526c4ca8444ca35855d02fabd4b763e clean
+crane-remote: host macos-1.local os macos mirror idle2-m job 20261216T060534-86335-4974 at 1:05 AM ET 2026-12-16
+crane-remote: command: zig build wpt-runner -j2 --summary line; zig build test -j2 --summary line -Dlaunch-seed=random; zig build test-browser -j2 --summary line -Dlaunch-seed=random;
+[zig-shim] build waits for memory: needs 18 GB at -j1 (1 heavy roots, at most j+1 at once), 1 GB free in the ledger, behind an older waiter that it would delay
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+Build Summary: 155/155 steps succeeded
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+[mgtool3 fixture: 538 lines of the job's output cut here]
+global state: 227 variables, none above the baseline (227).
+  by kind: TL 2 G 195 C++G 26 C++TL 4
+  by class: C 4 D 8 H 161 I/engine 10 P-const 2 P-res 42
+  by rule: H by type 157, process-wide 64, per-thread 6, unmarked 0, misplaced 0
+global state: the shipped CLI tools (4 files outside src/, not inventoried): 11 variables, each reviewed.
+[mgtool3 fixture: 105 lines of the job's output cut here]
+engine boundary: 0 references in 0 files, none above the baseline.
+[mgtool3 fixture: 368 lines of the job's output cut here]
+
+Build Summary: 1355/1355 steps succeeded; 20692/20759 tests passed (67 skipped)
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+test-browser
++- test lib-exports stderr
+test_launcher: lib-exports: seed 0xd1a7ed44d4d4ae11, batch 1: PASS 8 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.3 s, child CPU 0.8 s, 8 processes, peak child RSS 69 MB
+failed command: cd . && /Users/bcardarella/crane-caches/idle2-m/o/24db1f35bcc296c3dab4eac19d57719b/test_launcher /Users/bcardarella/crane-caches/idle2-m/o/25cd36a16d9912dc0f7c4ff1035eeed7/test --name=lib-exports --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/lib-exports.jsonl --timings=tmp/test-launch/lib-exports.jsonl --cache-dir=/Users/bcardarella/crane-caches/idle2-m --seed=0xfb1d01fd --listen=-
+
+test-browser
++- test crane-api stderr
+test_launcher: crane-api: seed 0xf41d176c4cdb678c, batch 1: PASS 3 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.4 s, child CPU 0.4 s, 3 processes, peak child RSS 76 MB
+failed command: cd . && /Users/bcardarella/crane-caches/idle2-m/o/24db1f35bcc296c3dab4eac19d57719b/test_launcher /Users/bcardarella/crane-caches/idle2-m/o/9a06c138fb9ef8bb7c642ad5f4c6e8c5/test --name=crane-api --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/crane-api.jsonl --timings=tmp/test-launch/crane-api.jsonl --cache-dir=/Users/bcardarella/crane-caches/idle2-m --seed=0xfb1d01fd --listen=-
+
+test-browser
++- test tests-browser 143 pass, 1 skip, 1 fail (145 total)
+test_launcher: tests-browser: seed 0x7c7a40ffb4ec39e2, batch 1: PASS 143 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 17.4 s, child CPU 54.4 s, 147 processes, peak child RSS 809 MB
+  replay: test_launcher /Users/bcardarella/crane-caches/idle2-m/o/143e93507131e1faa9451a0ea1eb3341/tests-browser --seed=0x7c7a40ffb4ec39e2 --batch=1
+error: 'idle2_end_pages_test.test.endPages ends a page with hundreds of busy tasks queued: none of them starts after it' failed:
+       FLAKY idle2_end_pages_test.test.endPages ends a page with hundreds of busy tasks queued: none of them starts after it (first run: crash, batch 115 position 0, seed 0x7c7a40ffb4ec39e2; alone: pass pass)
+       launcher: test process terminated with signal ABRT
+[mgtool3 fixture: 39 lines of the job's output cut here]
+failed command: cd . && /Users/bcardarella/crane-caches/idle2-m/o/24db1f35bcc296c3dab4eac19d57719b/test_launcher /Users/bcardarella/crane-caches/idle2-m/o/143e93507131e1faa9451a0ea1eb3341/tests-browser --name=tests-browser --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-browser.jsonl --timings=tmp/test-launch/tests-browser.jsonl --cache-dir=/Users/bcardarella/crane-caches/idle2-m --seed=0xfb1d01fd --listen=-
+
+Build Summary: 127/129 steps succeeded (1 failed); 154/156 tests passed (1 skipped, 1 failed)
+crane-remote: memory: peak 14915 MB resident in the job's processes, the largest 14890 MB, -j1 from the zig shim's memory ledger
+crane-remote: exit 1 at 4:06 AM ET 2026-12-16
+exit 1

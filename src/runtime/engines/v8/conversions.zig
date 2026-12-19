@@ -4861,6 +4861,20 @@ pub fn throwWebIDLErrorFromContext(
 /// the error), in Chrome's shape for the member ("Failed to execute 'op' on
 /// 'Interface': <text>"; exception_text.message says why Chrome's), or the
 /// text alone with no member; with no text, the error's name, as before.
+///
+/// Nothing is thrown while the isolate is terminating: the host's abort is
+/// ending the script (HTML 8.1.4.5; engine.Error.ScriptAborted), and V8's
+/// Isolate::ThrowException would put the new exception in the termination's
+/// place (api.cc: it clears the pending exception first) - script could
+/// catch it and run on, the abort lost. An impl that fails because the
+/// abort ended a callback it called returns whatever error its own code
+/// maps that to (streams' V8Failure, say), so the check is the isolate's,
+/// not the error's. Blink's V8ThrowException::ThrowException
+/// (platform/bindings/v8_throw_exception.h: `if
+/// (!isolate->IsExecutionTerminating())`) and WebKit's VM::throwException
+/// ("The TerminationException should never be overridden",
+/// JavaScriptCore/runtime/VM.cpp) refuse the same (chromium 28518395e752,
+/// WebKit dccd23c08a85; BSD - the design, not the code). GitHub #612.
 pub fn throwWebIDLErrorFromContextFor(
     isolate: *v8.Isolate,
     context: *v8.Context,
@@ -4868,6 +4882,7 @@ pub fn throwWebIDLErrorFromContextFor(
     member: ?runtime.exception_text.Member,
 ) void {
     const text = runtime.exception_text.take(error_name);
+    if (v8.v8_Isolate_IsExecutionTerminating(isolate)) return;
     if (isDOMExceptionName(error_name)) {
         var buf: [512]u8 = undefined;
         const message = if (text) |t| (if (member) |m| runtime.exception_text.message(&buf, m, t) else t) else error_name;

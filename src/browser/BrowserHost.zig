@@ -26,6 +26,7 @@
 //! would wait for itself).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -89,6 +90,45 @@ pub const BrowserHost = struct {
     /// How another thread stops a tab's script that will not return (GH
     /// #130). Any thread, under its lock.
     script_abort: ScriptAbort = .{},
+    /// A test's give-up for this host's calls (GH #616), test builds only:
+    /// null, each call's `timeout_ms` is real time, as in every build. Set
+    /// before the calls, by the test that made the host.
+    test_give_up: if (builtin.is_test) ?TestGiveUp else void = if (builtin.is_test) null else {},
+    /// Why the last call that gave up did (test builds only).
+    test_gave_up: if (builtin.is_test) std.atomic.Value(TestGaveUp) else void = if (builtin.is_test) .init(.no) else {},
+
+    /// What the Browser's thread is doing, read from outside it
+    /// (`TestGiveUp.read`): its CPU time so far, in the OS's units, and
+    /// whether it runs or is ready to.
+    pub const TestThreadState = struct { cpu: u64, runnable: bool };
+
+    /// A test's give-up on a Browser that STOPPED, not one that is slow (GH
+    /// #616): a call fails once the Browser's thread has been neither
+    /// runnable nor using CPU for `quiet_ms`, or once `limit_ms` have passed
+    /// in all.
+    pub const TestGiveUp = struct {
+        /// The state of thread `tid` (std.Thread.getCurrentId on it), or
+        /// null where it cannot be read.
+        read: *const fn (tid: u64) ?TestThreadState,
+        quiet_ms: u64,
+        limit_ms: u64,
+        /// Told of each call that gave up, and of each answered after more
+        /// than `quiet_ms` (a starvation census reads them; null: none).
+        note: ?*const fn (TestGiveUpNote) void = null,
+    };
+
+    /// What `TestGiveUp.note` hears.
+    pub const TestGiveUpNote = struct {
+        outcome: enum { answered_late, stopped, limit },
+        waited_ms: u64,
+        /// The longest stretch in which the thread was neither runnable nor
+        /// using CPU.
+        longest_quiet_ms: u64,
+        /// The thread's last reading.
+        state: ?TestThreadState,
+    };
+
+    pub const TestGaveUp = enum(u8) { no, stopped, limit };
 
     /// The tab-scoped abort (`ScriptAbort`), for a host that drives a
     /// Browser without a BrowserHost, and for tests that read its bounds.
@@ -745,7 +785,7 @@ pub const BrowserHost = struct {
         waiter.refs.store(2, .monotonic);
         defer waiter.release();
         if (!self.post(waiter, EvaluationWaiter.start, EvaluationWaiter.dropUnrun)) return error.BrowserGone;
-        if (!waitSignal(&waiter.done, timeout_ms)) {
+        if (!self.waitAnswer(&waiter.done, timeout_ms)) {
             waiter.abandoned.store(true, .release);
             return error.Timeout;
         }
@@ -770,7 +810,7 @@ pub const BrowserHost = struct {
         waiter.refs.store(2, .monotonic);
         defer waiter.release();
         if (!self.post(waiter, ReadinessWait.add, ReadinessWait.dropUnrun)) return error.BrowserGone;
-        if (!waitSignal(&waiter.done, timeout_ms)) {
+        if (!self.waitAnswer(&waiter.done, timeout_ms)) {
             waiter.abandoned.store(true, .release);
             return error.Timeout;
         }
@@ -878,6 +918,81 @@ pub const BrowserHost = struct {
             waiter.release();
         }
         self.readiness_waits.deinit(self.allocator);
+    }
+
+    /// A caller's wait for a call's answer (`evaluate`, `waitForReadiness`):
+    /// `timeout_ms` of real time - or, in a test build whose test set
+    /// `test_give_up`, the test's give-up (`waitWhileWorking`).
+    fn waitAnswer(self: *BrowserHost, signal: *Signal, timeout_ms: u64) bool {
+        if (comptime builtin.is_test) if (self.test_give_up) |give_up| return self.waitWhileWorking(signal, give_up);
+        return waitSignal(signal, timeout_ms);
+    }
+
+    /// Test builds (GH #616): wait for `signal` while the Browser's thread
+    /// works - it is runnable, or its CPU time moved since the last look -
+    /// and give up once it has done neither for `give_up.quiet_ms` (it
+    /// stopped: blocked, or waiting for what will not come), or once
+    /// `give_up.limit_ms` have passed in all (it works and never answers).
+    /// Whether `signal` was set. A starved host makes one unit of the
+    /// Browser's work last most of a minute (lane flk613's census: 'busy
+    /// page 2' at background QoS, the loop inside one rendering update for
+    /// the whole 30 s of the two calls that gave up), so neither the wall
+    /// clock nor a count of the loop's tasks tells slow from stopped; the
+    /// thread's own state does. Chromium's GPU watchdog grants more time
+    /// while its watched thread has used less CPU time than a timeout
+    /// (gpu/ipc/service/gpu_watchdog_thread.cc, GpuWatchdogThread::
+    /// WatchedThreadNeedsMoreThreadTime) and caps the grants
+    /// (kMaxCountOfMoreGpuThreadTimeAllowed); Gecko's hang monitor counts a
+    /// hang from the thread's last activity, ignores one whose own timer
+    /// fired late - "the machine is not scheduling tasks correctly" - and
+    /// ends at a permahang limit (toolkit/components/backgroundhangmonitor/
+    /// BackgroundHangMonitor.cpp, BackgroundHangThread::Notify). A thread
+    /// whose state cannot be read counts as working: the whole limit still
+    /// ends the wait.
+    fn waitWhileWorking(self: *BrowserHost, signal: *Signal, give_up: TestGiveUp) bool {
+        const slice_ns: u64 = 100 * std.time.ns_per_ms;
+        const tid = self.browser_thread.load(.acquire);
+        const began = platform.monotonicNow().ns;
+        var working_at = began;
+        var last: ?TestThreadState = null;
+        var longest_quiet_ns: u64 = 0;
+        while (true) {
+            if (signal.waitTimeout(slice_ns)) break;
+            const now = platform.monotonicNow().ns;
+            const state = give_up.read(tid);
+            const working = if (state) |s| s.runnable or (if (last) |l| l.cpu != s.cpu else false) else true;
+            if (state) |s| last = s;
+            if (working) {
+                longest_quiet_ns = @max(longest_quiet_ns, now - working_at);
+                working_at = now;
+            }
+            const quiet_ns = now - working_at;
+            if (quiet_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
+                if (signal.isSet()) break;
+                self.test_gave_up.store(.stopped, .release);
+                if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
+                log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, quiet_ns / std.time.ns_per_ms, if (last) |l| l.cpu else null });
+                return false;
+            }
+            if (now - began >= give_up.limit_ms *| std.time.ns_per_ms) {
+                if (signal.isSet()) break;
+                self.test_gave_up.store(.limit, .release);
+                if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
+                log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+                return false;
+            }
+        }
+        // An answer that came after more than one quiet limit: what the
+        // thread's state kept going (the census that proves the give-up
+        // reads these).
+        const answered_at = platform.monotonicNow().ns;
+        const waited_ns = answered_at - began;
+        if (waited_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
+            const longest_ms = @max(longest_quiet_ns, answered_at - working_at) / std.time.ns_per_ms;
+            if (give_up.note) |note| note(.{ .outcome = .answered_late, .waited_ms = waited_ns / std.time.ns_per_ms, .longest_quiet_ms = longest_ms, .state = last });
+            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ waited_ns / std.time.ns_per_ms, give_up.quiet_ms, longest_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+        }
+        return true;
     }
 
     /// Block until `signal` is set, at most `timeout_ms` (real time):

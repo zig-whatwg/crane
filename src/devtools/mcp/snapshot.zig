@@ -46,10 +46,7 @@ pub const Value = union(enum) {
 
 const AX = ax_tree.AX;
 const eql = ax_tree.eql;
-const str = ax_tree.str;
 const truthy = ax_tree.truthy;
-const properties = ax_tree.properties;
-const propertyValue = ax_tree.propertyValue;
 
 /// AXNode.serialize.
 fn serialize(arena: Allocator, self: *const AX) !*Node {
@@ -63,14 +60,17 @@ fn serialize(arena: Allocator, self: *const AX) !*Node {
     // The properties by lower-cased name (a missing value is
     // undefined: null here), then name, value and description.
     var props: std.StringArrayHashMapUnmanaged(?std.json.Value) = .empty;
-    for (properties(self.payload)) |property| {
-        if (property != .object) continue;
-        try props.put(arena, try std.ascii.allocLowerString(arena, str(property.object.get("name"))), propertyValue(property));
+    for (self.payload.properties) |property| {
+        try props.put(arena, try std.ascii.allocLowerString(arena, property.name), property.value);
     }
-    for ([_][]const u8{ "name", "value", "description" }) |field| {
-        const v = self.payload.get(field) orelse continue;
-        if (v != .object) continue;
-        try props.put(arena, field, v.object.get("value"));
+    const fields = [_]struct { []const u8, ax_tree.AXValue }{
+        .{ "name", self.payload.name },
+        .{ "value", self.payload.value },
+        .{ "description", self.payload.description },
+    };
+    for (fields) |field| {
+        if (!field[1].object) continue;
+        try props.put(arena, field[0], field[1].value);
     }
     // userStringProperties (undefined ones print nothing).
     for ([_][]const u8{ "name", "value", "description", "keyshortcuts", "roledescription", "valuetext", "url" }) |key| {
@@ -431,11 +431,6 @@ pub fn toJson(arena: Allocator, node: *const Node) !std.json.Value {
 
 const testing = std.testing;
 
-fn parseNodes(arena: Allocator, text: []const u8) ![]const std.json.Value {
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{});
-    return parsed.array.items;
-}
-
 /// A page as getFullAXTree gives it: a link, a heading, an ignored generic
 /// around a checkbox, a focused text field and a disabled button.
 const sample_page =
@@ -453,7 +448,7 @@ const sample_page =
 ;
 
 fn numbered(arena: Allocator, uids: *UidMap, targets: *std.StringArrayHashMapUnmanaged(Target), tree: []const u8, loader: []const u8, snapshot_id: u32, verbose: bool) !*Node {
-    const root = (try createTree(arena, try parseNodes(arena, tree), loader, "F")).?;
+    const root = (try createTree(arena, try ax_tree.readNodes(arena, tree), loader, "F")).?;
     const serialized = (try serializeRoot(arena, root, verbose)).?;
     try assignIds(arena, testing.allocator, serialized, snapshot_id, uids, targets);
     return serialized;
@@ -483,6 +478,60 @@ test "a snapshot keeps the interesting nodes, numbers them in pre-order and prin
     try testing.expectEqual(@as(usize, 7), targets.count());
     try testing.expectEqual(@as(i64, 8), targets.get("1_2").?.backend_node_id);
     try testing.expectEqualStrings("F", targets.get("1_2").?.frame_id);
+}
+
+test "an answer read in either key order - the id first, as Crane's encoders write it, or last - prints the same snapshot" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const forms = [_][]const u8{
+        "{\"id\":3,\"result\":{\"nodes\":" ++ sample_page ++ "},\"sessionId\":\"S\"}",
+        "{\"sessionId\":\"S\",\"result\":{\"nodes\":" ++ sample_page ++ "},\"id\":3}",
+    };
+    var texts: [forms.len][]const u8 = undefined;
+    for (forms, &texts) |form, *text| {
+        var uids: UidMap = .{};
+        defer uids.deinit(testing.allocator);
+        var targets: std.StringArrayHashMapUnmanaged(Target) = .empty;
+        const nodes = (try ax_tree.readAnswer(arena, form)).nodes.?;
+        const root = (try serializeRoot(arena, (try createTree(arena, nodes, "L", "F")).?, false)).?;
+        try assignIds(arena, testing.allocator, root, 1, &uids, &targets);
+        text.* = try format(arena, root, false);
+    }
+    try testing.expectEqualStrings(texts[0], texts[1]);
+    try testing.expectEqualStrings(
+        \\uid=1_0 RootWebArea "T"
+        \\  uid=1_1 link "Go"
+        \\  uid=1_3 heading "Title" level="2"
+        \\  uid=1_4 checkbox "Agree" checked="mixed"
+        \\  uid=1_5 textbox "Name" focusable focused
+        \\  uid=1_6 button "Send" disableable disabled
+        \\
+    , texts[0]);
+}
+
+test "values as the answer spells them: escapes decoded, numbers as JavaScript prints them, other types as their string" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const tree =
+        \\[{"nodeId":"1","role":{"type":"internalRole","value":"RootWebArea"},"name":{"type":"computedString","value":"Caf\u00e9 \ud83d\ude00 \"q\" a\/b"},"properties":[{"name":"focusable","value":{"type":"booleanOrUndefined","value":true}}],"childIds":["2","3","4"],"backendDOMNodeId":1},
+        \\ {"nodeId":"2","role":{"type":"role","value":"slider"},"name":{"type":"computedString","value":"Vol"},"value":{"type":"number","value":0.25},"properties":[{"name":"valuemin","value":{"type":"number","value":-1.5}},{"name":"valuemax","value":{"type":"number","value":1e2}},{"name":"Focusable","value":{"type":"booleanOrUndefined","value":true}}],"childIds":[],"backendDOMNodeId":2},
+        \\ {"nodeId":"3","role":{"type":"role","value":"heading"},"name":{"type":"computedString","value":7},"properties":[{"name":"focusable","value":{"type":"booleanOrUndefined","value":true}},{"name":"level","value":{"type":"integer","value":3}}],"childIds":[],"backendDOMNodeId":3},
+        \\ {"nodeId":"4","role":{"type":"role","value":"textbox"},"name":{"type":"computedString","value":"N"},"description":{"type":"computedString","value":"line\nnext"},"properties":[{"name":"focusable","value":{"type":"booleanOrUndefined","value":true}},{"name":"keyshortcuts","value":{"type":"string","value":null}},{"name":"invalid","value":{"type":"token","value":"spelling"}}],"childIds":[],"backendDOMNodeId":4}]
+    ;
+    var uids: UidMap = .{};
+    defer uids.deinit(testing.allocator);
+    var targets: std.StringArrayHashMapUnmanaged(Target) = .empty;
+    const root = try numbered(arena, &uids, &targets, tree, "L", 1, false);
+    // The slider's "Focusable" is not Puppeteer's "focusable" (AXNode
+    // compares names exactly; serialize lower-cases them): a control, kept,
+    // with no focusable mark. A heading named by a number is named by its
+    // string; a null value prints "null"; "1e2" is 100.
+    try testing.expectEqualStrings("uid=1_0 RootWebArea \"Caf\u{e9} \u{1F600} \"q\" a/b\"\n" ++
+        "  uid=1_1 slider \"Vol\" value=\"0.25\" valuemax=\"100\" valuemin=\"-1.5\"\n" ++
+        "  uid=1_2 heading \"7\" level=\"3\"\n" ++
+        "  uid=1_3 textbox \"N\" description=\"line\nnext\" invalid=\"spelling\" keyshortcuts=\"null\"\n", try format(arena, root, false));
 }
 
 test "a later snapshot of the same document keeps its uids; a new document's are new and the old ones forgotten" {

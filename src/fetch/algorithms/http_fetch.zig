@@ -2294,14 +2294,10 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = p.incremental } else null,
         // A navigation's: its news is handled between tasks (GH #220).
         .navigation = request.mode == .navigate,
-        // A top-level navigation's: Firefox's urgent start, past its
-        // destination's six connections (GH #523). HTML "create navigation
-        // params by fetching" step 3 makes every navigation's request
-        // destination "document", and step 10.2 a child navigable's its
-        // container's local name ("iframe", "frame", "object", "embed"):
-        // those stay within the six, as Gecko's IsUrgentStart counts only
-        // TYPE_DOCUMENT loads of a top-level browsing context.
-        .urgent_start = request.mode == .navigate and request.destination == .document,
+        // Firefox's urgent start, past its destination's six connections:
+        // a top-level navigation's (GH #523) and a request made while its
+        // client handled user input (GH #560; `urgentStart`).
+        .urgent_start = urgentStart(request),
         // The browsers' connect limit (network.backend.connect_cap_ms): the
         // operating system's own TCP timeout under Chrome's 4 minutes.
         .connect_timeout_ms = network.backend.connect_cap_ms,
@@ -2315,6 +2311,15 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         // and its Browser's connections.
         .cert_options = if (request.network) |context| context.certOptions() else .{},
         .network = request.network,
+        // HTTP-network fetch: "Let networkPartitionKey be the result of
+        // determining the network partition key given request", then
+        // "obtain a connection, given networkPartitionKey, request's URL,
+        // includeCredentials" - the connections the request may go out on
+        // are its key's and its credentials' alone (GH #611).
+        .connection_key = .{
+            .partition = request.network_partition_key,
+            .credentials = httpNetworkFetchUsesCookies(request),
+        },
         .verbose = false,
         .owned_values = owned_values,
     };
@@ -2338,6 +2343,64 @@ fn withoutUserinfo(allocator: Allocator, url: []const u8) !?[]u8 {
 }
 
 /// Free allocated NetworkRequest resources.
+/// Whether `request`'s transfer takes the urgent connection class
+/// (NetworkRequest.urgent_start; network_context.SlotClass.urgent): it may
+/// open one of its destination's three spare connections past the six, and
+/// waits ahead of the destination's other requests while all nine are busy.
+///
+/// A top-level navigation's (GH #523, [ruling net8-1]): HTML "create
+/// navigation params by fetching" step 3 makes every navigation's request
+/// destination "document", and step 10.2 a child navigable's its
+/// container's local name ("iframe", "frame", "object", "embed"): those stay
+/// within the six, as Gecko's IsUrgentStart counts only TYPE_DOCUMENT loads
+/// of a top-level browsing context.
+///
+/// And a request its client made while handling user input (GH #560,
+/// [ruling net10-3]; InternalRequest.urgent_start, set by "populate request
+/// from client" from a Window dispatching a trusted user-input event, with
+/// its listeners' microtasks and default action, never past a task
+/// boundary), but a keepalive one - sendBeacon, a ping, a report: nobody
+/// waits for its answer. With a host's six connections held by long polls,
+/// event streams or hanging images, a click's fetch otherwise waits for one
+/// of them to end. The engines (read 2026-12-18; measured the same day with
+/// six fetches to a host held):
+/// - Gecko marks such a load UrgentStart: FetchDriver.cpp and
+///   XMLHttpRequestMainThread.cpp when UserActivation::IsHandlingUserInput()
+///   (dom/base/UserActivation.cpp: sUserInputEventDepth, raised while a
+///   trusted key, mouse, pointer or touch start/end event is handled),
+///   HTMLImageElement.cpp for an img whose source is set meanwhile; the
+///   channel then may open up to network.http.max-urgent-start-excessive-
+///   connections-per-host (3) past the six (nsHttpConnectionMgr::
+///   AtActiveConnectionLimit) and is raised to PRIORITY_HIGHEST
+///   (nsHttpChannel.cpp, NS_HTTP_URGENT_START; FIREFOX_161_0_1_RELEASE).
+///   Firefox 161 sent a click's and a keydown's fetch, XHR and image, and a
+///   fetch after `await null`, at once; a timer's, a setTimeout(0) from the
+///   click's and an iframe form submission's waited.
+/// - Chromium holds every request to its socket group's six
+///   (client_socket_pool_manager.cc g_max_sockets_per_group;
+///   LOAD_IGNORE_LIMITS is a sync load's alone): ResourceRequest::
+///   has_user_gesture is carried and never read for limits (159.0.8154.60).
+///   Chrome 159 held every case.
+/// - WebKit gives CFNetwork one "fast lane" for loads of Medium priority or
+///   more (NetworkSessionCocoa.mm _connectionCacheNumFastLanes,
+///   _connectionCacheMinimumFastLanePriority; 39f132066f2b) and knows no
+///   user input; Safari 27.3 held a keydown's fetch behind six fetches.
+/// Crane takes Gecko's model: the load the user (or the agent driving
+/// Crane: CDP's Input domain, WebDriver's actions and MCP deliver trusted
+/// input) waits for goes first, bounded by the three spares per
+/// destination; the narrower depth, not HTML's five-second transient
+/// activation, so an agent that clicks every few seconds does not make
+/// every load urgent. Every request of the Window's client is marked, not
+/// only fetch(), XHR and images: a click's import() or stylesheet is
+/// waited for as much. No priority is raised (Gecko's HIGHEST): on HTTP/1.1
+/// the urgent queue already serves it first, and the author's `priority`
+/// stands. Fetch sets no connection limit ("obtain a connection"), so none
+/// of this departs from it.
+fn urgentStart(request: *const InternalRequest) bool {
+    if (request.mode == .navigate) return request.destination == .document;
+    return request.urgent_start and !request.keepalive;
+}
+
 pub fn freeNetworkRequest(allocator: Allocator, request: NetworkRequest) void {
     allocator.free(request.headers);
     for (request.owned_values) |value| allocator.free(value);
@@ -2533,10 +2596,35 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
         // PreflightController::CreatePreflightRequest copies the priority
         // alone (services/network/cors/preflight_controller.cc).
         .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = true } else null,
+        // The request's connection class: its preflight is its first round
+        // trip, and an urgent request's waits no more than it would.
+        .urgent_start = urgentStart(request),
         .follow_redirects = false,
         .proxy = proxyOf(request),
         .cert_options = if (request.network) |context| context.certOptions() else .{},
         .network = request.network,
+        // The preflight's connection key: the ORIGINAL request's network
+        // partition key, and no credentials ([ruling net11-3]; GH #611).
+        // CORS-preflight fetch step 1 makes `preflight` a new request with
+        // no client and no reserved client, so "determine the network
+        // partition key" given it is null (step 3): read literally, every
+        // top-level site's preflights to a host would share one pool, a
+        // channel that links them - while the CORS-preflight cache keys its
+        // entries by the original request's key. Its includeCredentials is
+        // false as the spec says (mode "cors", tainting "cors", credentials
+        // mode "same-origin"). The browsers do the same: Chromium's
+        // preflight carries the request's IsolationInfo, and so its
+        // NetworkAnonymizationKey, with credentials mode omit (services/
+        // network/cors/preflight_controller.cc CreatePreflightRequest,
+        // 7c3f6fb5ae); Gecko clones the original channel's load info, its
+        // partitioned origin attributes, and makes it LOAD_ANONYMOUS
+        // (netwerk/protocol/http/nsCORSListenerProxy.cpp
+        // nsCORSListenerProxy::StartCORSPreflight, 2161b67e58); Safari 27.3
+        // passes the preflighted subtests of fetch/connection-pool/
+        // network-partition-key.html, whose server checks each OPTIONS
+        // request's connection (wpt.fyi 2026-12-18, 378208ebc4). Filed as
+        // whatwg/fetch#1989; recorded in docs/deviations.md.
+        .connection_key = .{ .partition = request.network_partition_key, .credentials = false },
         .emulated_latency_ms = net_cond.latency_ms,
         .max_recv_speed_bps = net_cond.download_bps,
         .max_send_speed_bps = net_cond.upload_bps,
