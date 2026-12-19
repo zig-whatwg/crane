@@ -1,0 +1,43 @@
+crane-remote: w1-m placed on macos-3.local (build slot 1; waited 1s; est 82 min from own history)
+rsync(77567): warning: crane-work/w1-m//./jsengines: not empty, cannot delete
+crane-remote: job pid 77652 on macos-3.local; its output: /Users/bcardarella/crane-work/w1-m/tmp/crane-remote-77577.log (printed when it ends)
+crane-remote: tree 95e257a3a148e6153b76e2e621255f9c9da93467 clean
+crane-remote: host macos-3.local os macos mirror w1-m job 20261218T105017-71541-20011 at 5:50 AM ET 2026-12-18
+crane-remote: command: zig build wpt-runner -j2 --summary line && zig build test -j2 --summary line -Dlaunch-seed=random && zig build test-browser -j2 --summary line -Dlaunch-seed=random
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+Build Summary: 155/155 steps succeeded
+[zig-shim] build waits for memory: needs 8 GB at -j1 (0 heavy roots, at most j+1 at once), 7 GB free in the ledger, behind an older waiter that it would delay
+[zig-shim] -Dcpu=apple_m1 added: pool binaries run on every pool Mac (pass -Dcpu=native for this host's own CPU)
+[mgtool3 fixture: 634 lines of the job's output cut here]
+refcount rules: 0 breaches, none above the baseline.
+test
++- test tests-html 4229 pass, 11 skip, 1 fail (4241 total)
+test_launcher: tests-html: seed 0x95fdaa6c744b4969, batch 1: PASS 4229 SKIP 11 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 402.5 s, child CPU 2018.0 s, 4243 processes, peak child RSS 910 MB
+  replay: test_launcher /Users/bcardarella/crane-caches/w1-m/o/be979a6f8a99664e79bbc7223c298066/tests-html --seed=0x95fdaa6c744b4969 --batch=1
+error: 'idle1_idle_memory_release_test.test.a process that exits while a release runs, and never ends the process, exits cleanly' failed:
+       FLAKY idle1_idle_memory_release_test.test.a process that exits while a release runs, and never ends the process, exits cleanly (first run: fail, batch 186 position 0, seed 0x95fdaa6c744b4969; alone: pass pass)
+       the test failed: error.TestUnexpectedResult
+       /Users/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/testing.zig:584:14: 0x108caf4e7 in expect (tests-html)
+           if (!ok) return error.TestUnexpectedResult;
+                    ^
+       /Users/bcardarella/crane-work/w1-m/tests/html/idle1_idle_memory_release_test.zig:383:5: 0x109be51c7 in test.a process that exits while a release runs, and never ends the process, exits cleanly (tests-html)
+           try testing.expect(memory_release.processGate().isReleasing());
+           ^
+       /Users/bcardarella/crane-caches/w1-m/o/4c2e5e7445d1505471ad4bd34c21fb05/runner.zig:365:5: 0x10528d6df in runOne (tests-html)
+           return result;
+           ^
+failed command: cd . && /Users/bcardarella/crane-caches/w1-m/o/12560b5c63a496b78f2cc41e7fa4c831/test_launcher /Users/bcardarella/crane-caches/w1-m/o/be979a6f8a99664e79bbc7223c298066/tests-html --name=tests-html --batch=1 --launch-seed=random --timeout=300 "--slow=rangeuaf_live_range_walk_test.test.removing a node after 300,000 ranges were made in it moves every live range it holds" "--slow=rangeuaf_live_range_walk_test.test.splitting text after 300,000 ranges were made in it moves every live range it holds" "--slow=rangeuaf_live_range_walk_test.test.two Browsers on two threads churn live ranges and walk their own lists at once" "--slow=nodeholds_cost_test.test.1,000 dropped querySelectorAll lists that rescued their trees retain nothing past two collections" "--slow=rc9_document_tasks_test.test.documents dropped inside one script stay bounded by the queue's high water, not by their number" "--slow=nd2_name_lifetime_test.test.names made by script and collected leave the Browser's name table where it started" "--slow=mem1_kept_edge_teardown_test.test.a delete-join loop past the undo bound keeps no element.style object past its element" "--slow=perf1_garbage_weight_test.test.3,000 delete-joins in one timer callback peak within 2.5x of the same joins spread over callbacks of 100" --out=tmp/test-launch/tests-html.jsonl --timings=tmp/test-launch/tests-html.jsonl --cache-dir=/Users/bcardarella/crane-caches/w1-m --seed=0x5e92175d --listen=-
+
+[mgtool3 fixture: 195 lines of the job's output cut here]
+engine boundary: 0 references in 0 files, none above the baseline.
+[mgtool3 fixture: 134 lines of the job's output cut here]
+global state: 230 variables, none above the baseline (227).
+  by kind: TL 2 G 198 C++G 26 C++TL 4
+  by class: ? 3 C 4 D 8 H 161 I/engine 10 P-const 2 P-res 42
+  by rule: H by type 160, process-wide 64, per-thread 6, unmarked 0, misplaced 0
+global state: the shipped CLI tools (3 files outside src/, not inventoried): 10 variables, each reviewed.
+[mgtool3 fixture: 53 lines of the job's output cut here]
+
+Build Summary: 1375/1377 steps succeeded (1 failed); 21112/21179 tests passed (66 skipped, 1 failed)
+crane-remote: memory: peak 12010 MB resident in the job's processes, the largest 11804 MB, -j1 from the zig shim's memory ledger
+crane-remote: exit 1 at 7:22 AM ET 2026-12-18

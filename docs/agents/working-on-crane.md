@@ -110,6 +110,17 @@ ReleaseSafe runner build about 12, and a sweep over an hour. Never pay those for
   A Mac memory window from an earlier tip still pairs with a later Linux window when every file of yours
   changed since stands by main's `evidence-stands` ruling for the memory window's tree: ask for the ruling
   instead of re-running the Mac window.
+- **An `evidence-stands` ruling may name the kinds of evidence it covers** (lane mgtool3, GitHub #602): an
+  optional last column, `ab`, `native`, `smoke`, `cost-instructions`, `cost-memory`, comma-separated. A refactor
+  on a per-call path leaves the A/B and the memory window standing, not the instruction pair; main names the
+  kinds, and you write them into the line. A line without the column covers every kind.
+- **Rows main added to the perf suite after your pair are not yours** (lane mgtool3, GitHub #619, [ruling
+  mgtool3-1]): merge_gate holds a pair to the suite at its own tip. A new row is required only when a row-map
+  line of your own diff names it (a WIDE line does not); then run a window over only the new rows at your
+  merged tip - it joins the older pair - never the whole suite again.
+- **A ruled flake clears in an `&&` chain** (lane mgtool3, GitHub #614): a job that stopped at a test step
+  whose only failures are FLAKY / ORDER-DEPENDENT verdicts is read step by step; the flaky step counts by its
+  `flaky` ruling, and each step the chain skipped is MISSING until it runs (one job of just those steps).
 - **A merge of main that only adds worklist files does not void your A/B** (lane mgpair1, GitHub #600):
   merge_gate reads the sample at the A/B's own tip, and a file main added outside your mapped directories
   is not required. Re-run only for files added inside your areas.

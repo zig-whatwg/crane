@@ -462,9 +462,16 @@ fn collectLoaders(arena: Allocator, tree: std.json.Value, out: *std.StringHashMa
 }
 
 fn frameAx(arena: Allocator, session: *cdp_ws.Session, sid: []const u8, frame_id: []const u8, loaders: *const std.StringHashMapUnmanaged([]const u8)) anyerror!?*ax_tree.AX {
-    const answer = try parsedCall(arena, session, "Accessibility.getFullAXTree", try std.fmt.allocPrint(arena, "{{\"frameId\":{f}}}", .{std.json.fmt(frame_id, .{})}), sid);
-    const nodes = resultOf(answer).object.get("nodes") orelse return null;
-    const root = (try ax_tree.createTree(arena, nodes.array.items, loaders.get(frame_id) orelse "", frame_id)) orelse return null;
+    // Read as the MCP server reads it (ax_tree.readAnswer), from a copy of
+    // the answer in `arena`, which the tree's strings point into.
+    const text = try session.call("Accessibility.getFullAXTree", try std.fmt.allocPrint(arena, "{{\"frameId\":{f}}}", .{std.json.fmt(frame_id, .{})}), sid);
+    defer session.gpa.free(text);
+    const nodes = switch (try ax_tree.readAnswer(arena, try arena.dupe(u8, text))) {
+        // An error answer has no result: no tree, as before.
+        .failed => return null,
+        .nodes => |nodes| nodes orelse return null,
+    };
+    const root = (try ax_tree.createTree(arena, nodes, loaders.get(frame_id) orelse "", frame_id)) orelse return null;
     var frames: std.ArrayList(*ax_tree.AX) = .empty;
     try ax_tree.iframes(arena, root, &frames);
     for (frames.items) |iframe| {
@@ -507,10 +514,6 @@ test "userAgentIds: the nodes under user-agent shadow roots, not an open root's,
     for ([_]i64{ 3, 4, 5 }) |id| try testing.expect(ua.contains(id));
 }
 
-fn parseNodes(arena: Allocator, text: []const u8) ![]const std.json.Value {
-    return (try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{})).array.items;
-}
-
 /// A form's text field and select as Chrome 157's tree has them: the text
 /// field's inner editor (7) and its text (8), the select's pop-up (10).
 const chrome_form =
@@ -527,7 +530,7 @@ test "a verbose snapshot: the inner editor and its text go, the pop-up loses its
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const root = (try ax_tree.createTree(arena, try parseNodes(arena, chrome_form), "L", "F")).?;
+    const root = (try ax_tree.createTree(arena, try ax_tree.readNodes(arena, chrome_form), "L", "F")).?;
     var ua: std.AutoHashMapUnmanaged(i64, void) = .empty;
     for ([_]i64{ 7, 8, 10 }) |id| try ua.put(arena, id, {});
     var replay: Replay = .{};
