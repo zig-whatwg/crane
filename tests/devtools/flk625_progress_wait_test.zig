@@ -73,3 +73,20 @@ test "the progress wait on a page that works and never counts gives up at the wh
     if (!threadReadable()) return error.SkipZigTest;
     try testing.expectError(error.PageTooSlow, waitOn(roundsPage(0), 1, 3_000));
 }
+
+test "the busy-page tests' own progress wait on an idle page gives up as stopped after its 30 s quiet limit, not at its whole limit: an idle Browser's thread reads quiet (GH #631)" {
+    if (!threadReadable()) return error.SkipZigTest;
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    stream_mod.giveUpWhenStopped(host);
+    const tab = try host.createTab(.{});
+    allocator.free(try host.navigate(allocator, tab, idle_page, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
+    // error.PageTooSlow here would be an idle loop whose thread never reads
+    // quiet: every busy-page wait would then end only at the whole limit.
+    // How long it took is the census's record (CRANE_GIVE_UP_LOG), not a
+    // claim.
+    try testing.expectError(error.PageStoppedWorking, stream_mod.untilWork(allocator, host, tab, 1, stream_mod.host_give_up));
+}

@@ -119,10 +119,14 @@ pub fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.
         switch (watch.look(grew)) {
             .working, .quiet => {},
             .stopped => {
+                var line: [160]u8 = undefined;
+                appendNote(std.fmt.bufPrint(&line, "progress-wait note: outcome=stopped waited_ms={d} quiet_ms={d} work={d}\n", .{ watch.waitedMs(), watch.quietMs(), work }) catch "");
                 std.debug.print("the page stopped at {d} of {d} units of work: no more, and the Browser's thread neither runnable nor using CPU, for {d} ms (the give-up)\n", .{ n, work, watch.quietMs() });
                 return error.PageStoppedWorking;
             },
             .limit => {
+                var line: [160]u8 = undefined;
+                appendNote(std.fmt.bufPrint(&line, "progress-wait note: outcome=limit waited_ms={d} longest_quiet_ms={d} work={d}\n", .{ watch.waitedMs(), watch.longestQuietMs(), work }) catch "");
                 std.debug.print("the page was still working, at {d} of {d} units of work, when the wait's limit passed ({d} ms): the host is too slow for this test\n", .{ n, work, watch_give_up.limit_ms });
                 return error.PageTooSlow;
             },
