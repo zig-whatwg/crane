@@ -546,7 +546,9 @@ tables, so they are not a comparison; this measures the whole engine, the same w
 - **A case** (`perf.retain(name, { setup(n), create(n) })`, harness.js): `setup` makes everything
   but the nodes - a slot for each in an array, a host element, the markup to parse - and the
   harness holds it to the end, so both readings hold it; then the page asks for a full collection
-  where the engine lets it (`TestUtils.gc()` twice in Crane's console; `gc()` twice in Chrome,
+  where the engine lets it (`TestUtils.gc()` twice in Crane's console, launched with
+  `--enable-test-utils` where it takes the switch - GitHub #601; a console from before it has
+  TestUtils in every page; `gc()` twice in Chrome,
   launched with `--js-flags=--expose-gc`; Firefox, Safari, Lightpanda and Ladybird let a page ask
   for none),
   idles `settle_ms`, and posts `before`; makes and keeps `count` nodes; collects and idles again,
@@ -1356,7 +1358,7 @@ bytes on each.
   today is the row that reads 1.033 on the next pair.
 - **The collected figure** (`--collected`, `memory.footprint_collected`). After a workload's
   `settled` mark the page asks for a full collection (`TestUtils.gc()` twice, as the retained
-  pages do), stays idle for the settle time again and posts a `collected` mark. The footprint
+  pages do; the console launched with `--enable-test-utils` for it), stays idle for the settle time again and posts a `collected` mark. The footprint
   there is what the workload keeps once its garbage is gone, so the collector's schedule cannot
   choose it. A collected pass's page runs at another pace (each row starts from a collected heap),
   so its steady and peak figures are a pair's, compared only within the pass, and its times are not
