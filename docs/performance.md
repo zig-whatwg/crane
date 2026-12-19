@@ -531,6 +531,23 @@ the documentation page is 625 M: the scanner about 296 M of it (42 instructions 
 structural index that skips the unread values, as simdjson's does, is the next step), the kept
 nodes' serializing and printing most of the rest.
 
+**Writing CDP answers, and a document's image maps** (lane snap2 batch 2, GitHub #618, #624).
+Every CDP answer and event is written by `json_rpc.Compiled`, an encoder made per type at compile
+time - a struct field's `"name":` one literal, punctuation written where it is known, a string copied
+in runs between the bytes JSON escapes - where std.json.Stringify paid its punctuation state machine,
+a writer call per token and a run-time escape of every field name (114, 102 and 58 M of the 309.7 M
+a documentation page's answer cost). Its bytes are Stringify's but for a NaN or an infinity, null as
+Chrome's crdtp writes it (GitHub #629); Debug builds write each answer both ways and compare them.
+Separately, an `<area>`'s image and an `<img>`'s map were found by walking the document per question,
+so a tree whose map came late cost areas times nodes; the document's image maps are now one index at
+its tree version (`dom.image_maps`), made by one walk at the first question. getFullAXTree, warm M
+instructions (5 launches a point; base 2446b945d): the page with 100 areas after 10,000 paragraphs
+5,114.0 to 1,672.0 with the index (the page without areas 1,657.9 on both), then 1,385.6 with the
+encoder; 709.4 to 673.4 on the 40-deep page, 1,582.4 to 1,372.3 on the documentation page, 11,292.8
+to 9,432.3 on the article (whose maps gain too). take_snapshot: 821.9 to 786.0, 2,207.2 to 1,997.2,
+13,171.4 to 11,310.6. Every answer the same bytes on the local pages, base against tip. What is left
+over the tree on the documentation page, 625 M, is std.json's scanner for 268 M of it.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
