@@ -1251,6 +1251,18 @@ pub fn queryIndex(document: *runtime.Instance) ?*query_index.Index {
     return caches.index.current(maps.allocator, runtime.BrowserScope.ofInstance(document), version);
 }
 
+/// `document`'s image maps at its current tree version (dom.image_maps;
+/// GitHub #624), made by one walk on the first question at a version; null
+/// with no live document, no version or no memory (the caller walks
+/// itself). Borrowed until the tree next changes: the caller runs no script
+/// while it reads it.
+pub fn imageMaps(document: *runtime.Instance) ?*image_maps.Index {
+    const version = live_collections.treeVersion(document) orelse return null;
+    const caches = queryCaches(document) orelse return null;
+    const maps = documentMaps(document) orelse return null;
+    return caches.image_maps.current(maps.allocator, version, document);
+}
+
 /// A walk of `document`'s tree for an image-map question (Debug counts:
 /// dom.image_maps).
 pub fn noteImageMapWalk(document: *runtime.Instance) void {

@@ -19,6 +19,7 @@ const Instance = runtime.Instance;
 const Allocator = std.mem.Allocator;
 const NodeBase = @import("node_base.zig").NodeBase;
 const tree_maps = @import("tree_ordered_map.zig");
+const image_maps = @import("image_maps.zig");
 const spaces = " \t\n\r\x0c";
 const unicode_case = @import("infra").unicode_case;
 
@@ -334,15 +335,16 @@ pub fn imageForArea(node: *Instance) ?*Instance {
     var root = base;
     while (root.parent_node) |p| root = p;
     const document_root: ?*Instance = if (instance(root)) |r| (if (r.stateAs(interfaces.Document.State) != null) r else null) else null;
+    // The document's image maps at this tree version (dom.image_maps, GitHub
+    // #624): one walk for every area's question. A shadow tree's or a
+    // detached tree's area, or no memory for the index, walks as before.
+    if (document_root) |d| if (tree_maps.imageMaps(d)) |index| return index.imageOf(wanted);
     if (document_root) |d| tree_maps.noteImageMapWalk(d);
     at = root;
     while (at) |current| : (at = nextInTree(current, root)) {
         const image = instance(current) orelse continue;
         if (!isHtml(image) or !eq(localName(image), "img")) continue;
-        const usemap = attribute(image, "usemap") orelse continue;
-        const hash = std.mem.indexOfScalar(u8, usemap, '#') orelse continue;
-        const name = usemap[hash + 1 ..];
-        if (name.len == 0) continue;
+        const name = image_maps.hashName(attribute(image, "usemap") orelse continue) orelse continue;
         if (document_root) |d| tree_maps.noteImageMapWalk(d);
         var possible: ?*NodeBase = root;
         while (possible) |entry| : (possible = nextInTree(entry, root)) {

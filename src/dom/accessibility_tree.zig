@@ -3118,9 +3118,14 @@ fn isFrame(n: *Instance) bool {
 }
 
 /// The first <map> in `root`'s subtree whose name (or, with none, id) is
-/// `name` (HTML 4.8.14 "rules for parsing a hash-name reference").
+/// `name` (HTML 4.8.14 "rules for parsing a hash-name reference"): for a
+/// document, its image maps at this tree version (dom.image_maps, GitHub
+/// #624) - one walk for every image's question, not one walk each.
 fn findMap(root: *NodeBase, name: []const u8) ?*Instance {
-    if (a11y.instance(root)) |r| if (r.stateAs(interfaces.Document.State) != null) tree_maps.noteImageMapWalk(r);
+    if (a11y.instance(root)) |r| if (r.stateAs(interfaces.Document.State) != null) {
+        if (tree_maps.imageMaps(r)) |index| return index.mapNamed(name);
+        tree_maps.noteImageMapWalk(r);
+    };
     var at = nextInSubtree(root, root);
     while (at) |current| : (at = nextInSubtree(current, root)) {
         const element = a11y.instance(current) orelse continue;

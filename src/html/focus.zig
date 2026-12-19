@@ -770,21 +770,18 @@ fn focusUpdateSteps(old_chain_in: Chain, new_chain_in: Chain, new_focus_target: 
 /// own tree whose name OR id matches the suffix after the first '#'. An id
 /// reference is nonconforming authoring, but still participates in parsing.
 fn imageMapOf(image: *Instance) ?*Instance {
-    var usemap = (interfaces.Element.call_getAttribute(image, runtime.DOMString.initInterned("usemap")) catch null) orelse return null;
-    defer usemap.deinit(image.ctx.allocator);
-    const value = usemap.asSlice();
-    const hash = std.mem.indexOfScalar(u8, value, '#') orelse return null;
-    const name = value[hash + 1 ..];
-    if (name.len == 0) return null;
+    const name = dom.image_maps.hashName(dom.image_maps.attribute(image, "usemap") orelse return null) orelse return null;
     const root = rootOf(image);
-    if (root.stateAs(interfaces.Document.State) != null) dom.tree_ordered_map.noteImageMapWalk(root);
+    if (root.stateAs(interfaces.Document.State) != null) {
+        // The document's image maps at this tree version (GitHub #624).
+        if (dom.tree_ordered_map.imageMaps(root)) |index| return index.mapNamed(name);
+        dom.tree_ordered_map.noteImageMapWalk(root);
+    }
     var current: ?*Instance = root;
     while (current) |node| : (current = form_associated.nextInTree(node, root, false)) {
         if (node.stateAs(interfaces.HTMLMapElement.State) == null) continue;
         for ([_][]const u8{ "name", "id" }) |attribute| {
-            var candidate = (interfaces.Element.call_getAttribute(node, runtime.DOMString.initInterned(attribute)) catch null) orelse continue;
-            defer candidate.deinit(node.ctx.allocator);
-            if (std.mem.eql(u8, candidate.asSlice(), name)) return node;
+            if (std.mem.eql(u8, dom.image_maps.attribute(node, attribute) orelse continue, name)) return node;
         }
     }
     return null;
@@ -795,6 +792,14 @@ fn imageMapOf(image: *Instance) ?*Instance {
 /// associated image's rendering: areas have no box. All three pass WPT's
 /// autofocus-area.html with the AREA as activeElement (5d23b743bb), despite
 /// the spec's shape table naming IMG as DOM anchor. No shape geometry here.
+///
+/// The images whose map holds the area come from the document's image maps
+/// at this tree version (dom.image_maps, GitHub #624: one walk for every
+/// area's question, as Blink's cached images() collection and WebKit's
+/// TreeScope usemap index answer it); an area in a shadow tree or a detached
+/// tree, or with no memory for the index, walks its tree as before. The
+/// index is read with no script run meanwhile: the checks below read style
+/// and inertness only.
 fn isImageMapAreaFocusable(area: *Instance) bool {
     if (!(interfaces.Node.get_isConnected(area) catch false)) return false;
     if (isInert(area) or isActuallyDisabled(area)) return false;
@@ -805,25 +810,41 @@ fn isImageMapAreaFocusable(area: *Instance) bool {
     if (tabindex) |value| if (value < 0) return false;
     if (tabindex == null and !form_associated.hasAttribute(area, "href")) return false;
     const root = rootOf(area);
-    if (root.stateAs(interfaces.Document.State) != null) dom.tree_ordered_map.noteImageMapWalk(root);
+    if (root.stateAs(interfaces.Document.State) != null) {
+        if (dom.tree_ordered_map.imageMaps(root)) |index| {
+            for (index.images) |image| {
+                const map = image.map orelse continue;
+                if (imageShowsArea(area, image.element, map)) return true;
+            }
+            return false;
+        }
+        dom.tree_ordered_map.noteImageMapWalk(root);
+    }
     var current: ?*Instance = root;
     while (current) |image| : (current = form_associated.nextInTree(image, root, false)) {
         if (image.stateAs(interfaces.HTMLImageElement.State) == null) continue;
         const map = imageMapOf(image) orelse continue;
-        // Image-map processing collects all descendant areas, not only
-        // direct children. Association cannot cross a tree/shadow boundary.
-        var ancestor = form_associated.parentOf(area);
-        const contains = while (ancestor) |node| : (ancestor = form_associated.parentOf(node)) {
-            if (node == map) break true;
-        } else false;
-        if (!contains or isHostInert(image)) continue;
-        if (!(dom.style.engine.isBeingRendered(image) catch false)) continue;
-        const style_hold = (dom.style.engine.computedStyle(image, null) catch null) orelse continue;
-        defer style_hold.release();
-        const style = style_hold.style;
-        if (style.keyword(.visibility) == .visible and style.keyword(.interactivity) != .inert) return true;
+        if (imageShowsArea(area, image, map)) return true;
     }
     return false;
+}
+
+/// Whether `image`, whose map is `map`, makes `area` focusable: the map
+/// holds the area, and the image is not inert, is being rendered and is
+/// visible.
+fn imageShowsArea(area: *Instance, image: *Instance, map: *Instance) bool {
+    // Image-map processing collects all descendant areas, not only
+    // direct children. Association cannot cross a tree/shadow boundary.
+    var ancestor = form_associated.parentOf(area);
+    const contains = while (ancestor) |node| : (ancestor = form_associated.parentOf(node)) {
+        if (node == map) break true;
+    } else false;
+    if (!contains or isHostInert(image)) return false;
+    if (!(dom.style.engine.isBeingRendered(image) catch false)) return false;
+    const style_hold = (dom.style.engine.computedStyle(image, null) catch null) orelse return false;
+    defer style_hold.release();
+    const style = style_hold.style;
+    return style.keyword(.visibility) == .visible and style.keyword(.interactivity) != .inert;
 }
 
 /// HTML "get the focusable area" for `focus_target`, an element that is not

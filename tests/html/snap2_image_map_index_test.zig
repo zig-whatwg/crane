@@ -139,3 +139,38 @@ fn removedNotKept() !void {
 test "a removed image or map is neither kept alive nor read: the next question is the new version's" {
     try helpers.onFreshThread(removedNotKept);
 }
+
+fn namespacedAttributes() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try setBody(page, "<img id=ni alt=n><map name=ns><area id=na href='#n' alt=n></map>" ++
+        "<img id=mi usemap='#nm' alt=m><map id=nmap><area id=ma href='#m' alt=m></map>");
+    // A usemap, and a map's name, set in a namespace with no prefix: their
+    // qualified names are "usemap" and "name", but the spec's "has a usemap
+    // attribute" and "has a name attribute" are the null-namespace ones.
+    try page.run(
+        \\document.getElementById('ni').setAttributeNS('urn:x', 'usemap', '#ns');
+        \\document.getElementById('nmap').setAttributeNS('urn:x', 'name', 'nm');
+    );
+    try testing.expectEqualStrings("", try imageOf(page, "na"));
+    try testing.expectEqualStrings("", try imageOf(page, "ma"));
+    // Focus reads the same attributes (it read them by qualified name
+    // before the index, and found both images).
+    try testing.expect(!html.focus.isFocusableArea(try byId(page, "na")));
+    try testing.expect(!html.focus.isFocusableArea(try byId(page, "ma")));
+    // The null-namespace ones name them. (setAttribute would change the
+    // namespaced attributes: DOM's setAttribute finds an attribute by its
+    // qualified name.)
+    try page.run(
+        \\document.getElementById('ni').setAttributeNS(null, 'usemap', '#ns');
+        \\document.getElementById('nmap').setAttributeNS(null, 'name', 'nm');
+    );
+    try testing.expectEqualStrings("ni", try imageOf(page, "na"));
+    try testing.expectEqualStrings("mi", try imageOf(page, "ma"));
+    try testing.expect(html.focus.isFocusableArea(try byId(page, "na")));
+    try testing.expect(html.focus.isFocusableArea(try byId(page, "ma")));
+}
+
+test "a usemap or a map's name set in a namespace names nothing, for the accessibility tree and focus alike" {
+    try helpers.onFreshThread(namespacedAttributes);
+}
