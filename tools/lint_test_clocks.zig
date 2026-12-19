@@ -32,6 +32,16 @@
 //!   name (`const T = std.Io.Timestamp;`);
 //! - `js-clock`: `performance.now()` and `Date.now()` inside a string
 //!   literal - a script a test runs.
+//! - `host-limit` (GH #625): a limit a test passes to a BrowserHost call -
+//!   `evaluate`'s fifth argument, the `.timeout_ms` of the options literal of
+//!   `navigate`, `reload` or `traverseHistoryAndWait`, and the `.timeout_ms`
+//!   of any `NavigateOptions` value - that is not, directly,
+//!   `give_up.hostCall(...)` or `give_up.assertedTimeout(...)`. The product
+//!   applies that limit on the host's clock, so a test's give-up hides there
+//!   from the reads above: a 5 s limit a stalled host reaches without a
+//!   single read in the test. `hostCall` holds a give-up to the floor when
+//!   the test compiles; `assertedTimeout` names a product timeout the test
+//!   asserts, and says what. Its baseline is zero.
 //!
 //! Scanned: every .zig file under tests/, except tests/wpt/ (the WPT tree:
 //! never scanned or baselined, upstream or Crane's) and
@@ -88,12 +98,14 @@ pub fn scopeOf(path: []const u8) Scope {
 pub const Kind = enum {
     host_clock,
     js_clock,
+    host_limit,
 
     /// The kind's name in the baseline and the output.
     pub fn name(kind: Kind) []const u8 {
         return switch (kind) {
             .host_clock => "host-clock",
             .js_clock => "js-clock",
+            .host_limit => "host-limit",
         };
     }
 
@@ -236,7 +248,107 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8, scope: Scope) !std.Arr
         const location = tree.tokenLocation(0, t);
         try found.append(gpa, .{ .line = @intCast(location.line + 1), .column = @intCast(location.column + 1), .kind = .host_clock });
     }
+    try scanHostLimits(gpa, &tree, scope, test_blocks.items, &found);
+    std.mem.sort(Found, found.items, {}, foundLessThan);
     return found;
+}
+
+fn foundLessThan(_: void, a: Found, b: Found) bool {
+    if (a.line != b.line) return a.line < b.line;
+    return a.column < b.column;
+}
+
+// ============================================================================
+// host-limit: a BrowserHost call's limit in test code (GH #625)
+// ============================================================================
+
+/// A BrowserHost call a test gives a limit: its method, its parameter
+/// count, and the parameter that is the limit (`evaluate`'s `timeout_ms`)
+/// or the options whose `.timeout_ms` is (src/browser/BrowserHost.zig).
+const HostCall = struct { name: []const u8, params: usize, at: usize, options: bool };
+
+const host_calls = [_]HostCall{
+    .{ .name = "evaluate", .params = 5, .at = 4, .options = false },
+    .{ .name = "navigate", .params = 4, .at = 3, .options = true },
+    .{ .name = "reload", .params = 3, .at = 2, .options = true },
+    .{ .name = "traverseHistoryAndWait", .params = 3, .at = 2, .options = true },
+};
+
+/// The options type whose `.timeout_ms` is a host call's limit.
+const options_type = "NavigateOptions";
+
+/// The two ways a test states a host call's limit (tests/support/give_up.zig).
+const give_up_call = "give_up.hostCall";
+const asserted_call = "give_up.assertedTimeout";
+
+/// Every host-call limit in `tree` that is neither a `give_up.hostCall(...)`
+/// nor a `give_up.assertedTimeout(..., "<what the test asserts>")` written
+/// as the limit itself. An options value the lint cannot see from the call
+/// (a variable) is held where it is made: a value typed `NavigateOptions`.
+fn scanHostLimits(gpa: std.mem.Allocator, tree: *const Ast, scope: Scope, test_blocks: []const [2]u32, found: *std.ArrayList(Found)) !void {
+    var i: u32 = 1;
+    while (i < tree.nodes.len) : (i += 1) {
+        const node: Ast.Node.Index = @fromBackingInt(@intCast(i));
+        if (scope == .tests_only and !inRanges(test_blocks, tree.firstToken(node))) continue;
+        var call_buf: [1]Ast.Node.Index = undefined;
+        if (tree.fullCall(&call_buf, node)) |call| {
+            if (tree.nodeTag(call.ast.fn_expr) != .field_access) continue;
+            const method = tree.tokenSlice(tree.nodeData(call.ast.fn_expr).node_and_token[1]);
+            for (host_calls) |host_call| {
+                if (!std.mem.eql(u8, method, host_call.name) or call.ast.params.len != host_call.params) continue;
+                const argument = call.ast.params[host_call.at];
+                if (host_call.options) {
+                    // A typed literal is held by its type, below.
+                    try checkOptions(gpa, tree, argument, false, found);
+                } else try checkLimit(gpa, tree, argument, found);
+            }
+            continue;
+        }
+        if (tree.fullVarDecl(node)) |decl| {
+            const type_node = decl.ast.type_node.unwrap() orelse continue;
+            const init_node = decl.ast.init_node.unwrap() orelse continue;
+            if (!std.mem.endsWith(u8, tree.getNodeSource(type_node), options_type)) continue;
+            try checkOptions(gpa, tree, init_node, false, found);
+            continue;
+        }
+        var init_buf: [2]Ast.Node.Index = undefined;
+        if (tree.fullStructInit(&init_buf, node)) |init| {
+            const type_expr = init.ast.type_expr.unwrap() orelse continue;
+            if (!std.mem.endsWith(u8, tree.getNodeSource(type_expr), options_type)) continue;
+            try checkOptions(gpa, tree, node, true, found);
+        }
+    }
+}
+
+/// The `.timeout_ms` of the struct literal `node`, if it is one - an
+/// anonymous one, or (`typed`) one that names its type.
+fn checkOptions(gpa: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index, typed: bool, found: *std.ArrayList(Found)) !void {
+    var init_buf: [2]Ast.Node.Index = undefined;
+    const init = tree.fullStructInit(&init_buf, node) orelse return;
+    if ((init.ast.type_expr.unwrap() != null) != typed) return;
+    for (init.ast.fields) |field| {
+        // `.name = value`: the name is two tokens before the value.
+        const name_token = tree.firstToken(field) - 2;
+        if (!std.mem.eql(u8, tree.tokenSlice(name_token), "timeout_ms")) continue;
+        try checkLimit(gpa, tree, field, found);
+    }
+}
+
+/// Whether `node`, a host call's limit, says what it is: a give-up held to
+/// the floor (`give_up.hostCall(ms)`), or a product timeout the test asserts,
+/// with what it asserts (`give_up.assertedTimeout(ms, "...")`).
+fn checkLimit(gpa: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index, found: *std.ArrayList(Found)) !void {
+    var call_buf: [1]Ast.Node.Index = undefined;
+    if (tree.fullCall(&call_buf, node)) |call| {
+        const callee = tree.getNodeSource(call.ast.fn_expr);
+        if (std.mem.eql(u8, callee, give_up_call) and call.ast.params.len == 1) return;
+        if (std.mem.eql(u8, callee, asserted_call) and call.ast.params.len == 2) {
+            const reason = call.ast.params[1];
+            if (tree.nodeTag(reason) == .string_literal and tree.getNodeSource(reason).len > 2) return;
+        }
+    }
+    const location = tree.tokenLocation(0, tree.firstToken(node));
+    try found.append(gpa, .{ .line = @intCast(location.line + 1), .column = @intCast(location.column + 1), .kind = .host_limit });
 }
 
 // ============================================================================
@@ -433,6 +545,10 @@ const how =
     \\  a claim about order     -> count the events (tasks, records, binding entries), or wait for the event
     \\  a product's deadline    -> a controlled clock (the Browser's virtual clock, an injected one)
     \\  a hang to fail          -> tests/support/give_up.zig (Deadline: 30 s or more)
+    \\  a BrowserHost call's limit (host-limit)
+    \\                          -> give_up.hostCall(ms), 30 s or more: a give-up
+    \\                             give_up.assertedTimeout(ms, "what the test asserts"):
+    \\                             a product timeout the test asserts
     \\  a lower bound the product must honour
     \\                          -> give_up.Elapsed.expectAtLeast, or the read under
     \\                             `// wall-clock: lower bound: <why>`
@@ -468,12 +584,12 @@ pub fn main(init: std.process.Init) !void {
     const out = &stdout_writer.interface;
     defer out.flush() catch {};
 
-    var totals = [_]usize{ 0, 0 };
+    var totals = [_]usize{ 0, 0, 0 };
     for (sites.items) |site| totals[@backingInt(site.kind)] += 1;
 
     if (list) {
         for (sites.items) |site| try out.print("{s}:{d}:{d} {s}\n", .{ site.path, site.line, site.column, site.kind.name() });
-        try out.print("{d} host-clock + {d} js-clock reads left in test code\n", .{ totals[0], totals[1] });
+        try out.print("{d} host-clock + {d} js-clock reads and {d} host-limit left in test code\n", .{ totals[0], totals[1], totals[2] });
         return;
     }
 
@@ -484,7 +600,7 @@ pub fn main(init: std.process.Init) !void {
     var baseline_storage: Counts = .empty;
     const baseline: ?*const Counts = if (text) |t| blk: {
         baseline_storage = parseBaseline(arena, t) catch |err| {
-            try out.print("lint-test-clocks: {s} is malformed ({s}): every line is `path kind count`, kind host-clock or js-clock, count above 0.\n", .{ baseline_path, @errorName(err) });
+            try out.print("lint-test-clocks: {s} is malformed ({s}): every line is `path kind count`, kind host-clock, js-clock or host-limit, count above 0.\n", .{ baseline_path, @errorName(err) });
             try out.flush();
             std.process.exit(1);
         };
@@ -513,11 +629,11 @@ pub fn main(init: std.process.Init) !void {
     }
     if (decision.write or (baseline == null and update)) {
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = baseline_path, .data = try formatBaseline(arena, &current) });
-        try out.print("lint-test-clocks: baseline {s} - {d} host-clock + {d} js-clock reads left in test code.\n", .{ if (baseline == null) "recorded" else "lowered", totals[0], totals[1] });
+        try out.print("lint-test-clocks: baseline {s} - {d} host-clock + {d} js-clock reads and {d} host-limit left in test code.\n", .{ if (baseline == null) "recorded" else "lowered", totals[0], totals[1], totals[2] });
     } else if (decision.lowered > 0) {
         try out.print("lint-test-clocks: {d} key(s) paid down; record it with `zig build lint-test-clocks -- --update`.\n", .{decision.lowered});
     } else {
-        try out.print("lint-test-clocks: {d} host-clock + {d} js-clock reads left in test code, none above the baseline.\n", .{ totals[0], totals[1] });
+        try out.print("lint-test-clocks: {d} host-clock + {d} js-clock reads and {d} host-limit left in test code, none above the baseline.\n", .{ totals[0], totals[1], totals[2] });
     }
 }
 
@@ -651,6 +767,62 @@ test "a runner's or src/'s file counts only its test blocks" {
     });
 }
 
+test "host-limit: evaluate's fifth argument, a navigation's options literal and a NavigateOptions value are flagged at the limit (GH #625)" {
+    try expectScan(
+        \\fn f(host: *BrowserHost) !void {
+        \\    _ = try host.evaluate(a, tab, "1", .{}, 5_000);
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        \\    _ = try host.reload(a, tab, .{ .timeout_ms = give_up.default_ms });
+        \\    _ = try host.traverseHistoryAndWait(tab, -1, .{ .wait = .complete, .timeout_ms = limit });
+        \\    const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = 1_000 };
+        \\    const typed = BrowserHost.NavigateOptions{ .timeout_ms = 20_000 };
+        \\    _ = .{ options, typed };
+        \\}
+        \\
+    , .whole, &.{
+        .{ .line = 2, .column = 45, .kind = .host_limit },
+        .{ .line = 3, .column = 76, .kind = .host_limit },
+        .{ .line = 4, .column = 50, .kind = .host_limit },
+        .{ .line = 5, .column = 86, .kind = .host_limit },
+        .{ .line = 6, .column = 86, .kind = .host_limit },
+        .{ .line = 7, .column = 62, .kind = .host_limit },
+    });
+}
+
+test "host-limit: give_up.hostCall and give_up.assertedTimeout with its reason pass as the argument itself; through a variable, or with no reason, they do not (GH #625)" {
+    try expectScan(
+        \\fn f(host: *BrowserHost) !void {
+        \\    _ = try host.evaluate(a, tab, "1", .{}, give_up.hostCall(give_up.default_ms));
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(30_000) });
+        \\    _ = try host.navigate(a, tab, url, .{ .wait = .none });
+        \\    try expectError(error.Timeout, host.evaluate(a, tab, "new Promise(() => {})", .{ .await_promise = true }, give_up.assertedTimeout(20, "a promise that never settles times out")));
+        \\    const asserted = give_up.assertedTimeout(20, "the call times out");
+        \\    _ = try host.evaluate(a, tab, "1", .{}, asserted);
+        \\    _ = try host.evaluate(a, tab, "1", .{}, give_up.assertedTimeout(20, ""));
+        \\    _ = page.evaluate("1");
+        \\    _ = document.evaluate(a, b, c, d);
+        \\    _ = fixture.navigate(a, host, url, site);
+        \\}
+        \\
+    , .whole, &.{
+        .{ .line = 7, .column = 45, .kind = .host_limit },
+        .{ .line = 8, .column = 45, .kind = .host_limit },
+    });
+}
+
+test "host-limit: in src/ only a test block's host call counts; the product's own calls set product timeouts (GH #625)" {
+    const source =
+        \\fn product(host: *BrowserHost) void {
+        \\    _ = host.evaluate(a, t, s, .{}, 5_000);
+        \\}
+        \\test "t" {
+        \\    _ = host.evaluate(a, t, s, .{}, 5_000);
+        \\}
+        \\
+    ;
+    try expectScan(source, .tests_only, &.{.{ .line = 5, .column = 37, .kind = .host_limit }});
+}
+
 test "a file that does not parse is an error, not a pass" {
     try testing.expectError(error.ParseError, scan(testing.allocator, "fn f( {", .whole));
 }
@@ -682,6 +854,13 @@ test "the baseline round-trips sorted; a bad kind, a zero or a repeated key is m
     defer gpa.free(text);
     try testing.expect(std.mem.endsWith(u8, text, "tests/a.zig js-clock 1\ntests/b.zig host-clock 2\n"));
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig wall 1\n"));
+    var limits = try parseBaseline(gpa, "tests/a.zig host-limit 1\n");
+    defer {
+        var it = limits.keyIterator();
+        while (it.next()) |key| gpa.free(key.*);
+        limits.deinit(gpa);
+    }
+    try testing.expectEqual(@as(u32, 1), limits.get("tests/a.zig host-limit").?);
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig host-clock 0\n"));
     try testing.expectError(error.MalformedBaseline, parseBaseline(gpa, "tests/a.zig host-clock 1\ntests/a.zig host-clock 2\n"));
 }
@@ -724,7 +903,7 @@ test "--update only lowers the baseline: a rise or a new file is refused, a decr
     }
 }
 
-test "scanDir counts per file and kind, and never enters the WPT tree" {
+test "scanDir counts per file and kind - host-limit too - and never enters the WPT tree" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const io = testing.io;
@@ -732,7 +911,7 @@ test "scanDir counts per file and kind, and never enters the WPT tree" {
     try tmp.dir.createDirPath(io, "tests/support");
     try tmp.dir.createDirPath(io, "tests/wpt/crane");
     try tmp.dir.createDirPath(io, "src/xhr");
-    try tmp.dir.writeFile(io, .{ .sub_path = "tests/html/a_test.zig", .data = "test \"a\" {\n    _ = clock.monotonicMillis();\n    run(\"performance.now()\");\n    _ = clock.monotonicNanos();\n}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "tests/html/a_test.zig", .data = "test \"a\" {\n    _ = clock.monotonicMillis();\n    run(\"performance.now()\");\n    _ = clock.monotonicNanos();\n    _ = host.evaluate(a, t, s, .{}, 5_000);\n}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "tests/support/give_up.zig", .data = "fn f() void {\n    _ = clock.monotonicMillis();\n}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "tests/wpt/crane/x.zig", .data = "fn f() void {\n    _ = clock.monotonicMillis();\n}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "src/xhr/t.zig", .data = "fn f() void {\n    _ = clock.monotonicMillis();\n}\ntest \"t\" {\n    _ = clock.monotonicMillis();\n}\n" });
@@ -744,9 +923,10 @@ test "scanDir counts per file and kind, and never enters the WPT tree" {
     try scanDir(arena, io, tmp.dir, &current, &sites);
     try testing.expectEqual(@as(u32, 2), current.get("tests/html/a_test.zig host-clock").?);
     try testing.expectEqual(@as(u32, 1), current.get("tests/html/a_test.zig js-clock").?);
+    try testing.expectEqual(@as(u32, 1), current.get("tests/html/a_test.zig host-limit").?);
     try testing.expectEqual(@as(u32, 1), current.get("src/xhr/t.zig host-clock").?);
-    try testing.expectEqual(@as(usize, 3), current.count());
-    try testing.expectEqual(@as(usize, 4), sites.items.len);
+    try testing.expectEqual(@as(usize, 4), current.count());
+    try testing.expectEqual(@as(usize, 5), sites.items.len);
 }
 
 test {

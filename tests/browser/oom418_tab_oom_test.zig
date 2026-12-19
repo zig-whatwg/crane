@@ -46,19 +46,20 @@ fn firstTab(host: *BrowserHost, allocator: std.mem.Allocator) !Browser.TabId {
 fn bystanderStep(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId, n: usize) !void {
     var buffer: [128]u8 = undefined;
     const url = try std.fmt.bufPrint(&buffer, "data:text/html,<title>b{d}</title><p>bystander", .{n});
-    const committed = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+    const committed = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(committed);
-    const result = try host.evaluate(allocator, tab, "document.title + ':' + [1, 2, 3].map((x) => x * 2).join()", .{}, 5_000);
+    const result = try host.evaluate(allocator, tab, "document.title + ':' + [1, 2, 3].map((x) => x * 2).join()", .{}, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     var expected_buffer: [128]u8 = undefined;
     const expected = try std.fmt.bufPrint(&expected_buffer, "{{\"type\":\"string\",\"value\":\"b{d}:2,4,6\"}}", .{n});
     try testing.expectEqualStrings(expected, result.json);
 }
 
-/// Whether A answers script within a second: false once its Browser has
-/// ended - and while its thread is busy for longer, which is no crash.
+/// Whether A answers script: false once its Browser has ended (the call
+/// fails at once, error.BrowserGone). Its limit is a give-up (GH #625): a
+/// starved host can keep a live Browser from answering within a second.
 fn answers(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId) bool {
-    const result = host.evaluate(allocator, tab, "1 + 1", .{}, 1_000) catch return false;
+    const result = host.evaluate(allocator, tab, "1 + 1", .{}, give_up.hostCall(give_up.default_ms)) catch return false;
     result.deinit(allocator);
     return true;
 }
@@ -85,7 +86,7 @@ fn runawayBeside(comptime page: []const u8) !void {
 
     // The runaway page; its navigation may never complete (the page's own
     // script runs away while it parses).
-    if (a.navigate(alloc_a, tab_a, page, .{ .wait = .none, .timeout_ms = 1_000 })) |url| alloc_a.free(url) else |_| {}
+    if (a.navigate(alloc_a, tab_a, page, .{ .wait = .none })) |url| alloc_a.free(url) else |_| {}
 
     // B steps until A has crashed. The crash is A's host's word for it
     // (crashReason), never an evaluation that timed out: A's thread is busy
@@ -138,7 +139,7 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
         \\globalThis.w = new Worker(URL.createObjectURL(new Blob(["postMessage('up'); const keep = []; for (let i = 0; ; i++) keep.push({ i, s: 'x' + i });"])));
         \\globalThis.up = new Promise((resolve) => { w.onmessage = (e) => resolve(e.data); });
         \\up
-    , .{ .await_promise = true }, 10_000);
+    , .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer started.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"up\"}", started.json);
     // The worker runs away on its own thread; the page answers throughout,
@@ -146,7 +147,7 @@ test "a dedicated worker that exhausts its heap is killed alone: its page and it
     // of them, which a loaded host could fill with one), each under the
     // give-up limit.
     for (0..page_answers) |_| {
-        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, give_up.default_ms);
+        const result = try host.evaluate(allocator, tab, "[1, 2, 3].map((x) => x * 2).join()", .{}, give_up.hostCall(give_up.default_ms));
         defer result.deinit(allocator);
         try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"2,4,6\"}", result.json);
         try testing.expectEqual(@as(?Browser.CrashReason, null), host.crashReason());

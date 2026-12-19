@@ -6,6 +6,7 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -100,7 +101,7 @@ test "gap 6: stopping the server while the page sits in a dialog does not block 
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.answered='none'</script>", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.answered='none'</script>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(loaded);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     const page = try attachPage(allocator, server);
@@ -116,7 +117,7 @@ test "gap 6: stopping the server while the page sits in a dialog does not block 
     // Returns: the dialog is dismissed (Chrome's PageHandler::Disable answers
     // a pending dialog false), then the remote end uninstalls.
     server.stop();
-    const answered = try host.evaluate(allocator, tab, "window.answered", .{}, 10_000);
+    const answered = try host.evaluate(allocator, tab, "window.answered", .{}, give_up.hostCall(give_up.default_ms));
     defer answered.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"false\"}", answered.json);
 }
@@ -128,7 +129,7 @@ test "gap 6: stopping the server while the debugger has the page paused does not
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.after='no'</script>", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.after='no'</script>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(loaded);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     const page = try attachPage(allocator, server);
@@ -144,7 +145,7 @@ test "gap 6: stopping the server while the debugger has the page paused does not
     page.client.close();
     server.stop();
     // Resumed by the detach: the rest of the callback ran.
-    const after = try host.evaluate(allocator, tab, "window.after", .{}, 10_000);
+    const after = try host.evaluate(allocator, tab, "window.after", .{}, give_up.hostCall(give_up.default_ms));
     defer after.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"yes\"}", after.json);
 }
@@ -165,7 +166,7 @@ test "a session attached while the debugger has the page paused is answered insi
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    const loaded = try host.navigate(allocator, tab, "data:text/html,<title>paused</title><script>window.after='no'</script>", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const loaded = try host.navigate(allocator, tab, "data:text/html,<title>paused</title><script>window.after='no'</script>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(loaded);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     const first = try attachPage(allocator, server);
@@ -187,7 +188,7 @@ test "a session attached while the debugger has the page paused is answered insi
     second.client.close();
     first.client.close();
     server.stop();
-    const after = try host.evaluate(allocator, tab, "window.after", .{}, 10_000);
+    const after = try host.evaluate(allocator, tab, "window.after", .{}, give_up.hostCall(give_up.default_ms));
     defer after.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"yes\"}", after.json);
 }

@@ -59,9 +59,9 @@ fn firstTab(host: *BrowserHost, allocator: std.mem.Allocator) !Browser.TabId {
 fn bystanderStep(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId, n: usize) !void {
     var buffer: [128]u8 = undefined;
     const url = try std.fmt.bufPrint(&buffer, "data:text/html,<title>b{d}</title><p>bystander", .{n});
-    const committed = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+    const committed = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(committed);
-    const result = try host.evaluate(allocator, tab, "document.title + ':' + [1, 2, 3].map((x) => x * 2).join()", .{}, 5_000);
+    const result = try host.evaluate(allocator, tab, "document.title + ':' + [1, 2, 3].map((x) => x * 2).join()", .{}, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     var expected_buffer: [128]u8 = undefined;
     const expected = try std.fmt.bufPrint(&expected_buffer, "{{\"type\":\"string\",\"value\":\"b{d}:2,4,6\"}}", .{n});
@@ -84,7 +84,7 @@ fn waitFilled(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.Tab
             try testing.expectEqual(Browser.CrashReason.out_of_memory, reason);
             return .crashed;
         }
-        if (host.evaluate(allocator, tab, "document.title", .{}, 2_000)) |result| {
+        if (host.evaluate(allocator, tab, "document.title", .{}, give_up.hostCall(give_up.default_ms))) |result| {
             defer result.deinit(allocator);
             if (std.mem.indexOf(u8, result.json, "\"filled\"") != null) return .filled;
         } else |_| {}
@@ -125,7 +125,7 @@ test "Browsers that together outgrow the shared JavaScript heap reservation cras
             hosts[i] = host;
             const tab = try firstTab(host, allocator);
             var buffer: [512]u8 = undefined;
-            if (host.navigate(allocator, tab, try fillPage(&buffer), .{ .wait = .none, .timeout_ms = 10_000 })) |url| allocator.free(url) else |_| {}
+            if (host.navigate(allocator, tab, try fillPage(&buffer), .{ .wait = .none })) |url| allocator.free(url) else |_| {}
             outcomes[i] = try waitFilled(host, allocator, tab);
             // The bystander answers after every one of them.
             try bystanderStep(bystander, alloc_b, tab_b, i + 1);
@@ -142,7 +142,7 @@ test "Browsers that together outgrow the shared JavaScript heap reservation cras
             const host = maybe.?;
             const allocator = gpas[i].allocator();
             const tab = try firstTab(host, allocator);
-            const result = try host.evaluate(allocator, tab, "keep.length", .{}, 5_000);
+            const result = try host.evaluate(allocator, tab, "keep.length", .{}, give_up.hostCall(give_up.default_ms));
             defer result.deinit(allocator);
             var expected_buffer: [64]u8 = undefined;
             try testing.expectEqualStrings(try std.fmt.bufPrint(&expected_buffer, "{{\"type\":\"number\",\"value\":{d}}}", .{fill_mb}), result.json);

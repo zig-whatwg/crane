@@ -67,13 +67,13 @@ const Fixture = struct {
     fn open(self: *Fixture, path: []const u8) !void {
         const target = try self.url(path);
         defer testing.allocator.free(target);
-        const now = try self.host.navigate(testing.allocator, self.tab, target, .{ .wait = .complete, .timeout_ms = give_up.default_ms });
+        const now = try self.host.navigate(testing.allocator, self.tab, target, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         testing.allocator.free(now);
     }
 
     /// `source` evaluated in tab `tab`, its promise awaited.
     fn evaluateIn(self: *Fixture, tab: Browser.TabId, source: []const u8) !void {
-        const result = try self.host.evaluate(testing.allocator, tab, source, .{ .await_promise = true }, give_up.default_ms);
+        const result = try self.host.evaluate(testing.allocator, tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         defer result.deinit(testing.allocator);
         if (result.kind != .success) {
             std.debug.print("{s} threw: {s}\n", .{ source, result.json });
@@ -232,7 +232,7 @@ test "a navigation to a fragment of the page prints as same-document" {
     try f.open("/a.html");
     const part = try f.url("/a.html#part");
     defer testing.allocator.free(part);
-    const now = try f.host.navigate(testing.allocator, f.tab, part, .{ .wait = .none, .timeout_ms = give_up.default_ms });
+    const now = try f.host.navigate(testing.allocator, f.tab, part, .{ .wait = .none });
     testing.allocator.free(now);
     testing.allocator.free(try f.waitPrintedf("Navigated to {s} (same-document)\n", .{part}));
 }

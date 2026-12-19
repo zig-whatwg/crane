@@ -19,6 +19,7 @@
 //! took 50 ms - and passed alone twice. A listener that runs 60 ms makes the
 //! frame long every time.
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 
@@ -219,10 +220,10 @@ fn resetFromHostEvaluate() !void {
     const host = try browser_mod.BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    const url = try host.navigate(allocator, tab, "data:text/html,<form id=f></form>", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const url = try host.navigate(allocator, tab, "data:text/html,<form id=f></form>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(url);
     // Let the load's rendering update run: none is expected after it.
-    const settled = try host.evaluate(allocator, tab, "new Promise((resolve) => setTimeout(() => resolve('settled'), 200))", .{ .await_promise = true }, 5_000);
+    const settled = try host.evaluate(allocator, tab, "new Promise((resolve) => setTimeout(() => resolve('settled'), 200))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     settled.deinit(allocator);
     const result = try host.evaluate(allocator, tab,
         \\globalThis.spun = 0;
@@ -233,7 +234,7 @@ fn resetFromHostEvaluate() !void {
         \\});
         \\f.reset();
         \\spun
-    , .{}, 5_000);
+    , .{}, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":1}", result.json);
 }
