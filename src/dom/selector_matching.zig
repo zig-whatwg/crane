@@ -893,7 +893,7 @@ pub const HasCache = struct {
     fn drop(self: *HasCache) void {
         if (self.heap_slots.len != 0) {
             if (self.allocator) |allocator| {
-                allocator.free(self.heap_slots);
+                freeSlots(allocator, self.heap_slots);
                 allocator.free(self.heap_used);
             }
             self.heap_slots = &.{};
@@ -989,8 +989,8 @@ pub const HasCache = struct {
         const allocator = self.allocator orelse return error.OutOfMemory;
         const old = self.table();
         const len = old.slots.len * 4;
-        const slots = try allocator.alloc(Slot, len);
-        errdefer allocator.free(slots);
+        const slots = try allocSlots(allocator, len);
+        errdefer freeSlots(allocator, slots);
         const used = try allocator.alloc(u64, len / 64);
         @memset(used, 0);
         const bigger: Table = .{ .slots = slots, .used = used };
@@ -998,11 +998,26 @@ pub const HasCache = struct {
             if (old.isUsed(i)) bigger.place(slot.keyOf(), @bitCast(slot.value));
         }
         if (self.heap_slots.len != 0) {
-            allocator.free(self.heap_slots);
+            freeSlots(allocator, self.heap_slots);
             allocator.free(self.heap_used);
         }
         self.heap_slots = slots;
         self.heap_used = used;
+    }
+
+    /// A heap table of `len` slots, unwritten: std's `alloc` and `free`
+    /// write 0xaa over every byte in a safe build (Allocator.zig's
+    /// `@memset(..., undefined)`), 32 bytes a slot that the bitmap says no
+    /// read reaches - the all-miss case's tables are 43 KB a query. As
+    /// attribute_values.zig's ClassNames blocks.
+    fn allocSlots(allocator: std.mem.Allocator, len: usize) error{OutOfMemory}![]Slot {
+        const memory = allocator.rawAlloc(len * @sizeOf(Slot), .of(Slot), @returnAddress()) orelse return error.OutOfMemory;
+        const slots: [*]Slot = @ptrCast(@alignCast(memory));
+        return slots[0..len];
+    }
+
+    fn freeSlots(allocator: std.mem.Allocator, slots: []Slot) void {
+        allocator.rawFree(std.mem.sliceAsBytes(slots), .of(Slot), @returnAddress());
     }
 };
 
