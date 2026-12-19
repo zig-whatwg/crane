@@ -155,6 +155,18 @@ pub const BrowserScope = struct {
     /// and before the scope frees them, so no load (acquire) sees a freed
     /// pointer.
     storage_checkpoint: std.atomic.Value(?*anyopaque) = .init(null),
+    /// Whether this Browser's realms expose the testing APIs - the TestUtils
+    /// Standard's TestUtils namespace, which codegen marks `testing_only`
+    /// (src/webidl/codegen/testing_specs.zig) - GitHub #601. The Standard's
+    /// section 3: they "must not be enabled in the default shipping
+    /// configuration ... only ... when a specific non-default preference is
+    /// set". So it is off unless the Browser was launched with it
+    /// (BrowserConfig.enable_test_utils, crane's --enable-test-utils), and a
+    /// Profile's scope carries its Browsers' (Profile.Options), whose shared
+    /// and service workers it hosts. Set once, before the scope's first
+    /// realm (Browser.init, Profile.create), and only read after - on every
+    /// thread of the Browser, each worker's started after the write.
+    test_utils: bool = false,
     /// Whether this scope's heap is a general heap (heap.Config.general_heap):
     /// a Profile's, which only the general allocator uses until it hosts a
     /// worker realm, and which never makes a node (GH #413, lane conc1

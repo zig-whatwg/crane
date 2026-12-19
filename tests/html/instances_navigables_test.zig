@@ -53,7 +53,7 @@ const Pages = struct {
 };
 
 fn startBrowser(allocator: std.mem.Allocator) !*browser_mod.Browser {
-    return browser_mod.Browser.init(allocator, .{ .snapshot_path = "" });
+    return browser_mod.Browser.init(allocator, .{ .snapshot_path = "", .enable_test_utils = true });
 }
 
 fn openPage(browser: *browser_mod.Browser) !void {

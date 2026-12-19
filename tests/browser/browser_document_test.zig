@@ -257,7 +257,7 @@ test "a page on a fresh thread fetches before any AbortSignal exists, navigates 
 // every allocation and every free (2,400 elements ran past 18 minutes).
 test "an unknown element the collector takes frees its node state" {
     const allocator = std.testing.allocator;
-    const browser = try Browser.init(allocator, .{});
+    const browser = try Browser.init(allocator, .{ .enable_test_utils = true });
     defer browser.deinit();
     const ctx = browser.current_context orelse return error.NoContext;
     // An HTML document: createElement makes HTML elements only there.

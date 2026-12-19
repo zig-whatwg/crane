@@ -131,9 +131,16 @@ pub const WptBrowser = struct {
         // that is compiled in will decide if these features are built within
         // the platform or dynamically link out to existing capabilities on
         // the platform").
+        // And the TestUtils switch (GitHub #601): WPT's tests call
+        // TestUtils.gc() (common/gc.js, Crane's own tests), which the
+        // TestUtils Standard keeps out of a shipping configuration - the
+        // console's --enable-test-utils, as Gecko's WPT profile sets
+        // dom.testing.testutils.enabled and Chromium's WPT runs pass
+        // --js-flags=--expose-gc to the shipped Chrome.
         const browser_instance = try Browser.init(allocator, .{
             .ca_bundle_path = ca,
             .poison_freed_state = poison_freed_state,
+            .enable_test_utils = true,
         });
         errdefer browser_instance.deinit();
         // The production configuration only: the Browser's general memory is

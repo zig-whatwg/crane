@@ -93,7 +93,7 @@ const Page = struct {
     browser: *browser_mod.Browser,
 
     fn open(allocator: std.mem.Allocator) !Page {
-        const browser = try browser_mod.Browser.init(allocator, .{ .snapshot_path = "", .general_memory = .host });
+        const browser = try browser_mod.Browser.init(allocator, .{ .snapshot_path = "", .general_memory = .host, .enable_test_utils = true });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.NoPage;

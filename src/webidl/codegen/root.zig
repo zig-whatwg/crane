@@ -32,6 +32,8 @@ pub const member_removals = @import("member_removals.zig");
 pub const include_removals = @import("include_removals.zig");
 pub const alias_removals = @import("alias_removals.zig");
 pub const interface_object_removals = @import("interface_object_removals.zig");
+/// GitHub #601: which IDL files define testing APIs (the TestUtils Standard).
+pub const testing_specs = @import("testing_specs.zig");
 pub const adapter = @import("adapter.zig");
 pub const overload = @import("overload.zig");
 pub const special_operations = @import("special_operations.zig");

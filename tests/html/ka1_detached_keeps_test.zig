@@ -40,7 +40,7 @@ const helpers = @import("edges_node_holders_helpers.zig");
 const loop_settle = @import("loop_settle.zig");
 
 fn openPage() !*browser_mod.Browser {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     errdefer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
@@ -488,6 +488,7 @@ const BfFixture = struct {
             .snapshot_path = "",
             .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
             .platform = .{ .virtual_clock = true },
+            .enable_test_utils = true,
         });
         errdefer self.browser.deinit();
         try self.browser.navigateWithOptions(bf_host_url, .window, .{ .skip_load = true });

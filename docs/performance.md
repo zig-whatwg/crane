@@ -285,6 +285,7 @@ has to end right before the samples.)
 | `style.geometry-read-has-subject-3000` | a class `body:has(.flag)` reads toggled on a card's span while another `.flag` keeps the match, then `clientHeight`, over 3,000 elements: a subject :has() anchor is invalidated alone (lane stylerecalc1 batch 6) | |
 | `style.geometry-read-background-toggle-3000` | a class that sets only `background-color` toggled on the body, then `clientHeight`, over 3,000 elements: a change of non-inherited values alone leaves the descendants cached (lane stylerecalc1 batch 7, the serial chain) | |
 | `style.geometry-read-defined-3000` | a custom element appended and then defined (its upgrade makes it `:defined`, which `:not(:defined)` reads), then `clientHeight`, over 3,000 elements: a dynamic state change reaches its readers, not the document (lane stylerecalc1 batch 7, cause C) | |
+| `style.geometry-read-has-ancestor-toggle-3000` | `.flag` toggled on a byline span under `.section:has(.flag) .title`, then `clientHeight`, over 3,000 elements: the restyle of `-ancestor-toggle-3000`, with every title's match asking the section's `:has(.flag)` - one walk of its argument per style update, not one per title (lane has1, 2026-12-18, GitHub #622; last on the page) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.custom-shared-3000` | a custom property on the root changed, then `clientHeight`, over 3,000 elements that each run the cascade (a style attribute of their own) under a `*` rule of 50 custom properties, 20 through `var()`: the custom-property store cache's hit row (lane cprop1, 2026-12-13, GitHub #426) | |
 | `style.custom-unique-3000` | the same change over 1,500 parents that each declare a custom property of their own, each with a child whose custom properties read it: every child's lookup misses and enters, past the cache's 512-entry cap - its all-miss row | |
@@ -531,6 +532,23 @@ the documentation page is 625 M: the scanner about 296 M of it (42 instructions 
 structural index that skips the unread values, as simdjson's does, is the next step), the kept
 nodes' serializing and printing most of the rest.
 
+**Writing CDP answers, and a document's image maps** (lane snap2 batch 2, GitHub #618, #624).
+Every CDP answer and event is written by `json_rpc.Compiled`, an encoder made per type at compile
+time - a struct field's `"name":` one literal, punctuation written where it is known, a string copied
+in runs between the bytes JSON escapes - where std.json.Stringify paid its punctuation state machine,
+a writer call per token and a run-time escape of every field name (114, 102 and 58 M of the 309.7 M
+a documentation page's answer cost). Its bytes are Stringify's but for a NaN or an infinity, null as
+Chrome's crdtp writes it (GitHub #629); Debug builds write each answer both ways and compare them.
+Separately, an `<area>`'s image and an `<img>`'s map were found by walking the document per question,
+so a tree whose map came late cost areas times nodes; the document's image maps are now one index at
+its tree version (`dom.image_maps`), made by one walk at the first question. getFullAXTree, warm M
+instructions (5 launches a point; base 2446b945d): the page with 100 areas after 10,000 paragraphs
+5,114.0 to 1,672.0 with the index (the page without areas 1,657.9 on both), then 1,385.6 with the
+encoder; 709.4 to 673.4 on the 40-deep page, 1,582.4 to 1,372.3 on the documentation page, 11,292.8
+to 9,432.3 on the article (whose maps gain too). take_snapshot: 821.9 to 786.0, 2,207.2 to 1,997.2,
+13,171.4 to 11,310.6. Every answer the same bytes on the local pages, base against tip. What is left
+over the tree on the documentation page, 625 M, is std.json's scanner for 268 M of it.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
@@ -546,7 +564,9 @@ tables, so they are not a comparison; this measures the whole engine, the same w
 - **A case** (`perf.retain(name, { setup(n), create(n) })`, harness.js): `setup` makes everything
   but the nodes - a slot for each in an array, a host element, the markup to parse - and the
   harness holds it to the end, so both readings hold it; then the page asks for a full collection
-  where the engine lets it (`TestUtils.gc()` twice in Crane's console; `gc()` twice in Chrome,
+  where the engine lets it (`TestUtils.gc()` twice in Crane's console, launched with
+  `--enable-test-utils` where it takes the switch - GitHub #601; a console from before it has
+  TestUtils in every page; `gc()` twice in Chrome,
   launched with `--js-flags=--expose-gc`; Firefox, Safari, Lightpanda and Ladybird let a page ask
   for none),
   idles `settle_ms`, and posts `before`; makes and keeps `count` nodes; collects and idles again,
@@ -1356,7 +1376,7 @@ bytes on each.
   today is the row that reads 1.033 on the next pair.
 - **The collected figure** (`--collected`, `memory.footprint_collected`). After a workload's
   `settled` mark the page asks for a full collection (`TestUtils.gc()` twice, as the retained
-  pages do), stays idle for the settle time again and posts a `collected` mark. The footprint
+  pages do; the console launched with `--enable-test-utils` for it), stays idle for the settle time again and posts a `collected` mark. The footprint
   there is what the workload keeps once its garbage is gone, so the collector's schedule cannot
   choose it. A collected pass's page runs at another pace (each row starts from a collected heap),
   so its steady and peak figures are a pair's, compared only within the pass, and its times are not

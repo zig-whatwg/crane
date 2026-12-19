@@ -29,7 +29,7 @@ const Page = struct {
     browser: *browser_mod.Browser,
 
     fn open(html: []const u8) !Page {
-        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
         errdefer browser.deinit();
         const base_url = "http://127.0.0.1:65533/start";
         try browser.navigateWithOptions(base_url, .window, .{ .skip_load = true });

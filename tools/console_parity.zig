@@ -5,8 +5,8 @@
 //! each file's passing subtests with a WPT runner journal of the same files.
 //! What the WPT runner says passes should pass in the crane too; every
 //! difference is a bug or a known difference of the two hosts' setup (the
-//! runner's testing platform: its media and image backends, TestUtils,
-//! testdriver's vendor actions).
+//! runner's testing platform: its media and image backends, testdriver's
+//! vendor actions).
 //!
 //!     zig build crane console-parity -j2
 //!     ./zig-out/bin/console_parity --crane=zig-out/bin/crane --list=<sources.txt> \
@@ -23,7 +23,8 @@
 //! waits for testharness's completion and logs the results as JSON
 //! (`collector`), and Browser.close. The crane is given WPT's CA bundle
 //! (`--ca-bundle`), as the runner trusts it, so https tests verify as they do
-//! there.
+//! there, and the TestUtils switch (`--enable-test-utils`, GitHub #601), as
+//! the runner's Browser has it (`craneFlags`).
 //!
 //! Writes `<out>/parity.tsv` (a row per source: both sides' status and
 //! counts), `<out>/summary.txt` (totals, and every source whose passing
@@ -291,7 +292,25 @@ fn signalGroup(pid: i32, sig: std.posix.SIG) void {
 /// How long a crane has to exit after its conversation ended.
 const close_grace_ms: u64 = 10_000;
 
-/// One run: a fresh crane (`crane_cdp.argv`, WPT's CA bundle) on `run.url`,
+/// The crane's own flags: what the WPT runner gives its Browser, through the
+/// options crane takes for it - WPT's certificate authority (`--ca-bundle`)
+/// and the TestUtils switch (GitHub #601: the runner's Browser has
+/// BrowserConfig.enable_test_utils, which crane's --enable-test-utils sets).
+fn craneFlags(arena: std.mem.Allocator, wpt_root: []const u8) ![]const []const u8 {
+    const ca_bundle = try std.fmt.allocPrint(arena, "--ca-bundle={s}/tools/certs/cacert.pem", .{wpt_root});
+    return arena.dupe([]const u8, &.{ ca_bundle, "--enable-test-utils" });
+}
+
+test "the crane is launched as the runner launches its Browser: WPT's CA bundle and the TestUtils switch" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const flags = try craneFlags(arena.allocator(), "/w/tests/wpt");
+    try std.testing.expectEqual(@as(usize, 2), flags.len);
+    try std.testing.expectEqualStrings("--ca-bundle=/w/tests/wpt/tools/certs/cacert.pem", flags[0]);
+    try std.testing.expectEqualStrings("--enable-test-utils", flags[1]);
+}
+
+/// One run: a fresh crane (`crane_cdp.argv`, `craneFlags`) on `run.url`,
 /// its stdout and stderr to `log_path` (deleted after), the collector
 /// evaluated over CDP, the counts from the page's output.
 fn runCrane(allocator: std.mem.Allocator, io: std.Io, options: *const Options, run: *Run, log_path: []const u8) void {
@@ -299,8 +318,7 @@ fn runCrane(allocator: std.mem.Allocator, io: std.Io, options: *const Options, r
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     run.counts = .{ .status = -3 };
-    const ca_bundle = std.fmt.allocPrint(arena, "--ca-bundle={s}/tools/certs/cacert.pem", .{options.wpt_root}) catch return;
-    const argv = crane_cdp.argv(arena, options.crane, &.{ca_bundle}) catch return;
+    const argv = crane_cdp.argv(arena, options.crane, craneFlags(arena, options.wpt_root) catch return) catch return;
     const cwd = std.Io.Dir.cwd();
     const log_file = cwd.createFile(io, log_path, .{}) catch return;
     defer cwd.deleteFile(io, log_path) catch {};
@@ -447,12 +465,12 @@ fn readJournal(arena: std.mem.Allocator, io: std.Io, path: []const u8) !std.Stri
 /// What a source uses that the runner's host supplies and the console's does
 /// not: testdriver's actions (wptrunner's testdriver-extra.js, which the
 /// runner answers as a WebDriver client of Crane's remote end:
-/// tests/wpt_runner/testdriver_client.zig), TestUtils (the runner's
-/// namespace), the testing platform's media and image backends.
+/// tests/wpt_runner/testdriver_client.zig) and the testing platform's media
+/// and image backends. (TestUtils was one until GitHub #601: the crane is
+/// now given the runner's switch, `craneFlags`.)
 fn hintsOf(source: []const u8, out: *std.Io.Writer) !void {
     const hints = [_]struct { needle: []const u8, name: []const u8 }{
         .{ .needle = "testdriver", .name = "testdriver" },
-        .{ .needle = "TestUtils", .name = "TestUtils" },
         .{ .needle = "<video", .name = "media" },
         .{ .needle = "<audio", .name = "media" },
         .{ .needle = "HTMLMediaElement", .name = "media" },
