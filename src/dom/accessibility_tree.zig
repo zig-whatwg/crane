@@ -46,6 +46,7 @@ const slots = @import("slot_helpers.zig");
 const style = @import("style/engine.zig");
 const focused_area = @import("focused_area.zig");
 const tree_maps = @import("tree_ordered_map.zig");
+const image_maps = @import("image_maps.zig");
 const NodeBase = @import("node_base.zig").NodeBase;
 const Instance = runtime.Instance;
 const Allocator = std.mem.Allocator;
@@ -303,9 +304,13 @@ pub const Tree = struct {
     /// (AXImageMapLink::NativeRoleIgnoringAria; html-aam/area-role.html:
     /// Chrome 157, Firefox 160 and Safari 27.2 all answer link).
     fn addImageMapChildren(self: *Tree, owner: Index, img: *Instance) !void {
-        const usemap = std.mem.trim(u8, attribute(img, "usemap") orelse return, spaces);
-        if (usemap.len < 2 or usemap[0] != '#') return;
-        const name = usemap[1..];
+        // HTML 2.3.9's hash-name rule (dom.image_maps.hashName, the one
+        // parser): what follows the first "#", untrimmed - as Blink's
+        // TreeScope::GetImageMap, WebKit's TreeScope::getImageMap and Gecko's
+        // nsImageLoadingContent::FindImageMap read it. This walk trimmed the
+        // value and wanted "#" first: usemap="page.html#m" and "# " got no
+        // areas, and "#m " got map m's.
+        const name = image_maps.hashName(attribute(img, "usemap") orelse return) orelse return;
         const map = findMap(bridge.getNodeBase(self.document).?, name) orelse return;
         var at = nextInSubtree(bridge.getNodeBase(map).?, bridge.getNodeBase(map).?);
         while (at) |current| : (at = nextInSubtree(current, bridge.getNodeBase(map).?)) {
