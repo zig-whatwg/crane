@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const give_up = @import("give_up");
+const BrowserHost = @import("browser").BrowserHost;
 const cdp = @import("cdp_client.zig");
 const site_mod = @import("busynav1_site.zig");
 
@@ -16,6 +17,49 @@ const site_mod = @import("busynav1_site.zig");
 /// give-up, far past any host's stall, never a claim about how long anything
 /// takes.
 pub const guard_ms: u64 = 30_000;
+
+/// The busynav1 tests' host calls give up on a Browser that STOPPED, not on
+/// one a starved host makes slow (GH #616): a call waits while the
+/// Browser's thread is runnable or uses CPU, fails once it has done neither
+/// for `guard_ms`, and fails at give_up.host_call_limit_ms in all. A busy
+/// page's one rendering update can take most of a minute of wall time at
+/// background QoS (lane flk613's census), so the call's own `timeout_ms`,
+/// real time, is not this file's give-up. A fixture takes it in its options
+/// (f3_worker_fixture.zig `Options.give_up`), so its own navigation waits
+/// that way too.
+pub const host_give_up: BrowserHost.TestGiveUp = .{ .read = readThread, .quiet_ms = guard_ms, .limit_ms = give_up.host_call_limit_ms, .note = noteToFile };
+
+/// `host_give_up`, on a host a test made itself.
+pub fn giveUpWhenStopped(host: *BrowserHost) void {
+    host.test_give_up = host_give_up;
+}
+
+/// A starvation census's record (GH #616): with CRANE_GIVE_UP_LOG naming a
+/// file, each host call that gave up, or that was answered after more than
+/// the quiet limit, appends a line there - its outcome, how long it waited,
+/// the longest stretch the Browser's thread was neither runnable nor using
+/// CPU, and its last reading - which a passing run's own output (the
+/// launcher keeps only a failure's) would not keep. Unset, nothing.
+fn noteToFile(note: BrowserHost.TestGiveUpNote) void {
+    const path = std.c.getenv("CRANE_GIVE_UP_LOG") orelse return;
+    var line: [256]u8 = undefined;
+    const text = std.fmt.bufPrint(&line, "give-up note: outcome={s} waited_ms={d} longest_quiet_ms={d} runnable={?} cpu={?d}\n", .{
+        @tagName(note.outcome),
+        note.waited_ms,
+        note.longest_quiet_ms,
+        if (note.state) |s| s.runnable else null,
+        if (note.state) |s| s.cpu else null,
+    }) catch return;
+    const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, @as(c_uint, 0o644));
+    if (fd < 0) return;
+    defer _ = std.c.close(fd);
+    _ = std.c.write(fd, text.ptr, text.len);
+}
+
+fn readThread(tid: u64) ?BrowserHost.TestThreadState {
+    const state = give_up.threadState(tid) orelse return null;
+    return .{ .cpu = state.cpu, .runnable = state.runnable };
+}
 
 pub fn sleepMs(ms: u64) void {
     std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};

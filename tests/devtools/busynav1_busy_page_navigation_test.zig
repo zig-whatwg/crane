@@ -36,7 +36,9 @@
 //! test starts the navigation as it reads chain 0's log - the first task of
 //! a round of the page's queue - so a step that waits for the queue waits
 //! for the round's other tasks. Wall time only bounds how long a test waits
-//! at all before it calls a navigation a hang (`guard_ms`): a host that runs
+//! at all before it calls a navigation a hang (`guard_ms`; each host call's
+//! give-up watches the Browser's thread, busynav1_stream.zig
+//! `giveUpWhenStopped`, GH #616): a host that runs
 //! the test slowly stretches every task's wall time but not their order.
 //! The wall-clock bound these tests had (4 s) failed on a host at load 25
 //! on 18 cores while the Browser's order was intact (GH #453: 848 traced
@@ -163,6 +165,7 @@ fn navigateAwayFrom(path: []const u8, work: u32) !void {
     defer site.stop();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
+    stream_mod.giveUpWhenStopped(host);
     const tab = try host.createTab(.{});
 
     var url_buffer: [128]u8 = undefined;
@@ -207,7 +210,7 @@ test "busy page 3: the address bar navigates away from a page whose every task r
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
     var stream: Stream = undefined;
     try openHeavy(allocator, site, &stream, &fx);
@@ -246,7 +249,7 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
 
     var url_buffer: [128]u8 = undefined;
@@ -281,7 +284,7 @@ test "busy page 5: CDP Page.navigate away from a page whose every task runs 500 
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
     var stream: Stream = undefined;
     try openHeavy(allocator, site, &stream, &fx);
@@ -309,6 +312,7 @@ test "busy page 6: MCP navigate_page away from a page whose every task runs 500 
     defer site.stop();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
+    stream_mod.giveUpWhenStopped(host);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();
     const mcp_server = try devtools.mcp.server.McpServer.createWith(allocator, server, .{});
@@ -352,7 +356,7 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
     try observe(fx.client.?, fx.page_session);
 

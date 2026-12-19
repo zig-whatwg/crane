@@ -352,7 +352,9 @@ test "a process that exits while a release runs, and never ends the process, exi
     // only makes Browsers does not - a test executable under the launcher,
     // an embedder through the C API (src/lib_exports.zig) - and may exit
     // while the release's detached thread is inside the allocator. This
-    // test's process is such a host: it returns with the release running.
+    // test's process is such a host: it returns once the release has
+    // started, and its calls - a count of work, not a time - most often
+    // outlast the process (a loaded host may run them to their end first).
     // The launcher runs it in a process of its own (the suite's batch is 1),
     // so its verdict is that process's exit: no hang, no crash, and under
     // the thread sanitizer no thread reported as leaked (the thread is
@@ -369,6 +371,14 @@ test "a process that exits while a release runs, and never ends the process, exi
         free.check("the process's release record") catch return error.RecordNeverFree;
         platform.sleepThread(100 * std.time.ns_per_us);
     };
+    // The record says a release runs - asked while this test still holds it,
+    // before the thread exists. From the thread's start the record is the
+    // thread's, which ends by putting it back; a loaded host may run the
+    // thread to its end before this one reads anything (GH #615: asked after
+    // the detach, the check failed when it did).
+    const releasing = memory_release.processGate().isReleasing();
+    if (!releasing) hold.not_before_ns.store(found, .release);
+    try testing.expect(releasing);
     const release = std.heap.c_allocator.create(OutlivingRelease) catch {
         hold.not_before_ns.store(found, .release);
         return error.OutOfMemory;
@@ -379,8 +389,9 @@ test "a process that exits while a release runs, and never ends the process, exi
         std.heap.c_allocator.destroy(release);
         return err;
     };
+    // Nothing here waits for the thread's calls, and nothing reads the record
+    // again.
     platform.detachThread(thread);
-    try testing.expect(memory_release.processGate().isReleasing());
 }
 
 fn residentMemoryFallsWhenThePageGoesIdle() !void {

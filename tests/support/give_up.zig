@@ -20,6 +20,7 @@
 //! test code, and its baseline only goes down.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// The shortest give-up limit: far past a host stall (the slowest seen on
 /// the pool, a test 36 times slower beside paging builds, took seconds).
@@ -91,3 +92,106 @@ pub const Elapsed = struct {
         return error.TestUnexpectedResult;
     }
 };
+
+/// The longest a test's host call waits in all once its give-up watches the
+/// Browser's thread (BrowserHost.test_give_up, GH #616): a Browser that keeps
+/// working without answering - a livelock, a script that never returns, a
+/// host too slow for the test - fails by name here, before the launcher's
+/// per-test timeout (300 s) ends the test unnamed. Lane flk605's ruled limit
+/// on a busy page's wait, for the same reason.
+pub const host_call_limit_ms: u64 = 180_000;
+
+/// What a thread of this process is doing, read from outside it by its id
+/// (std.Thread.getCurrentId on it): its CPU time so far, in the OS's own
+/// units (only its change is read), and whether it is running or ready to
+/// run - not waiting. A host call's give-up asks it of the Browser's thread
+/// (GH #616): a starved thread is runnable and slow, a stopped one waits and
+/// uses nothing.
+pub const ThreadState = struct {
+    cpu: u64,
+    runnable: bool,
+};
+
+/// `ThreadState` of thread `tid`, or null where it cannot be read (another
+/// OS, a thread that ended). Linux: /proc/self/task/<tid>/stat - its state
+/// (R) and utime + stime (proc(5)). macOS: proc_pidinfo
+/// PROC_PIDTHREADID64INFO, which takes the 64-bit thread id
+/// pthread_threadid_np gives: pth_run_state (TH_STATE_RUNNING) and
+/// pth_user_time + pth_system_time (<sys/proc_info.h>; perf_bench reads the
+/// process's own the same way, tools/perf_bench/proc_linux.zig, proc_darwin.zig).
+pub fn threadState(tid: u64) ?ThreadState {
+    return switch (builtin.os.tag) {
+        .linux => linuxThreadState(tid),
+        .macos => darwinThreadState(tid),
+        else => null,
+    };
+}
+
+fn linuxThreadState(tid: u64) ?ThreadState {
+    const linux = std.os.linux;
+    var path_buf: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "/proc/self/task/{d}/stat", .{tid}, 0) catch return null;
+    const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    const fd: linux.fd_t = @intCast(rc);
+    defer _ = linux.close(fd);
+    var buf: [1024]u8 = undefined;
+    var n: usize = 0;
+    while (n < buf.len) {
+        const got = linux.read(fd, buf[n..].ptr, buf.len - n);
+        switch (linux.errno(got)) {
+            .SUCCESS => {},
+            .INTR => continue,
+            else => return null,
+        }
+        if (got == 0) break;
+        n += got;
+    }
+    return parseLinuxStat(buf[0..n]);
+}
+
+/// One /proc/<pid>/task/<tid>/stat line: the name (field 2) is in
+/// parentheses and may hold spaces and parentheses itself, so the fields are
+/// counted from the LAST `)` (proc(5)).
+pub fn parseLinuxStat(text: []const u8) ?ThreadState {
+    const close = std.mem.lastIndexOfScalar(u8, text, ')') orelse return null;
+    var it = std.mem.tokenizeAny(u8, text[close + 1 ..], " \n");
+    // Field 3, the state, then on: utime and stime are fields 14 and 15.
+    var fields: [13][]const u8 = undefined;
+    for (&fields) |*field| field.* = it.next() orelse return null;
+    if (fields[0].len != 1) return null;
+    const utime = std.fmt.parseInt(u64, fields[11], 10) catch return null;
+    const stime = std.fmt.parseInt(u64, fields[12], 10) catch return null;
+    return .{ .cpu = utime + stime, .runnable = fields[0][0] == 'R' };
+}
+
+/// <sys/proc_info.h> struct proc_threadinfo.
+const ProcThreadInfo = extern struct {
+    pth_user_time: u64,
+    pth_system_time: u64,
+    pth_cpu_usage: i32,
+    pth_policy: i32,
+    pth_run_state: i32,
+    pth_flags: i32,
+    pth_sleep_time: i32,
+    pth_curpri: i32,
+    pth_priority: i32,
+    pth_maxpriority: i32,
+    pth_name: [64]u8,
+};
+const PROC_PIDTHREADID64INFO: c_int = 15;
+/// <mach/thread_info.h>: "thread is running normally" - on a core or ready
+/// for one.
+const TH_STATE_RUNNING: i32 = 1;
+
+const darwin = if (builtin.os.tag == .macos) struct {
+    extern "c" fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: ?*anyopaque, buffersize: c_int) c_int;
+} else struct {};
+
+fn darwinThreadState(tid: u64) ?ThreadState {
+    if (comptime builtin.os.tag != .macos) return null;
+    var info: ProcThreadInfo = undefined;
+    const size: c_int = @sizeOf(ProcThreadInfo);
+    if (darwin.proc_pidinfo(std.c.getpid(), PROC_PIDTHREADID64INFO, tid, &info, size) != size) return null;
+    return .{ .cpu = info.pth_user_time +% info.pth_system_time, .runnable = info.pth_run_state == TH_STATE_RUNNING };
+}

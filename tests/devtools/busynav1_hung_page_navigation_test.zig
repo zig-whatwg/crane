@@ -14,8 +14,11 @@
 //! script for good. The pages are busynav1_site.zig's.
 //!
 //! What the tests assert, never in time (GH #453, [rulings flk453-2,
-//! tests-1]): the command ends before the give-up (`guard_ms`; before the
-//! fix it never did), the tab shows the page it should, and - read in the
+//! tests-1]): the command ends before the give-up (before the fix it never
+//! did) - the host's calls give up on a Browser that stopped, and one whose
+//! thread runs a script that never returns is working, so it is the whole
+//! limit that names a stop that never comes (busynav1_stream.zig
+//! `giveUpWhenStopped`, GH #616) - the tab shows the page it should, and - read in the
 //! order the Browser's thread made it, one DevTools session's stream
 //! (busynav1_stream.zig) - the stopped script's task is the old page's last
 //! before the commit: once the test has seen it start, no task of the old
@@ -108,7 +111,7 @@ fn browserCommandEnds(kind: @FieldType(Command, "kind"), hang_path: []const u8, 
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     var closed = false;
     defer if (!closed) fx.close();
     try stream_mod.observe(fx.client.?, fx.page_session);
@@ -168,7 +171,7 @@ test "hung page 4: the address bar of one tab never stops another tab's script t
     const allocator = gpa.allocator();
     const site = try Site.start(allocator);
     defer site.stop();
-    var fx = try fixture.Fixture.open(allocator, .{});
+    var fx = try fixture.Fixture.open(allocator, .{ .give_up = stream_mod.host_give_up });
     defer fx.close();
     try stream_mod.observe(fx.client.?, fx.page_session);
     const host = fx.host;
