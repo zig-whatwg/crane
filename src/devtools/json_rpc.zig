@@ -10,6 +10,7 @@
 //! session id last; error codes are JSON-RPC 2.0's.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const json = std.json;
 
@@ -104,6 +105,28 @@ pub fn encodeResult(allocator: Allocator, id: i64, result: anytype, session_id: 
     writeSessionTail(w, session_id) catch return error.OutOfMemory;
     return out.toOwnedSlice();
 }
+
+/// A JSON writer for CDP answers (GitHub #618). Debug builds count the
+/// values it hands to std.json.Stringify (`handoffs`). For now it hands
+/// every value to it.
+pub const Compiled = struct {
+    allocator: Allocator,
+    out: std.ArrayList(u8) = .empty,
+    handoffs: if (builtin.mode == .debug) usize else void = if (builtin.mode == .debug) 0 else {},
+
+    /// `value` as Stringify.write writes it.
+    pub fn write(self: *Compiled, value: anytype) Allocator.Error!void {
+        return self.delegate(value);
+    }
+
+    /// `value` written by std.json.Stringify itself.
+    fn delegate(self: *Compiled, value: anytype) Allocator.Error!void {
+        if (builtin.mode == .debug) self.handoffs += 1;
+        var w: std.Io.Writer.Allocating = .fromArrayList(self.allocator, &self.out);
+        defer self.out = w.toArrayList();
+        json.Stringify.value(value, stringify_options, &w.writer) catch return error.OutOfMemory;
+    }
+};
 
 /// `{"id":<id>,"result":<json text>,...}` for a result already serialized.
 pub fn encodeRawResult(allocator: Allocator, id: i64, result_json: []const u8, session_id: []const u8) Allocator.Error![]u8 {
@@ -246,4 +269,39 @@ test "encode: result, error and an event, sessionId last" {
     const v8 = try appendSessionId(a, "{\"id\":4,\"result\":{}}", "S");
     defer a.free(v8);
     try std.testing.expectEqualStrings("{\"id\":4,\"result\":{},\"sessionId\":\"S\"}", v8);
+}
+
+test "a getFullAXTree answer is written with no value handed to std.json.Stringify, byte for byte as Stringify writes it" {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    const A = @import("protocol/root.zig").Accessibility;
+    const allocator = std.testing.allocator;
+    // Every field of the answer's types, each AXValue kind of value.
+    const related = [_]A.AXRelatedNode{ .{ .backendDOMNodeId = 9, .idref = "x", .text = "t\"q" }, .{ .backendDOMNodeId = 10 } };
+    const sources = [_]A.AXValueSource{
+        .{ .type = .relatedElement, .attribute = "aria-labelledby" },
+        .{ .type = .attribute, .attribute = "aria-label", .superseded = true, .attributeValue = .{ .type = .string, .value = .{ .string = "L" } } },
+        .{ .type = .contents, .value = .{ .type = .computedString, .value = .{ .string = "Go \u{1F600}\n" } }, .nativeSource = .label, .nativeSourceValue = .{ .type = .nodeList, .relatedNodes = &related }, .invalid = false, .invalidReason = "none" },
+    };
+    const properties = [_]A.AXProperty{
+        .{ .name = .focusable, .value = .{ .type = .booleanOrUndefined, .value = .{ .bool = true } } },
+        .{ .name = .checked, .value = .{ .type = .tristate, .value = .{ .string = "mixed" } } },
+        .{ .name = .level, .value = .{ .type = .integer, .value = .{ .integer = 2 } } },
+        .{ .name = .valuemin, .value = .{ .type = .number, .value = .{ .float = 0.5 } } },
+        .{ .name = .labelledby, .value = .{ .type = .nodeList, .relatedNodes = &related } },
+        .{ .name = .hiddenRoot, .value = .{ .type = .valueUndefined, .value = .null } },
+    };
+    const nodes = [_]A.AXNode{
+        .{ .nodeId = "1", .ignored = false, .role = .{ .type = .internalRole, .value = .{ .string = "RootWebArea" } }, .chromeRole = .{ .type = .internalRole, .value = .{ .integer = 144 } }, .name = .{ .type = .computedString, .value = .{ .string = "T" }, .sources = &sources }, .properties = &properties, .childIds = &.{ "2", "3" }, .backendDOMNodeId = 1, .frameId = "F" },
+        .{ .nodeId = "2", .ignored = true, .ignoredReasons = &.{.{ .name = .uninteresting, .value = .{ .type = .boolean, .value = .{ .bool = true } } }}, .role = .{ .type = .role, .value = .{ .string = "none" } }, .parentId = "1", .childIds = &.{} },
+        .{ .nodeId = "-3", .ignored = false, .role = .{ .type = .role, .value = .{ .string = "slider" } }, .description = .{ .type = .computedString, .value = .{ .string = "" } }, .value = .{ .type = .number, .value = .{ .float = 1e300 } }, .parentId = "1" },
+    };
+    const result: A.getFullAXTree.Result = .{ .nodes = &nodes };
+    var c: Compiled = .{ .allocator = allocator };
+    defer c.out.deinit(allocator);
+    try c.write(result);
+    const reference = try json.Stringify.valueAlloc(allocator, result, stringify_options);
+    defer allocator.free(reference);
+    try std.testing.expectEqualStrings(reference, c.out.items);
+    if (c.handoffs != 0) std.debug.print("a getFullAXTree answer: {d} value(s) handed to std.json.Stringify\n", .{c.handoffs});
+    try std.testing.expectEqual(@as(usize, 0), c.handoffs);
 }
