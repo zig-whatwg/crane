@@ -127,6 +127,8 @@ test "tu1 a realm no Browser made has no TestUtils" {
 }
 
 test "tu1 codegen marks TestUtils, and only the TestUtils Standard's constructs, as a testing API" {
+    // hasdecl: the generated TestUtils namespace (src/webidl/namespaces/
+    // TestUtils.zig), whose Meta declares testing_only pub.
     const marked = comptime if (@hasDecl(namespaces.TestUtils.Meta, "testing_only")) namespaces.TestUtils.Meta.testing_only else false;
     try testing.expect(marked);
     inline for (.{ "console", "CSS", "WebAssembly" }) |name| {
