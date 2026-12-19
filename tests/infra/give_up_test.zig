@@ -19,6 +19,14 @@ test "a give-up limit is never under the floor, and the default is past it" {
     try testing.expectEqual(@as(u64, 45_000), give_up.Deadline.start(45_000).limit_ms);
 }
 
+test "a host call's give-up is the limit it names, held to the floor; an asserted product timeout is any length (GH #625)" {
+    // The floor itself is checked when the test compiles: hostCall(29_999)
+    // is a compile error, as Deadline.start(29_999).
+    try testing.expectEqual(give_up.floor_ms, give_up.hostCall(give_up.floor_ms));
+    try testing.expectEqual(give_up.default_ms, give_up.hostCall(give_up.default_ms));
+    try testing.expectEqual(@as(u64, 20), give_up.assertedTimeout(20, "a promise that never settles times out"));
+}
+
 test "a wait within its limit goes on; one past it gave up, and says what never came" {
     const fresh = give_up.Deadline.default();
     try testing.expect(!fresh.expired());

@@ -70,6 +70,34 @@ pub const Deadline = struct {
     }
 };
 
+/// A test's limit on one BrowserHost call - `evaluate`'s `timeout_ms`, a
+/// navigation's `NavigateOptions.timeout_ms` - when the limit only gives up
+/// (GH #625): at least `floor_ms`, checked when the test compiles, as
+/// `Deadline.start`. The product applies the limit on the host's clock, so a
+/// 5 s limit is a 5 s give-up a stalled host reaches with no clock read in
+/// the test at all. A host whose test set `BrowserHost.test_give_up` (GH
+/// #616) gives up on a stopped Browser instead and ignores it. `zig build
+/// lint-test-clocks` (host-limit) fails on a host call's limit in test code
+/// that is neither this nor `assertedTimeout`, written as the limit itself.
+pub fn hostCall(comptime limit_ms: u64) u64 {
+    comptime if (limit_ms < floor_ms) @compileError(std.fmt.comptimePrint(
+        "a host call's give-up of {d} ms is under give_up.floor_ms ({d} ms): a stalled host reaches it - use give_up.hostCall(give_up.default_ms), or give_up.assertedTimeout when the test asserts the product's timeout",
+        .{ limit_ms, floor_ms },
+    ));
+    return limit_ms;
+}
+
+/// A BrowserHost call's limit that is a PRODUCT TIMEOUT THE TEST ASSERTS
+/// (GH #625): the call is expected to time out, or the timeout is what the
+/// test is about - any length. `asserts` says what the test asserts of it
+/// (lint-test-clocks requires it, and the limit written as this call
+/// itself, never through a variable): `grep -rn assertedTimeout tests/`
+/// lists every one.
+pub fn assertedTimeout(ms: u64, comptime asserts: []const u8) u64 {
+    comptime if (asserts.len == 0) @compileError("give_up.assertedTimeout: say what the test asserts of the timeout");
+    return ms;
+}
+
 /// Time since a moment, for a LOWER bound only.
 pub const Elapsed = struct {
     started: std.Io.Timestamp,
