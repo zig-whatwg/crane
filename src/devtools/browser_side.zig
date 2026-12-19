@@ -15,8 +15,10 @@
 //! call before the Browser stops), so no session outlives it.
 //!
 //! Reference counted (GH #199): the server holds the record for its
-//! context's life, and every task the devtools thread posts to the Browser's
-//! thread that names it holds it until the task has run or been dropped.
+//! context's life, and every task posted to the Browser's thread that names
+//! it holds it until the task has run or been dropped - the devtools
+//! thread's, and the Browser thread's own (a navigation's end, domains/
+//! page.zig NavigationEnd: GH #634).
 //! The uninstall is a session message, which a pause of the Browser's
 //! thread (the CPU throttle's debt, the debugger) runs ahead of the tasks
 //! posted before it, and a task the devtools thread runs after the server's
@@ -234,7 +236,7 @@ pub const BrowserSide = struct {
     /// Thread-safe.
     allocator: Allocator,
     /// The server's reference and one per task posted to the Browser's
-    /// thread that names the record (`retain`, `release`).
+    /// thread that names the record, from any thread (`retain`, `release`).
     refs: std.atomic.Value(u32) = .init(1),
     /// Browser thread only: `uninstall` has run. The server may be gone; a
     /// task that runs now reaches neither it nor the Browser's listeners.
@@ -672,22 +674,34 @@ pub fn installAndWait(side: *BrowserSide) void {
 /// IOAgent::AttachDevToolsSession, DevToolsAgent::AttachDevToolsSessionImpl).
 pub const AttachTask = struct {
     session: *PageSession,
+    /// Held (`retain` at the post, `release` once run or dropped), as by
+    /// every task posted to the Browser's thread that names the record (GH
+    /// #199, #634). Unheld, it relied on an order: every attach is posted
+    /// by the devtools thread for a session of a live context, and the
+    /// server's stop and a context's disposal end every session (their
+    /// queued attaches with them, PendingTab.forget) and mark the context
+    /// disposed - whose later tab events it drops - before they post the
+    /// uninstall, so no attach was queued behind it. Held, it needs none.
     side: *BrowserSide,
 
     pub fn post(side: *BrowserSide, session: *PageSession) !void {
         const task = try side.allocator.create(AttachTask);
-        task.* = .{ .session = session, .side = side };
+        task.* = .{ .session = session, .side = side.retain() };
         if (!host_bridge.postSessionMessage(side.host, task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
+        const side = task.side;
+        const session = task.session;
+        // The task goes before the record it is allocated from may.
+        side.allocator.destroy(task);
+        defer side.release();
         // The record stopped listening - the Browser crashed and ends now
         // (`endWithCrashedBrowser`), or the server let go: the session stays
         // unattached, and its DetachTask's drop frees it.
-        if (task.side.uninstalled) return;
-        task.session.attach(task.side, browser) catch {
+        if (side.uninstalled) return;
+        session.attach(side, browser) catch {
             log.warn("devtools: out of memory attaching a session", .{});
         };
     }
@@ -696,7 +710,9 @@ pub const AttachTask = struct {
         // The Browser went before the attach ran: the detach that follows
         // (posted later) frees the session through its own drop.
         const task: *AttachTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 
