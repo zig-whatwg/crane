@@ -549,6 +549,20 @@ to 9,432.3 on the article (whose maps gain too). take_snapshot: 821.9 to 786.0, 
 13,171.4 to 11,310.6. Every answer the same bytes on the local pages, base against tip. What is left
 over the tree on the documentation page, 625 M, is std.json's scanner for 268 M of it.
 
+**Passing over what take_snapshot never reads** (lane snap2 batch 3, GitHub #618). The answer's reader
+now walks its structure (`ax_tree.Reader`): a value Puppeteer's AXNode never reads - the name's sources,
+chromeRole, ignoredReasons, parentId, frameId, each AXValue's type - is passed 16 bytes at a time to the
+next quote, bracket or backslash, its depth counted and its brackets paired, never tokenized; what is
+read is decoded by std.json as before. It is On-demand JSON's skip (Keiser and Lemire, SPE 2024) over
+simdjson's structural characters (Langdale and Lemire, VLDB J. 2019), with no index: the answer is read
+once. Its contract is On-demand's, written at the reader: a skipped value's structure is checked, its
+grammar is not. take_snapshot, warm M instructions (5 launches a point; base 5084c4eef): 787.0 to 750.9
+on the 40-deep page, 2,000.9 to 1,794.8 on the documentation page (-10.3%), 11,326.2 to 10,691.4 on the
+article; what it pays over getFullAXTree went 112.6 to 76.5, 625.0 to 419.1 and 1,878.0 to 1,243.3. By
+branch stacks on the documentation page the scanner's 277 M (next, peekNextTokenType, nextAllocMax,
+skipWhitespace) became the reader's 139 M (passValue, passString, key, readAnswer). Every snapshot and
+every getFullAXTree answer the same bytes, base against tip, on the local pages.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
