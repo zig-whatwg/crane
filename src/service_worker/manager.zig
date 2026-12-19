@@ -1193,7 +1193,41 @@ pub const Manager = struct {
         const endpoint = endpointOfEnvironment(environment) orelse return owned.deinit(self.allocator);
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = id, .delivery = owned };
+        self.countKept(environment);
         _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
+    }
+
+    /// A delivery posted to a dedicated worker whose page the back/forward
+    /// cache keeps (Environment.cached) waits in the worker's suspended
+    /// event loop until the page is shown again (HTML "run a worker" step 8,
+    /// and a task runs only once it is runnable), and runs then, in order
+    /// (GitHub #626, [ruling bfw1-1]). Each is counted: the one past
+    /// `max_kept_deliveries` tells the Window at the top of the worker's
+    /// owner chain that its page is evicted, saying "masked"
+    /// (`held_limit`) - the bound a kept Window's own realm holds to
+    /// (realm.zig `deliverWhileKept`, GitHub #610): a worker that keeps
+    /// posting must not grow a kept page without end, and replaying a long
+    /// backlog costs the page more than a reload. The deliveries are still
+    /// posted: a page shown again before its eviction ran drops the
+    /// eviction (realm.zig `deliver`), and its worker runs them as any
+    /// shown worker would; an evicted page's worker ends, and its queue
+    /// with it. Locked.
+    fn countKept(self: *Manager, environment: *registry_mod.Environment) void {
+        if (environment.kind != .dedicated_worker or !environment.cached) return;
+        environment.kept_deliveries +|= 1;
+        if (environment.kept_deliveries != registry_mod.max_kept_deliveries + 1) return;
+        const window = self.registry.ownerWindow(environment) orelse return;
+        self.postDelivery(window, .{ .cached_eviction = .held_limit });
+    }
+
+    /// The realm of the environment `id` made its ServiceWorkerContainer
+    /// (realm.zig containerMade): it may hold service worker objects from
+    /// now on (Registry `broadcastConcerns`). Any thread.
+    pub fn environmentMadeContainer(self: *Manager, id: u64) void {
+        self.lock();
+        defer self.unlock();
+        const environment = self.registry.findEnvironment(id) orelse return;
+        environment.has_container = true;
     }
 
     /// Whether the service worker `id` is its registration's active worker
@@ -1688,6 +1722,7 @@ pub const Manager = struct {
                         });
                         environment.secure_context = values.secure_context;
                         environment.navigable = values.navigable;
+                        self.keepWithOwner(environment, reserved);
                         self.registry.inheritFocusTime(environment);
                         self.inheritReservedFocusTime(environment, reserved);
                         const controller = try self.controllerAtCreation(environment);
@@ -1720,13 +1755,27 @@ pub const Manager = struct {
                 break :inherit creator.active_worker;
             } else null;
             if (inherited) |worker| self.registry.setActiveWorker(environment, worker);
-            if (values.reserved) |reserved| self.inheritReservedFocusTime(environment, reserved);
+            if (values.reserved) |reserved| {
+                self.keepWithOwner(environment, reserved);
+                self.inheritReservedFocusTime(environment, reserved);
+            }
             const controller = try self.controllerAtCreation(environment);
             self.navigated(&requests, values.navigable, environment) catch {};
             break :blk .{ .id = environment.id, .controller = controller };
         };
         self.postWindowDataRequests(requests.items);
         return created;
+    }
+
+    /// A dedicated worker client's owner is its reservation's creator - the
+    /// environment of the Window or worker whose Worker object reserved it
+    /// (HTML "run a worker" step 7, the Worker constructor's outside
+    /// settings) - and one made while that page is kept is kept with it
+    /// (Registry.inheritCached; GitHub #626). Locked.
+    fn keepWithOwner(self: *Manager, environment: *registry_mod.Environment, reserved: *const ReservedClient) void {
+        if (environment.kind != .dedicated_worker or reserved.creator == 0) return;
+        environment.owner = reserved.creator;
+        self.registry.inheritCached(environment);
     }
 
     /// A new window client of the navigable its reservation's creator was a
@@ -2030,6 +2079,10 @@ pub const Manager = struct {
             })) orelse return .network;
             if (matched.reserved) |environment| {
                 reserved.environment = environment.id;
+                // A worker's reserved client is kept with its owner's page
+                // too: one that is controlled is otherwise "using" its
+                // registration while the page is kept.
+                self.keepWithOwner(environment, reserved);
                 // Create Fetch Event and Dispatch step 17.4.9: resultingClientId.
                 resulting_client_id = environment.client_id;
             }
@@ -2714,6 +2767,7 @@ pub const Manager = struct {
         const endpoint = endpointOfEnvironment(environment) orelse return owned.deinit(self.allocator);
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = environment.id, .delivery = owned };
+        self.countKept(environment);
         // A closed sink - the realm's loop has ended - drops it.
         _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = owned.taskSource() });
     }
@@ -3572,6 +3626,7 @@ pub const Manager = struct {
                 return;
             },
         };
+        self.countKept(environment);
         // A closed sink - the realm's loop has ended - drops it.
         _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
     }
