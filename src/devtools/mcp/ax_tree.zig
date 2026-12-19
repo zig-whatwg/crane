@@ -23,6 +23,7 @@
 //! rules.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Scanner = std.json.Scanner;
 
@@ -245,6 +246,21 @@ pub const ReadError = std.json.ParseError(Scanner);
 /// them - it is std.json's scanner. Text that is not one JSON object is an
 /// error.
 pub fn readAnswer(arena: Allocator, text: []const u8) ReadError!Answer {
+    var stats: ReadStats = .{};
+    return readAnswerStats(arena, text, &stats);
+}
+
+/// Debug builds: what a read did with the answer's bytes - those it passed
+/// over without tokenizing them (a value Puppeteer never reads), and those
+/// it decoded (zero outside Debug).
+pub const ReadStats = struct {
+    skipped_bytes: usize = 0,
+    decoded_bytes: usize = 0,
+};
+
+/// `readAnswer`, counting into `stats` (Debug).
+pub fn readAnswerStats(arena: Allocator, text: []const u8, stats: *ReadStats) ReadError!Answer {
+    _ = stats;
     var scanner = Scanner.initCompleteInput(arena, text);
     defer scanner.deinit();
     if (try scanner.next() != .object_begin) return error.UnexpectedToken;
@@ -656,4 +672,42 @@ test "readAnswer decodes every string escape exactly as std.json does, case by c
     // A lone surrogate is an error for std.json and the reader alike.
     try std.testing.expectError(error.SyntaxError, std.json.parseFromSliceLeaky(std.json.Value, arena, "\"\\ud83d\"", .{}));
     try std.testing.expectError(error.SyntaxError, readAnswer(arena, "{\"result\":{\"nodes\":[{\"nodeId\":\"\\ud83d\"}]}}"));
+}
+
+/// A getFullAXTree answer of `count` nodes as Crane's CDP encoder writes
+/// one: every key the domain sends, the name's sources, chromeRole,
+/// ignoredReasons, parentId and frameId among them (tests).
+fn sampleAnswer(arena: Allocator, count: usize) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "{\"id\":7,\"result\":{\"nodes\":[");
+    for (0..count) |i| {
+        if (i != 0) try out.append(arena, ',');
+        try out.print(arena, "{{\"nodeId\":\"{d}\",\"ignored\":{s},", .{ i + 1, if (i % 7 == 3) "true" else "false" });
+        if (i % 7 == 3) try out.appendSlice(arena, "\"ignoredReasons\":[{\"name\":\"uninteresting\",\"value\":{\"type\":\"boolean\",\"value\":true}}],");
+        try out.print(arena, "\"role\":{{\"type\":\"role\",\"value\":\"{s}\"}},\"chromeRole\":{{\"type\":\"internalRole\",\"value\":{d}}},", .{ if (i % 3 == 0) "paragraph" else "StaticText", 100 + i % 50 });
+        try out.print(arena, "\"name\":{{\"type\":\"computedString\",\"value\":\"item {d} of the \\\"list\\\"\",\"sources\":[{{\"type\":\"relatedElement\",\"attribute\":\"aria-labelledby\"}},{{\"type\":\"attribute\",\"attribute\":\"aria-label\",\"superseded\":true}},{{\"type\":\"contents\",\"value\":{{\"type\":\"computedString\",\"value\":\"item {d} [a] {{b}}\"}}}},{{\"type\":\"attribute\",\"attribute\":\"title\"}}]}},", .{ i, i });
+        try out.print(arena, "\"properties\":[{{\"name\":\"focusable\",\"value\":{{\"type\":\"booleanOrUndefined\",\"value\":{s}}}}},{{\"name\":\"level\",\"value\":{{\"type\":\"integer\",\"value\":{d}}}}}],", .{ if (i % 5 == 0) "true" else "false", 1 + i % 6 });
+        try out.print(arena, "\"childIds\":[\"{d}\"],\"backendDOMNodeId\":{d},\"parentId\":\"{d}\",\"frameId\":\"6F5A2C0E9B1D4E7F8A3B2C1D0E9F8A7B\"}}", .{ i + 2, 1000 + i, i });
+    }
+    try out.appendSlice(arena, "]},\"sessionId\":\"8D2E1F3A4B5C6D7E8F9A0B1C2D3E4F5A\"}");
+    return out.items;
+}
+
+test "readAnswer passes over the values Puppeteer never reads without tokenizing them: most of a getFullAXTree answer's bytes" {
+    if (builtin.mode != .debug) return error.SkipZigTest;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text = try sampleAnswer(arena, 300);
+    var stats: ReadStats = .{};
+    const nodes = (try readAnswerStats(arena, text, &stats)).nodes.?;
+    try std.testing.expectEqual(@as(usize, 300), nodes.len);
+    try std.testing.expectEqualStrings("item 5 of the \"list\"", nodes[5].name.string().?);
+    if (stats.skipped_bytes * 2 < text.len) std.debug.print("readAnswer: {d} of {d} bytes skipped untokenized, {d} decoded\n", .{ stats.skipped_bytes, text.len, stats.decoded_bytes });
+    // Most bytes are values Puppeteer never reads (sources, chromeRole,
+    // ignoredReasons, parentId, frameId, each AXValue's type): passed over,
+    // never tokenized ...
+    try std.testing.expect(stats.skipped_bytes * 2 >= text.len);
+    // ... and what is decoded is the rest at most.
+    try std.testing.expect(stats.decoded_bytes + stats.skipped_bytes <= text.len);
 }
