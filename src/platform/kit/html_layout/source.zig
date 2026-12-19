@@ -66,6 +66,14 @@ pub const Reader = struct {
         return self.source.style(self.source.context, node, out);
     }
 
+    /// Whether a value a layout reads of `node` may have changed since the
+    /// source last answered it (LayoutSource.styleChanged; GitHub #637):
+    /// true from a source that cannot tell.
+    pub fn styleChanged(self: Reader, node: LayoutNode) bool {
+        const ask = self.source.styleChanged orelse return true;
+        return ask(self.source.context, node);
+    }
+
     pub fn naturalSize(self: Reader, node: LayoutNode) platform.NaturalSize {
         return self.source.naturalSize(self.source.context, node);
     }

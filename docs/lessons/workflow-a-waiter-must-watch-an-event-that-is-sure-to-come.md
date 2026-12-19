@@ -13,3 +13,7 @@
 3. Never stop a job's follower and keep waiting on that job. Either let the follower run, or read the job's lasting outputs once.
 
 **Takeaway**: **Wait for an event that is sure to come, and exit when it can no longer come. A crane-remote job's remote log dies with the job when its follower is gone.**
+
+**Also (lane nav634, 2026-12-19)**: zsh does not split an unquoted variable into words. So `F="a.log b.log"; until grep -q x $F` asks grep for ONE file named "a.log b.log". That file never exists, and the waiter never ends: four hours were lost while every job it watched had finished. List the files literally, or use a zsh array (`F=(a.log b.log)`).
+
+**Also (lane relay1, 2026-12-19)**: a crane-remote job that the pool places on a host other than its mirror's home is refused while the home is inside a timed window ("moving would copy it inside that window - not running"). A waiter that greps only for `crane-remote: exit` then waits for a job that never ran; relay1 lost 45 minutes this way. Match every terminal line: the exit, the refusal and the wall limit. Or pin the mirror to a host that is open before queuing.

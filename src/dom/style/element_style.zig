@@ -279,6 +279,11 @@ pub const ElementStyle = struct {
     /// childNeedsStyleRecalc flags, Blink's NeedsStyleRecalc and
     /// ChildNeedsStyleRecalc. In existing alignment padding.
     walk: Walk = .{},
+    /// What the platform's layout last read of the element (GitHub #637):
+    /// whether a value it reads may have moved since - the answer of
+    /// dom.layout_source's `styleChanged` (protocol 6.9). In existing
+    /// alignment padding.
+    layout: LayoutRead = .{},
     /// What style matching read of the tree's structure around the element
     /// (`Structure`): the child-list invalidation's flags
     /// (invalidation.childListChanged). In existing alignment padding.
@@ -299,6 +304,76 @@ pub const ElementStyle = struct {
     /// first of either. One pointer for both, so ElementStyle does not grow.
     /// Holds no engine handle: borrowed links and values.
     animations: ?*StyleAnimations = null,
+
+    /// Whether a value the platform's layout reads of the element may have
+    /// moved since its LayoutSource last answered it (GitHub #637): the
+    /// element's own style, each of its ::before, ::after and ::marker
+    /// boxes', and the HTML state its box takes (dom.layout_source
+    /// `elementState`). A resolution moves a bit when its values differ
+    /// where the layout reads (dom.layout_source.layoutValuesDiffer) - Blink
+    /// decides the same at its style recalc (ComputedStyle::
+    /// VisualInvalidationDiff), Gecko (ComputedStyle::CalcStyleDifference)
+    /// and WebKit (Style::difference) too; the layout source's answers
+    /// clear them. Every bit starts set: unknown is changed.
+    pub const LayoutRead = packed struct(u8) {
+        own: bool = true,
+        before: bool = true,
+        after: bool = true,
+        marker: bool = true,
+        /// HTML's state `style` last answered.
+        state: State = .{},
+        _: u1 = 0,
+
+        pub const State = packed struct(u3) {
+            line_if_empty: bool = false,
+            base_select: bool = false,
+            picker_open: bool = false,
+        };
+
+        /// The element's style was answered, with `state`.
+        pub fn answered(self: *LayoutRead, state: State) void {
+            self.own = false;
+            self.state = state;
+        }
+
+        /// Pseudo-element `name`'s style was answered.
+        pub fn answeredPseudo(self: *LayoutRead, name: []const u8) void {
+            self.setPseudo(name, false);
+        }
+
+        /// The element's children were answered with these pseudo-elements'
+        /// boxes: one listed with none has nothing more to answer.
+        pub fn listed(self: *LayoutRead, before: bool, after: bool, marker: bool) void {
+            if (!before) self.before = false;
+            if (!after) self.after = false;
+            if (!marker) self.marker = false;
+        }
+
+        /// A resolution of pseudo-element `name` that may have moved a value.
+        pub fn markPseudo(self: *LayoutRead, name: []const u8) void {
+            self.setPseudo(name, true);
+        }
+
+        pub fn anyChanged(self: LayoutRead) bool {
+            return self.own or self.before or self.after or self.marker;
+        }
+
+        pub fn pseudoChanged(self: LayoutRead, name: []const u8) bool {
+            if (std.mem.eql(u8, name, "before")) return self.before;
+            if (std.mem.eql(u8, name, "after")) return self.after;
+            if (std.mem.eql(u8, name, "marker")) return self.marker;
+            return true;
+        }
+
+        /// Pseudo-element `name`'s bit as it is in `was`.
+        pub fn restorePseudo(self: *LayoutRead, name: []const u8, was: LayoutRead) void {
+            self.setPseudo(name, was.pseudoChanged(name));
+        }
+
+        fn setPseudo(self: *LayoutRead, name: []const u8, value: bool) void {
+            if (std.mem.eql(u8, name, "before")) self.before = value else if (std.mem.eql(u8, name, "after")) self.after = value else if (std.mem.eql(u8, name, "marker")) self.marker = value;
+        }
+    };
 
     pub const Walk = packed struct(u8) {
         /// The element's style was invalidated: the update resolves its
@@ -535,6 +610,8 @@ pub const ElementStyle = struct {
 
     /// Forget every cached style.
     pub fn dropCache(self: *ElementStyle) void {
+        // Unknown from here: what the layout read is compared with nothing.
+        self.layout = .{ .state = self.layout.state };
         if (self.cached) |c| c.release();
         self.cached = null;
         for (self.pseudo.items) |p| {
@@ -544,10 +621,13 @@ pub const ElementStyle = struct {
         self.pseudo.clearRetainingCapacity();
     }
 
-    /// Replace the cached style (taken).
+    /// Replace the cached style (taken). A value the layout reads may have
+    /// moved (`layout.own`): a caller that compared them and found none
+    /// puts the bit back as it was (engine.resolvedStyleWith).
     pub fn setCached(self: *ElementStyle, cached: Cached) void {
         if (self.cached) |old| old.release();
         self.cached = cached;
+        self.layout.own = true;
     }
 
     /// The element left the document (its removing steps): no cached style
@@ -562,8 +642,10 @@ pub const ElementStyle = struct {
         return null;
     }
 
-    /// Replace the cached style of pseudo-element `name` (taken).
+    /// Replace the cached style of pseudo-element `name` (taken). A value
+    /// the layout reads of its box may have moved, as `setCached`.
     pub fn setPseudoCached(self: *ElementStyle, name: []const u8, cached: Cached) Allocator.Error!void {
+        self.layout.markPseudo(name);
         if (self.pseudoCached(name)) |existing| {
             existing.cached.release();
             existing.cached = cached;
