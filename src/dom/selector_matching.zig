@@ -227,7 +227,7 @@ const Selectors = struct {
 /// SelectorDataList a SelectorMatchingState per execution and closest,
 /// Stylo's dom_apis SelectorCaches per call - when the list has a :has()
 /// that is evaluated on other elements than the candidates
-/// (SelectorList.has_outside_subject):
+/// (ComplexSelector.has_outside_subject):
 /// `.section:has(.flag) .title` asks the same section for every title. A
 /// candidate's own :has() is asked once per candidate, so a list with only
 /// those, or with none, makes no cache. The parser decides it once per
@@ -240,9 +240,9 @@ const Selectors = struct {
 /// this reading accepted).
 const QueryHas = struct {
     /// Give `matcher` a cache for the query when its list needs one
-    /// (SelectorList.has_outside_subject); `end` ends it.
+    /// (SelectorList.keepsHasResults); `end` ends it.
     fn begin(matcher: *Matcher, allocator: std.mem.Allocator, list: *const SelectorList) void {
-        if (!list.has_outside_subject) return;
+        if (!list.keepsHasResults()) return;
         // No memory: the query walks every argument, as before.
         const cache = allocator.create(HasCache) catch return;
         cache.* = .{};
@@ -3034,7 +3034,7 @@ test "HasCache.Value: a kept result gives later matches the states its walk read
     try testing.expect(!later.any_active and !later.@"volatile");
 }
 
-test "SelectorList.has_outside_subject: a :has() a query asks of other elements than its candidates, decided at parse" {
+test "ComplexSelector.has_outside_subject: a :has() a query asks of other elements than its candidates, decided at parse" {
     const cases = [_]struct { text: []const u8, outside: bool }{
         // No :has() at all.
         .{ .text = ".a .b", .outside = false },
@@ -3061,9 +3061,27 @@ test "SelectorList.has_outside_subject: a :has() a query asks of other elements 
     for (cases) |case| {
         var list = try parse(testing.allocator, case.text);
         defer list.deinit();
-        testing.expectEqual(case.outside, list.has_outside_subject) catch |err| {
-            std.debug.print("{s}: has_outside_subject {}\n", .{ case.text, list.has_outside_subject });
+        testing.expectEqual(case.outside, list.keepsHasResults()) catch |err| {
+            std.debug.print("{s}: keepsHasResults {}\n", .{ case.text, list.keepsHasResults() });
             return err;
         };
     }
+}
+
+test "has_outside_subject costs ComplexSelector no byte, and SelectorList keeps main's size ([ruling has1-13])" {
+    const Complex = selector.ComplexSelector;
+    // ComplexSelector as main has it: the same fields but the flag.
+    const WithoutFlag = struct {
+        compound: @FieldType(Complex, "compound"),
+        combinators: @FieldType(Complex, "combinators"),
+        allocator: @FieldType(Complex, "allocator"),
+        is_relative: bool,
+        initial_combinator: @FieldType(Complex, "initial_combinator"),
+        ancestor_hashes: @FieldType(Complex, "ancestor_hashes"),
+        backtracking: @FieldType(Complex, "backtracking"),
+    };
+    try testing.expectEqual(@sizeOf(WithoutFlag), @sizeOf(Complex));
+    // SelectorList: its selectors, allocator and strings slices and its
+    // shared owner, as on main (56 bytes on a 64-bit target).
+    if (@sizeOf(usize) == 8) try testing.expectEqual(@as(usize, 56), @sizeOf(SelectorList));
 }
