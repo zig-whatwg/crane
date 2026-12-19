@@ -13,3 +13,5 @@
 3. Never stop a job's follower and keep waiting on that job. Either let the follower run, or read the job's lasting outputs once.
 
 **Takeaway**: **Wait for an event that is sure to come, and exit when it can no longer come. A crane-remote job's remote log dies with the job when its follower is gone.**
+
+**Also (lane nav634, 2026-12-19)**: zsh does not split an unquoted variable into words. So `F="a.log b.log"; until grep -q x $F` asks grep for ONE file named "a.log b.log". That file never exists, and the waiter never ends: four hours were lost while every job it watched had finished. List the files literally, or use a zsh array (`F=(a.log b.log)`).
