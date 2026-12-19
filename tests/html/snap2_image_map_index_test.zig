@@ -42,21 +42,25 @@ fn setBody(page: helpers.Page, markup: []const u8) !void {
 }
 
 /// 2,000 paragraphs, then the image and its map of 50 areas: the image map
-/// comes last, where a walk from the root to the image is longest.
-const late_map = blk: {
-    @setEvalBranchQuota(400_000);
-    var body: []const u8 = "";
-    for (0..2000) |i| body = body ++ std.fmt.comptimePrint("<p>text {d}</p>", .{i});
-    body = body ++ "<img usemap='#m' alt=m><map name=m>";
-    for (0..50) |i| body = body ++ std.fmt.comptimePrint("<area href='#a{d}' alt='area {d}' shape=rect coords='0,0,1,1'>", .{ i, i });
-    break :blk body ++ "</map>";
-};
+/// comes last, where a walk from the root to the image is longest. OWNED by
+/// std.testing.allocator.
+fn lateMap() ![]u8 {
+    var body: std.Io.Writer.Allocating = .init(testing.allocator);
+    errdefer body.deinit();
+    for (0..2000) |i| try body.writer.print("<p>text {d}</p>", .{i});
+    try body.writer.writeAll("<img usemap='#m' alt=m><map name=m>");
+    for (0..50) |i| try body.writer.print("<area href='#a{d}' alt='area {d}' shape=rect coords='0,0,1,1'>", .{ i, i });
+    try body.writer.writeAll("</map>");
+    return body.toOwnedSlice();
+}
 
 fn treeWalksOnce() !void {
     if (builtin.mode != .debug) return error.SkipZigTest;
     const page = try helpers.Page.open();
     defer page.close();
-    try setBody(page, late_map);
+    const markup = try lateMap();
+    defer testing.allocator.free(markup);
+    try setBody(page, markup);
     const document = documentOf(page);
     const before = dom.tree_ordered_map.imageMapCounts(document);
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
