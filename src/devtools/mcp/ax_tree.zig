@@ -1201,8 +1201,15 @@ const Generator = struct {
     }
 
     fn string(g: *Generator) !void {
+        return g.stringAfter("");
+    }
+
+    /// A random string starting with `prefix` (an object's keys are made
+    /// unique by theirs: std.json refuses a repeated key in a value it reads).
+    fn stringAfter(g: *Generator, prefix: []const u8) !void {
         const pieces = [_][]const u8{ "a", "Zz", " ", "\\\"", "\\\\", "\\/", "\\n", "\\u00e9", "\\uD83D\\uDE00", "[", "]", "{", "}", ",", ":", "\xc3\xa9", "0123456789abcdef" };
         try g.out.append(g.arena, '"');
+        try g.out.appendSlice(g.arena, prefix);
         for (0..g.random.uintLessThan(usize, 12)) |_| try g.out.appendSlice(g.arena, pieces[g.random.uintLessThan(usize, pieces.len)]);
         try g.out.append(g.arena, '"');
     }
@@ -1229,7 +1236,7 @@ const Generator = struct {
                 for (0..g.random.uintLessThan(usize, 4)) |i| {
                     if (i != 0) try g.out.append(g.arena, ',');
                     try g.ws();
-                    try g.string();
+                    try g.stringAfter((&[_][]const u8{ "0", "1", "2", "3" })[i]);
                     try g.out.append(g.arena, ':');
                     try g.value(depth + 1);
                 }
