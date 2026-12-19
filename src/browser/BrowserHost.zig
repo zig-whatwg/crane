@@ -164,8 +164,11 @@ pub const BrowserHost = struct {
         /// own since the last look.
         pub fn look(self: *TestWorkWatch, progressed: bool) Verdict {
             const now = platform.monotonicNow().ns;
-            // TODO(GH #631, red): the thread's state is not read yet.
-            const working = progressed;
+            const state = self.give_up.read(self.tid);
+            // A thread whose state cannot be read counts as working: the
+            // whole limit still ends the wait.
+            const working = progressed or if (state) |s| s.runnable or (if (self.last) |l| l.cpu != s.cpu else false) else true;
+            if (state) |s| self.last = s;
             self.looked_at = now;
             if (working) {
                 self.longest_quiet_ns = @max(self.longest_quiet_ns, now - self.working_at);
@@ -177,10 +180,17 @@ pub const BrowserHost = struct {
         }
 
         /// The time since the last look was the caller's own work on the
-        /// thread (a probe it posted and waited for).
+        /// thread - a probe it posted and waited for - and is judged neither
+        /// work nor quiet: the probe's CPU time is not the thread's own
+        /// work, and the quiet stretch does not grow by it (on a starved
+        /// host the probe waits behind a unit of work that can last most of
+        /// a minute; GH #631). The thread's CPU time is read anew, so the
+        /// next look sees only what it did after the probe.
         pub fn skip(self: *TestWorkWatch) void {
-            // TODO(GH #631, red): counted as quiet, as a wall clock would.
-            _ = self;
+            const now = platform.monotonicNow().ns;
+            self.working_at += now - self.looked_at;
+            self.looked_at = now;
+            if (self.give_up.read(self.tid)) |s| self.last = s;
         }
 
         /// Milliseconds since the watch began, at the last look.
@@ -1020,46 +1030,36 @@ pub const BrowserHost = struct {
     /// ends the wait.
     fn waitWhileWorking(self: *BrowserHost, signal: *Signal, give_up: TestGiveUp) bool {
         const slice_ns: u64 = 100 * std.time.ns_per_ms;
-        const tid = self.browser_thread.load(.acquire);
-        const began = platform.monotonicNow().ns;
-        var working_at = began;
-        var last: ?TestThreadState = null;
-        var longest_quiet_ns: u64 = 0;
+        var watch: TestWorkWatch = .start(self, give_up);
         while (true) {
             if (signal.waitTimeout(slice_ns)) break;
-            const now = platform.monotonicNow().ns;
-            const state = give_up.read(tid);
-            const working = if (state) |s| s.runnable or (if (last) |l| l.cpu != s.cpu else false) else true;
-            if (state) |s| last = s;
-            if (working) {
-                longest_quiet_ns = @max(longest_quiet_ns, now - working_at);
-                working_at = now;
+            const verdict = watch.look(false);
+            if (verdict == .working or verdict == .quiet) continue;
+            if (signal.isSet()) break;
+            const last = watch.last;
+            switch (verdict) {
+                .stopped => {
+                    self.test_gave_up.store(.stopped, .release);
+                    if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
+                    log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d})", .{ watch.waitedMs(), watch.quietMs(), if (last) |l| l.cpu else null });
+                },
+                .limit => {
+                    self.test_gave_up.store(.limit, .release);
+                    if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
+                    log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d})", .{ watch.waitedMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+                },
+                .working, .quiet => unreachable,
             }
-            const quiet_ns = now - working_at;
-            if (quiet_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
-                if (signal.isSet()) break;
-                self.test_gave_up.store(.stopped, .release);
-                if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
-                log.warn("a host call gave up after {d} ms: the Browser's thread was neither runnable nor using CPU for {d} ms (its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, quiet_ns / std.time.ns_per_ms, if (last) |l| l.cpu else null });
-                return false;
-            }
-            if (now - began >= give_up.limit_ms *| std.time.ns_per_ms) {
-                if (signal.isSet()) break;
-                self.test_gave_up.store(.limit, .release);
-                if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = (now - began) / std.time.ns_per_ms, .longest_quiet_ms = @max(longest_quiet_ns, quiet_ns) / std.time.ns_per_ms, .state = last });
-                log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d})", .{ (now - began) / std.time.ns_per_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
-                return false;
-            }
+            return false;
         }
         // An answer that came after more than one quiet limit: what the
         // thread's state kept going (the census that proves the give-up
-        // reads these).
-        const answered_at = platform.monotonicNow().ns;
-        const waited_ns = answered_at - began;
-        if (waited_ns >= give_up.quiet_ms *| std.time.ns_per_ms) {
-            const longest_ms = @max(longest_quiet_ns, answered_at - working_at) / std.time.ns_per_ms;
-            if (give_up.note) |note| note(.{ .outcome = .answered_late, .waited_ms = waited_ns / std.time.ns_per_ms, .longest_quiet_ms = longest_ms, .state = last });
-            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ waited_ns / std.time.ns_per_ms, give_up.quiet_ms, longest_ms, if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
+        // reads these). The answer's moment is the last look.
+        watch.looked_at = platform.monotonicNow().ns;
+        if (watch.waitedMs() >= give_up.quiet_ms) {
+            const last = watch.last;
+            if (give_up.note) |note| note(.{ .outcome = .answered_late, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
+            log.warn("a host call was answered after {d} ms, past its quiet limit of {d} ms: the Browser's thread kept working (its longest quiet stretch {d} ms, runnable {?}, its CPU time {?d})", .{ watch.waitedMs(), give_up.quiet_ms, watch.longestQuietMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu else null });
         }
         return true;
     }
