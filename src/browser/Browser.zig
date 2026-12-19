@@ -1166,6 +1166,11 @@ pub const Browser = struct {
         _ = try self.runEventLoopBlocking(timeout_ms);
     }
 
+    /// TODO(GH #630): the run-until-idle entry; a stub for its red.
+    pub fn runEventLoopUntilIdle(self: *Browser, bound_ms: u64) !bool {
+        return self.runEventLoopBlocking(bound_ms);
+    }
+
     /// Run the event loop with proper blocking behavior.
     ///
     /// This replaces the old polling + sleep pattern with proper blocking.
