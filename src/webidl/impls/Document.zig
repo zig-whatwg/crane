@@ -2827,9 +2827,14 @@ pub fn call_open(instance: *runtime.Instance, unused1: webidl.Opt(runtime.DOMStr
         return error.InvalidStateError;
     }
 
-    // Steps 3-4: the entry document's origin, before the parser/unload early
-    // returns. document.domain relaxation does not change this comparison.
+    // Step 3: "Let entryDocument be the entry global object's associated
+    // Document."
     const entry_document = documentOfRealm(engine.entryRealm()) orelse instance;
+    // Step 4: "If document's origin is not same origin to entryDocument's
+    // origin, then throw a SecurityError" - before the parser/unload early
+    // returns. Same origin, not same origin-domain: document.domain does not
+    // change it; and the same opaque origin is same origin
+    // (`sameOriginForOpen`).
     if (!try sameOriginForOpen(instance, entry_document)) return error.SecurityError;
     const entry_pin = if (entry_document.ctx.hasEngine())
         try engine.retainValue(entry_document.ctx, .{ .instance = entry_document })
@@ -3091,6 +3096,27 @@ fn documentOfRealm(realm: ?runtime.Context) ?*runtime.Instance {
     return interfaces.Window.get_document(global) catch null;
 }
 
+/// "The document open steps" step 4's test: whether `document`'s origin is
+/// same origin with `entry_document`'s (HTML "same origin" - not "same
+/// origin-domain": document.domain does not change it).
+///
+/// Step 1 of "same origin" is "If A and B are the same opaque origin, then
+/// return true": an opaque origin is the same as itself. HTML shares one
+/// origin between documents - an initial about:blank document and its
+/// creator ("create a new browsing context and document" steps 5.1 and 7),
+/// an about:blank iframe and the data: or sandboxed page that made it, the
+/// about:blank popup of a frame sandboxed with allow-popups-to-escape-sandbox
+/// - and Crane's documents share it as one OriginRecord. Comparing the two
+/// serializations here, as Crane did, called every such pair cross-origin
+/// ("null" is every opaque origin's serialization), and the creator's write
+/// into its own popup threw SecurityError (GitHub #628, [ruling opq1-1]).
+/// All three engines compare by identity at this step: Blink
+/// Document::open (SecurityOrigin::IsSameOriginWith, an opaque origin's
+/// nonce), WebKit Document::open (SecurityOrigin::isSameOriginAs, its
+/// opaqueOriginIdentifier) and Gecko Document::Open (BasePrincipal::
+/// FastEquals, a null principal's unique origin string); Chrome 159,
+/// Firefox 161 and Safari 27.3 let such a frame write into its popup
+/// (wpt-results/lanes/opq1/probes).
 fn sameOriginForOpen(document: *runtime.Instance, entry_document: *runtime.Instance) !bool {
     // A detached document created in this realm inherits its creator's
     // origin, including an opaque origin's identity.
@@ -3099,12 +3125,23 @@ fn sameOriginForOpen(document: *runtime.Instance, entry_document: *runtime.Insta
         documentOfRealm(document.ctx) orelse document
     else
         document;
-    const own = try serializedOrigin(own_document, getInternal(own_document) orelse return false, document.ctx.allocator);
+    const own_internal = getInternal(own_document) orelse return false;
+    const entry_internal = getInternal(entry_document) orelse return false;
+    // "Same origin" step 1: one origin record is one origin, opaque or not -
+    // decided before anything is serialized.
+    if (own_internal.origin != null and own_internal.origin == entry_internal.origin) return true;
+    const own = try serializedOrigin(own_document, own_internal, document.ctx.allocator);
     defer if (own) |value| document.ctx.allocator.free(value);
-    const entry = try serializedOrigin(entry_document, getInternal(entry_document) orelse return false, document.ctx.allocator);
+    const entry = try serializedOrigin(entry_document, entry_internal, document.ctx.allocator);
     defer if (entry) |value| document.ctx.allocator.free(value);
-    if (own == null or entry == null) return false;
-    return std.mem.eql(u8, own.?, entry.?);
+    // Step 1 for two records of one opaque origin (its identity, carried as
+    // a nonce: dom.origin_record), then step 2: two tuple origins with the
+    // same scheme, host and port. A serialization alone ("null") names no
+    // opaque origin.
+    return @import("dom").origin_record.sameOrigin(
+        .{ .serialized = own orelse "null", .record = own_internal.origin },
+        .{ .serialized = entry orelse "null", .record = entry_internal.origin },
+    );
 }
 
 /// open(url, name, features): "1. If this is not fully active, then throw an

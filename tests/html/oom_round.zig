@@ -40,7 +40,7 @@ pub fn run(browser: *browser_mod.Browser, failing: *const FailingAllocator) void
     const event_loop = browser.event_loop orelse return;
     var turns: usize = 0;
     while (turns < loop_settle.bound_ms / turn_ms) : (turns += 1) {
-        _ = browser.runEventLoopBlocking(turn_ms) catch return;
+        _ = browser.runEventLoopUntilIdle(turn_ms) catch return;
         if (failing.has_induced_failure) return;
         if (!event_loop.hasPendingWork()) return;
     }
