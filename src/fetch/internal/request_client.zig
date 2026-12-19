@@ -17,6 +17,34 @@ const InternalRequest = request_mod.InternalRequest;
 const CookieJar = request_mod.CookieJar;
 const PolicyContainer = request_mod.PolicyContainer;
 
+/// The length of an opaque top-level site's serialization
+/// (`writeOpaqueTopLevelSite`): "null", a space, 32 hex digits.
+pub const opaque_top_level_site_len = opaque_site_prefix.len + 32;
+const opaque_site_prefix = "null ";
+
+/// Fetch 2.7 "determine the network partition key" step 4 for an opaque
+/// top-level origin: HTML "obtain a site" step 1 returns the origin itself,
+/// so the key's top-level site is that opaque origin - unique to it, equal
+/// to no other origin's, opaque or not (GitHub #627, [ruling opq1-1]). Its
+/// serialization "null" names no origin, so the site is written with the
+/// origin's identity: "null " and its opaque nonce (dom.origin_record
+/// OriginRecord.opaqueNonce, the identity the storage key already carries),
+/// 32 lowercase hex digits. No tuple site ("scheme://host") has that form,
+/// so the network partition keys of an opaque and of a tuple top-level
+/// origin never meet, and two opaque origins' meet only when they are one
+/// origin. In `buffer`.
+pub fn writeOpaqueTopLevelSite(buffer: *[opaque_top_level_site_len]u8, nonce: u128) []const u8 {
+    return std.fmt.bufPrint(buffer, opaque_site_prefix ++ "{x:0>32}", .{nonce}) catch unreachable;
+}
+
+/// Whether `site` - a network partition key's top-level site - is an opaque
+/// top-level origin's (`writeOpaqueTopLevelSite`): a site that never recurs
+/// once its origin is gone, so nothing keyed by it outlives its Browser
+/// (the HTTP cache keeps such a partition in memory only).
+pub fn isOpaqueTopLevelSite(site: []const u8) bool {
+    return site.len == opaque_top_level_site_len and std.mem.startsWith(u8, site, opaque_site_prefix);
+}
+
 /// What a request takes from its client. Every slice is borrowed for the
 /// call that applies it.
 pub const RequestClient = struct {
@@ -25,7 +53,12 @@ pub const RequestClient = struct {
     /// then stays "client".
     origin: ?[]const u8 = null,
     origin_nonce: ?u128 = null,
-    /// BORROWED serialized top-level site, null for none or an opaque top-level origin.
+    /// The settings object's top-level site, serialized: what "determine the
+    /// network partition key" makes the key of (step 4, "obtain a site" of
+    /// the top-level origin). A tuple origin's site is "scheme://host"; an
+    /// opaque top-level origin IS its site (HTML "obtain a site" step 1), so
+    /// it is written with its identity (`writeOpaqueTopLevelSite`). Null for
+    /// none known. BORROWED.
     top_level_site: ?[]const u8 = null,
     /// What Referrer Policy's "determine request's referrer" takes as the
     /// referrer source of a "client" referrer: a Window's document's URL, a

@@ -1009,3 +1009,71 @@ test "HttpCache: a long-lived cache at its byte cap keeps half its map's unused 
         return error.TombstonesFilledTheMap;
     }
 }
+
+fn ignorePlatformEvent(context: ?*anyopaque, event: *const platform.PlatformEvent) callconv(.c) void {
+    _ = .{ context, event };
+}
+
+test "HttpCache: an opaque top-level site's partition is kept in memory, never in the profile's store" {
+    // GitHub #627, [ruling opq1-a]: an opaque top-level origin's partition
+    // is its own (Fetch 2.8) and lives as long as its Browser: its key
+    // names an origin that never recurs, so the disk level neither keeps
+    // nor reads it. A tuple site's partition, beside it, is kept as before.
+    const testing = std.testing;
+    const request_client = @import("../internal/request_client.zig");
+    var opaque_buf: [request_client.opaque_top_level_site_len]u8 = undefined;
+    const opaque_site = request_client.writeOpaqueTopLevelSite(&opaque_buf, 0x5eed_0000_0000_0000_0000_0000_0000_0001);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const no_events: platform.EventSink = .{ .context = null, .post = ignorePlatformEvent };
+    const make = struct {
+        fn response(partition: []const u8, body: []const u8) !*StoredResponse {
+            return StoredResponse.create(testing.allocator, .{
+                .partition = partition,
+                .url = "https://a.test/r",
+                .status = 200,
+                .headers = &.{.{ .name = "Cache-Control", .value = "max-age=600" }},
+                .body = body,
+                .request_time = 1,
+                .response_time = 2,
+            });
+        }
+    };
+    {
+        const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+        defer platform.destroyBrowserPlatform(browser);
+        const cache = try HttpCache.create(testing.allocator, .{});
+        var sequence = storage.StorageSequence.init(testing.allocator);
+        defer sequence.deinit();
+        try sequence.start();
+        try cache.attachProfile(browser, null, &sequence, null);
+        cache.publish(try make.response(opaque_site, "opaque"));
+        cache.publish(try make.response("https://top.test", "tuple"));
+        // The memory level answers the opaque partition while it lives.
+        const live = cache.lookup(opaque_site, "https://a.test/r", true) orelse return error.TestExpectedHit;
+        try testing.expectEqualStrings("opaque", live.body.bytes);
+        live.release();
+        cache.flushProfile();
+        sequence.stop();
+        cache.close();
+    }
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    const cache = try HttpCache.create(testing.allocator, .{});
+    defer cache.close();
+    var sequence = storage.StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    try cache.attachProfile(browser, null, &sequence, null);
+    const kept = cache.lookup("https://top.test", "https://a.test/r", true) orelse return error.TestExpectedHit;
+    defer kept.release();
+    try testing.expectEqualStrings("tuple", kept.body.bytes);
+    if (cache.lookup(opaque_site, "https://a.test/r", true)) |found| {
+        found.release();
+        return error.TestUnexpectedResult;
+    }
+}
