@@ -11,11 +11,13 @@
 //! The answer is read from its text in one pass (`readAnswer`, GitHub #618)
 //! into the fields Puppeteer's AXNode and AXNode.serialize read (`Payload`),
 //! the rest skipped: projection pushdown, the method of Mison (Li et al.,
-//! "Mison: A Fast JSON Parser for Data Analytics", VLDB 2017), with
-//! std.json's own scanner. Puppeteer JSON.parses the whole message; building
-//! JSON values of it here (an object map per object, every string copied)
-//! was 72-76% of the snapshot's cost over the tree. Strings point into the
-//! text, which the caller keeps for as long as the tree.
+//! "Mison: A Fast JSON Parser for Data Analytics", VLDB 2017). Puppeteer
+//! JSON.parses the whole message; building JSON values of it here (an object
+//! map per object, every string copied) was 72-76% of the snapshot's cost
+//! over the tree. What is skipped is passed over by its structure, never
+//! tokenized (`Reader`: On-demand's skip, and its contract); what is read is
+//! decoded by std.json. Strings point into the text, which the caller keeps
+//! for as long as the tree.
 //!
 //! std only, so the MCP server (snapshot.zig, which serializes and prints
 //! the kept nodes) and the differential suite's harness (tools/mcp_diff,
@@ -223,7 +225,7 @@ pub fn truthy(value: ?std.json.Value) bool {
 }
 
 // ----------------------------------------------------------------------
-// The answer's text, read in one pass
+// The answer's text, read by its structure
 // ----------------------------------------------------------------------
 
 /// What an Accessibility.getFullAXTree answer says.
@@ -242,8 +244,9 @@ pub const ReadError = std.json.ParseError(Scanner);
 /// Read a CDP answer's whole message, `text`, for its `error` or its
 /// `result.nodes`, keys in any order (a repeated key: the last), every other
 /// key skipped. Strings point into `text`, unless they had escapes to decode
-/// (those, and everything else, are in `arena`); decoded as std.json decodes
-/// them - it is std.json's scanner. Text that is not one JSON object is an
+/// (those, and everything else, are in `arena`); what is read is decoded as
+/// std.json decodes it. What is skipped is passed over by its structure
+/// (`Reader`: the On-demand contract). Text that is not one JSON object is an
 /// error.
 pub fn readAnswer(arena: Allocator, text: []const u8) ReadError!Answer {
     var stats: ReadStats = .{};
@@ -260,73 +263,433 @@ pub const ReadStats = struct {
 
 /// `readAnswer`, counting into `stats` (Debug).
 pub fn readAnswerStats(arena: Allocator, text: []const u8, stats: *ReadStats) ReadError!Answer {
-    _ = stats;
-    var scanner = Scanner.initCompleteInput(arena, text);
-    defer scanner.deinit();
-    if (try scanner.next() != .object_begin) return error.UnexpectedToken;
-    var nodes: ?[]const Payload = null;
-    var failed: ?[]const u8 = null;
-    while (try key(arena, &scanner)) |k| {
-        if (eql(k, "error")) {
-            failed = try readError(arena, &scanner);
-        } else if (eql(k, "result")) {
-            nodes = try readResult(arena, &scanner);
-        } else try scanner.skipValue();
-    }
-    if (try scanner.next() != .end_of_document) return error.UnexpectedToken;
-    if (failed) |message| return .{ .failed = message };
-    return .{ .nodes = nodes };
+    var reader: Reader = .{ .arena = arena, .text = text, .stats = stats };
+    return answerOf(arena, &reader);
 }
 
 /// Read a JSON array of AXNodes (`text`, as an answer's `result.nodes`):
 /// its object items, in order.
 pub fn readNodes(arena: Allocator, text: []const u8) ReadError![]const Payload {
-    var scanner = Scanner.initCompleteInput(arena, text);
-    defer scanner.deinit();
-    const nodes = (try readNodeArray(arena, &scanner)) orelse return error.UnexpectedToken;
-    if (try scanner.next() != .end_of_document) return error.UnexpectedToken;
+    var stats: ReadStats = .{};
+    var reader: Reader = .{ .arena = arena, .text = text, .stats = &stats };
+    return nodesOf(arena, &reader);
+}
+
+// The fields read, over either source: `Reader` (the answer's structure) or,
+// in tests, `ScannerReader` (std.json's scanner, every byte tokenized: the
+// reference the reader is checked against).
+
+fn answerOf(arena: Allocator, r: anytype) ReadError!Answer {
+    if (!try r.beginDocument(.object)) return error.UnexpectedToken;
+    var nodes: ?[]const Payload = null;
+    var failed: ?[]const u8 = null;
+    var members: Members = .{};
+    while (try r.key(&members)) |k| {
+        if (eql(k, "error")) {
+            failed = try readError(r);
+        } else if (eql(k, "result")) {
+            nodes = try readResult(arena, r);
+        } else try r.skipValue();
+    }
+    try r.endDocument();
+    if (failed) |message| return .{ .failed = message };
+    return .{ .nodes = nodes };
+}
+
+fn nodesOf(arena: Allocator, r: anytype) ReadError![]const Payload {
+    const nodes = (try readNodeArray(arena, r)) orelse return error.UnexpectedToken;
+    try r.endDocument();
     return nodes;
 }
 
-/// The next key of the object being read, or null at its end.
-fn key(arena: Allocator, scanner: *Scanner) ReadError!?[]const u8 {
-    return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
-        .object_end => null,
-        .string, .allocated_string => |s| s,
-        else => error.UnexpectedToken,
-    };
-}
-
-/// Whether the next value is an object; if not, it is skipped.
-fn enterObject(scanner: *Scanner) ReadError!bool {
-    if (try scanner.peekNextTokenType() != .object_begin) {
-        try scanner.skipValue();
-        return false;
+fn readError(r: anytype) ReadError![]const u8 {
+    var message: []const u8 = "error";
+    if (!try r.enterObject()) return message;
+    var members: Members = .{};
+    while (try r.key(&members)) |k| {
+        if (eql(k, "message")) {
+            message = (try r.readString()) orelse "error";
+        } else try r.skipValue();
     }
-    _ = try scanner.next();
-    return true;
+    return message;
 }
 
-/// Whether the next value is an array; if not, it is skipped.
-fn enterArray(scanner: *Scanner) ReadError!bool {
-    if (try scanner.peekNextTokenType() != .array_begin) {
-        try scanner.skipValue();
-        return false;
+fn readResult(arena: Allocator, r: anytype) ReadError!?[]const Payload {
+    var nodes: ?[]const Payload = null;
+    if (!try r.enterObject()) return null;
+    var members: Members = .{};
+    while (try r.key(&members)) |k| {
+        if (eql(k, "nodes")) {
+            nodes = try readNodeArray(arena, r);
+        } else try r.skipValue();
     }
-    _ = try scanner.next();
-    return true;
+    return nodes;
 }
 
-/// Whether the array being read has another item (false: its end, taken).
-fn more(scanner: *Scanner) ReadError!bool {
-    if (try scanner.peekNextTokenType() != .array_end) return true;
-    _ = try scanner.next();
-    return false;
+/// The next value's object items as AXNodes, or null (skipped) when it is
+/// not an array.
+fn readNodeArray(arena: Allocator, r: anytype) ReadError!?[]const Payload {
+    if (!try r.enterArray()) return null;
+    var nodes: std.ArrayList(Payload) = .empty;
+    var items: Items = .{};
+    while (try r.more(&items)) {
+        if (!try r.enterObject()) continue;
+        try nodes.append(arena, try readNode(arena, r));
+    }
+    return nodes.items;
 }
+
+/// An AXNode's fields; its '{' is read.
+fn readNode(arena: Allocator, r: anytype) ReadError!Payload {
+    var node: Payload = .{};
+    var members: Members = .{};
+    while (try r.key(&members)) |k| {
+        if (eql(k, "nodeId")) {
+            node.node_id = (try r.readString()) orelse "";
+        } else if (eql(k, "ignored")) {
+            node.ignored = truthy(try r.readValue());
+        } else if (eql(k, "role")) {
+            node.role = (try readAXValue(r)).string();
+        } else if (eql(k, "name")) {
+            node.name = try readAXValue(r);
+        } else if (eql(k, "value")) {
+            node.value = try readAXValue(r);
+        } else if (eql(k, "description")) {
+            node.description = try readAXValue(r);
+        } else if (eql(k, "properties")) {
+            node.properties = try readProperties(arena, r);
+        } else if (eql(k, "childIds")) {
+            node.child_ids = try readChildIds(arena, r);
+        } else if (eql(k, "backendDOMNodeId")) {
+            const id = try r.readValue();
+            node.backend_node_id = if (id == .integer and id.integer != 0) id.integer else null;
+        } else try r.skipValue();
+    }
+    return node;
+}
+
+/// An AXValue: its `value` (its `type`, `sources` and `relatedNodes`
+/// skipped).
+fn readAXValue(r: anytype) ReadError!AXValue {
+    var out: AXValue = .{};
+    if (!try r.enterObject()) return out;
+    out.object = true;
+    var members: Members = .{};
+    while (try r.key(&members)) |k| {
+        if (eql(k, "value")) {
+            out.value = try r.readValue();
+        } else try r.skipValue();
+    }
+    return out;
+}
+
+fn readProperties(arena: Allocator, r: anytype) ReadError![]const Property {
+    if (!try r.enterArray()) return &.{};
+    var list: std.ArrayList(Property) = .empty;
+    var items: Items = .{};
+    while (try r.more(&items)) {
+        if (!try r.enterObject()) continue;
+        var property: Property = .{};
+        var members: Members = .{};
+        while (try r.key(&members)) |k| {
+            if (eql(k, "name")) {
+                property.name = (try r.readString()) orelse "";
+            } else if (eql(k, "value")) {
+                // The AXValue's own value; undefined when it is not an
+                // object.
+                const v = try readAXValue(r);
+                property.value = if (v.object) v.value else null;
+            } else try r.skipValue();
+        }
+        try list.append(arena, property);
+    }
+    return list.items;
+}
+
+fn readChildIds(arena: Allocator, r: anytype) ReadError![]const []const u8 {
+    if (!try r.enterArray()) return &.{};
+    var ids: std.ArrayList([]const u8) = .empty;
+    var items: Items = .{};
+    while (try r.more(&items)) {
+        if (try r.readString()) |id| try ids.append(arena, id);
+    }
+    return ids.items;
+}
+
+/// Where an object's members are: before its first, or after one.
+const Members = struct { first: bool = true };
+/// Where an array's items are: before its first, or after one.
+const Items = struct { first: bool = true };
+
+/// The answer's text read by its STRUCTURE (GitHub #618): the values
+/// Puppeteer's AXNode reads are decoded as std.json decodes them; every
+/// other value - name sources, chromeRole, ignoredReasons, parentId,
+/// frameId, each AXValue's type, most of an answer's bytes - is passed over
+/// without being tokenized, 16 bytes at a time to the next byte that
+/// matters (a quote, a bracket, a backslash), its depth counted. This is
+/// the skip of On-demand JSON (Keiser and Lemire, "On-demand JSON: A better
+/// way to parse documents?", Software: Practice and Experience 54(6), 2024),
+/// whose structural characters are simdjson's stage 1 (Langdale and Lemire,
+/// "Parsing Gigabytes of JSON per Second", VLDB Journal 28(6), 2019), done
+/// in one pass with no index: a getFullAXTree answer is read once, and
+/// a fifth of it is decoded.
+///
+/// ITS CONTRACT IS ON-DEMAND'S, NOT A VALIDATOR'S. A value the reader
+/// decodes is checked by std.json in full. A value it passes over is
+/// checked for STRUCTURE only: its brackets balance and pair, its strings
+/// end, their escapes are JSON's and hold no control byte, a scalar is made
+/// of a scalar's bytes - but its commas, colons, number grammar and UTF-8
+/// are not checked, so text std.json refuses can read as an answer when
+/// the fault is inside a skipped value. The answers it reads are Crane's
+/// own CDP encoder's (json_rpc.Compiled, which Debug builds check against
+/// std.json.Stringify) and Chrome's; whatever it is given, a fault is an
+/// error or the same answer, never a read out of bounds (the byte-flip fuzz
+/// below). Use std.json to validate.
+const Reader = struct {
+    arena: Allocator,
+    text: []const u8,
+    at: usize = 0,
+    stats: *ReadStats,
+
+    /// Nesting a skipped value may have: deeper is an error.
+    const max_depth = 1024;
+
+    /// The next byte that is not JSON whitespace (`at` moves to it).
+    fn peek(self: *Reader) ReadError!u8 {
+        while (self.at < self.text.len) : (self.at += 1) {
+            switch (self.text[self.at]) {
+                ' ', '\t', '\n', '\r' => {},
+                else => |c| return c,
+            }
+        }
+        return error.UnexpectedEndOfInput;
+    }
+
+    fn beginDocument(self: *Reader, comptime kind: enum { object, array }) ReadError!bool {
+        if (try self.peek() != (if (kind == .object) '{' else '[')) return false;
+        self.at += 1;
+        return true;
+    }
+
+    /// After the document's value: whitespace, then its end.
+    fn endDocument(self: *Reader) ReadError!void {
+        _ = self.peek() catch |err| switch (err) {
+            error.UnexpectedEndOfInput => return,
+            else => return err,
+        };
+        return error.SyntaxError;
+    }
+
+    /// The object's next key (its ':' taken), or null at its '}' (taken).
+    fn key(self: *Reader, members: *Members) ReadError!?[]const u8 {
+        var c = try self.peek();
+        if (c == '}') {
+            self.at += 1;
+            return null;
+        }
+        if (!members.first) {
+            if (c != ',') return error.SyntaxError;
+            self.at += 1;
+            c = try self.peek();
+        }
+        members.first = false;
+        if (c != '"') return error.SyntaxError;
+        const start = self.at;
+        try self.passString();
+        const token = self.text[start..self.at];
+        // A key with no escape is its bytes; one with an escape decoded.
+        const name = if (std.mem.indexOfScalar(u8, token, '\\') == null) token[1 .. token.len - 1] else try self.decodeString(token);
+        if (try self.peek() != ':') return error.SyntaxError;
+        self.at += 1;
+        return name;
+    }
+
+    /// Whether the array has another item (false: its ']', taken).
+    fn more(self: *Reader, items: *Items) ReadError!bool {
+        const c = try self.peek();
+        if (c == ']') {
+            self.at += 1;
+            return false;
+        }
+        if (!items.first) {
+            if (c != ',') return error.SyntaxError;
+            self.at += 1;
+        }
+        items.first = false;
+        return true;
+    }
+
+    /// Whether the next value is an object ('{' taken); if not, skipped.
+    fn enterObject(self: *Reader) ReadError!bool {
+        if (try self.peek() != '{') {
+            try self.skipValue();
+            return false;
+        }
+        self.at += 1;
+        return true;
+    }
+
+    /// Whether the next value is an array ('[' taken); if not, skipped.
+    fn enterArray(self: *Reader) ReadError!bool {
+        if (try self.peek() != '[') {
+            try self.skipValue();
+            return false;
+        }
+        self.at += 1;
+        return true;
+    }
+
+    /// The next value, passed over by its structure.
+    fn skipValue(self: *Reader) ReadError!void {
+        _ = try self.peek();
+        const start = self.at;
+        try self.passValue();
+        if (builtin.mode == .debug) self.stats.skipped_bytes += self.at - start;
+    }
+
+    fn passValue(self: *Reader) ReadError!void {
+        switch (self.text[self.at]) {
+            '"' => try self.passString(),
+            '{', '[' => try self.passContainer(),
+            else => try self.passScalar(),
+        }
+    }
+
+    /// From a string's opening quote to past its closing one. Its escapes
+    /// are JSON's (`\uXXXX` with four hex digits) and it holds no control
+    /// byte; its UTF-8 is not checked.
+    fn passString(self: *Reader) ReadError!void {
+        const t = self.text;
+        var i = self.at + 1;
+        while (true) {
+            i = nextInString(t, i) orelse return error.UnexpectedEndOfInput;
+            switch (t[i]) {
+                '"' => {
+                    self.at = i + 1;
+                    return;
+                },
+                '\\' => i = try escapeEnd(t, i),
+                else => return error.SyntaxError,
+            }
+        }
+    }
+
+    /// From an object's or an array's opening bracket to past its closing
+    /// one: each closing bracket the kind its opening one was, every string
+    /// passed as `passString` passes it, a backslash outside a string an
+    /// error.
+    fn passContainer(self: *Reader) ReadError!void {
+        const t = self.text;
+        // One bit per open level: set for an object.
+        var kinds: [max_depth / 8]u8 = undefined;
+        var depth: usize = 0;
+        var i = self.at;
+        while (true) {
+            i = nextStructural(t, i) orelse return error.UnexpectedEndOfInput;
+            const c = t[i];
+            switch (c) {
+                '"' => {
+                    self.at = i;
+                    try self.passString();
+                    i = self.at;
+                },
+                '{', '[' => {
+                    if (depth == max_depth) return error.SyntaxError;
+                    const bit: u8 = @as(u8, 1) << @intCast(depth % 8);
+                    if (c == '{') kinds[depth / 8] |= bit else kinds[depth / 8] &= ~bit;
+                    depth += 1;
+                    i += 1;
+                },
+                '}', ']' => {
+                    // `depth` is 1 or more: the first byte is an opening
+                    // bracket, and the level a closing one ends returns.
+                    if (depth == 0) return error.SyntaxError;
+                    depth -= 1;
+                    const object = kinds[depth / 8] & (@as(u8, 1) << @intCast(depth % 8)) != 0;
+                    if (object != (c == '}')) return error.SyntaxError;
+                    i += 1;
+                    if (depth == 0) {
+                        self.at = i;
+                        return;
+                    }
+                },
+                // A backslash outside a string.
+                else => return error.SyntaxError,
+            }
+        }
+    }
+
+    /// A number, true, false or null: a byte such a value starts with, then
+    /// the bytes such values are made of (its grammar is not checked).
+    fn passScalar(self: *Reader) ReadError!void {
+        const t = self.text;
+        var i = self.at;
+        switch (t[i]) {
+            '-', '0'...'9', 't', 'f', 'n' => {},
+            else => return error.SyntaxError,
+        }
+        i += 1;
+        while (i < t.len) : (i += 1) switch (t[i]) {
+            '0'...'9', 'a'...'z', 'A'...'Z', '.', '+', '-' => {},
+            else => break,
+        };
+        self.at = i;
+    }
+
+    /// The next value when a string (decoded as std.json decodes it), else
+    /// skipped.
+    fn readString(self: *Reader) ReadError!?[]const u8 {
+        if (try self.peek() != '"') {
+            try self.skipValue();
+            return null;
+        }
+        return try self.stringValue();
+    }
+
+    fn stringValue(self: *Reader) ReadError![]const u8 {
+        const start = self.at;
+        try self.passString();
+        const token = self.text[start..self.at];
+        const body = token[1 .. token.len - 1];
+        // Printable ASCII with no escape is what std.json decodes it to.
+        if (printableAscii(body)) {
+            if (builtin.mode == .debug) self.stats.decoded_bytes += token.len;
+            return body;
+        }
+        return self.decodeString(token);
+    }
+
+    /// A string token (its quotes included), decoded by std.json's scanner:
+    /// a string with no escape points into the text.
+    fn decodeString(self: *Reader, token: []const u8) ReadError![]const u8 {
+        if (builtin.mode == .debug) self.stats.decoded_bytes += token.len;
+        var scanner = Scanner.initCompleteInput(self.arena, token);
+        defer scanner.deinit();
+        return switch (try scanner.nextAllocMax(self.arena, .alloc_if_needed, token.len)) {
+            .string, .allocated_string => |s| s,
+            else => error.UnexpectedToken,
+        };
+    }
+
+    /// The next value as std.json reads it into a Value: its extent found
+    /// by structure, then decoded by std.json in full.
+    fn readValue(self: *Reader) ReadError!std.json.Value {
+        if (try self.peek() == '"') return .{ .string = try self.stringValue() };
+        const start = self.at;
+        try self.passValue();
+        const token = self.text[start..self.at];
+        if (builtin.mode == .debug) self.stats.decoded_bytes += token.len;
+        var scanner = Scanner.initCompleteInput(self.arena, token);
+        defer scanner.deinit();
+        const value = try valueOf(self.arena, &scanner);
+        if (try scanner.next() != .end_of_document) return error.UnexpectedToken;
+        return value;
+    }
+};
 
 /// The next value as std.json reads it into a Value (`.alloc_if_needed`:
 /// a string with no escape points into the text).
-fn readValue(arena: Allocator, scanner: *Scanner) ReadError!std.json.Value {
+fn valueOf(arena: Allocator, scanner: *Scanner) ReadError!std.json.Value {
     switch (try scanner.peekNextTokenType()) {
         .string => return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
             .string, .allocated_string => |s| .{ .string = s },
@@ -341,122 +704,142 @@ fn readValue(arena: Allocator, scanner: *Scanner) ReadError!std.json.Value {
     }
 }
 
-/// The next value when a string, else skipped.
-fn readString(arena: Allocator, scanner: *Scanner) ReadError!?[]const u8 {
-    if (try scanner.peekNextTokenType() != .string) {
-        try scanner.skipValue();
-        return null;
+const ByteVector = @Vector(16, u8);
+
+fn splat(c: u8) ByteVector {
+    return @splat(c);
+}
+
+/// 1 where `cond` holds, else 0: compares joined as integers.
+fn flags(cond: @Vector(16, bool)) ByteVector {
+    return @select(u8, cond, splat(1), splat(0));
+}
+
+/// The first index from `i` holding a byte a string's skip stops at: a
+/// quote, a backslash or a control byte.
+fn nextInString(t: []const u8, from: usize) ?usize {
+    var i = from;
+    while (i + 16 <= t.len) : (i += 16) {
+        const chunk: ByteVector = t[i..][0..16].*;
+        const hits = flags(chunk == splat('"')) | flags(chunk == splat('\\')) | flags(chunk < splat(0x20));
+        if (std.simd.firstTrue(hits != splat(0))) |k| return i + k;
     }
-    return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
-        .string, .allocated_string => |s| s,
-        else => error.UnexpectedToken,
+    while (i < t.len) : (i += 1) switch (t[i]) {
+        '"', '\\', 0...0x1f => return i,
+        else => {},
     };
+    return null;
 }
 
-fn readError(arena: Allocator, scanner: *Scanner) ReadError![]const u8 {
-    var message: []const u8 = "error";
-    if (!try enterObject(scanner)) return message;
-    while (try key(arena, scanner)) |k| {
-        if (eql(k, "message")) {
-            message = (try readString(arena, scanner)) orelse "error";
-        } else try scanner.skipValue();
+/// The first index from `i` holding a byte a container's skip stops at: a
+/// quote, a bracket or a backslash.
+fn nextStructural(t: []const u8, from: usize) ?usize {
+    var i = from;
+    while (i + 16 <= t.len) : (i += 16) {
+        const chunk: ByteVector = t[i..][0..16].*;
+        const hits = flags(chunk == splat('"')) | flags(chunk == splat('\\')) |
+            flags(chunk == splat('[')) | flags(chunk == splat(']')) | flags(chunk == splat('{')) | flags(chunk == splat('}'));
+        if (std.simd.firstTrue(hits != splat(0))) |k| return i + k;
     }
-    return message;
+    while (i < t.len) : (i += 1) switch (t[i]) {
+        '"', '\\', '{', '}', '[', ']' => return i,
+        else => {},
+    };
+    return null;
 }
 
-fn readResult(arena: Allocator, scanner: *Scanner) ReadError!?[]const Payload {
-    var nodes: ?[]const Payload = null;
-    if (!try enterObject(scanner)) return null;
-    while (try key(arena, scanner)) |k| {
-        if (eql(k, "nodes")) {
-            nodes = try readNodeArray(arena, scanner);
-        } else try scanner.skipValue();
+/// Past the escape at `t[i]` (a backslash): `\"`, `\\`, `\/`, `\b`, `\f`,
+/// `\n`, `\r`, `\t` or `\u` with four hex digits.
+fn escapeEnd(t: []const u8, i: usize) ReadError!usize {
+    if (i + 1 >= t.len) return error.UnexpectedEndOfInput;
+    switch (t[i + 1]) {
+        '"', '\\', '/', 'b', 'f', 'n', 'r', 't' => return i + 2,
+        'u' => {
+            if (i + 6 > t.len) return error.UnexpectedEndOfInput;
+            for (t[i + 2 .. i + 6]) |h| if (!std.ascii.isHex(h)) return error.SyntaxError;
+            return i + 6;
+        },
+        else => return error.SyntaxError,
     }
-    return nodes;
 }
 
-/// The next value's object items as AXNodes, or null (skipped) when it is
-/// not an array.
-fn readNodeArray(arena: Allocator, scanner: *Scanner) ReadError!?[]const Payload {
-    if (!try enterArray(scanner)) return null;
-    var nodes: std.ArrayList(Payload) = .empty;
-    while (try more(scanner)) {
-        if (!try enterObject(scanner)) continue;
-        try nodes.append(arena, try readNode(arena, scanner));
+fn printableAscii(text: []const u8) bool {
+    for (text) |c| if (c < 0x20 or c > 0x7e or c == '\\') return false;
+    return true;
+}
+
+/// The reference the reader is checked against (tests): std.json's
+/// scanner, every byte tokenized - batch 1's reader.
+const ScannerReader = struct {
+    arena: Allocator,
+    scanner: Scanner,
+
+    fn beginDocument(self: *ScannerReader, comptime kind: enum { object, array }) ReadError!bool {
+        if (kind == .object) return try self.scanner.next() == .object_begin;
+        return self.enterArray();
     }
-    return nodes.items;
-}
 
-/// An AXNode's fields; its object_begin is read.
-fn readNode(arena: Allocator, scanner: *Scanner) ReadError!Payload {
-    var node: Payload = .{};
-    while (try key(arena, scanner)) |k| {
-        if (eql(k, "nodeId")) {
-            node.node_id = (try readString(arena, scanner)) orelse "";
-        } else if (eql(k, "ignored")) {
-            node.ignored = truthy(try readValue(arena, scanner));
-        } else if (eql(k, "role")) {
-            node.role = (try readAXValue(arena, scanner)).string();
-        } else if (eql(k, "name")) {
-            node.name = try readAXValue(arena, scanner);
-        } else if (eql(k, "value")) {
-            node.value = try readAXValue(arena, scanner);
-        } else if (eql(k, "description")) {
-            node.description = try readAXValue(arena, scanner);
-        } else if (eql(k, "properties")) {
-            node.properties = try readProperties(arena, scanner);
-        } else if (eql(k, "childIds")) {
-            node.child_ids = try readChildIds(arena, scanner);
-        } else if (eql(k, "backendDOMNodeId")) {
-            const id = try readValue(arena, scanner);
-            node.backend_node_id = if (id == .integer and id.integer != 0) id.integer else null;
-        } else try scanner.skipValue();
+    fn endDocument(self: *ScannerReader) ReadError!void {
+        if (try self.scanner.next() != .end_of_document) return error.UnexpectedToken;
     }
-    return node;
-}
 
-/// An AXValue: its `value` (its `type`, `sources` and `relatedNodes`
-/// skipped).
-fn readAXValue(arena: Allocator, scanner: *Scanner) ReadError!AXValue {
-    var out: AXValue = .{};
-    if (!try enterObject(scanner)) return out;
-    out.object = true;
-    while (try key(arena, scanner)) |k| {
-        if (eql(k, "value")) {
-            out.value = try readValue(arena, scanner);
-        } else try scanner.skipValue();
+    fn key(self: *ScannerReader, _: *Members) ReadError!?[]const u8 {
+        return switch (try self.scanner.nextAllocMax(self.arena, .alloc_if_needed, self.scanner.input.len)) {
+            .object_end => null,
+            .string, .allocated_string => |s| s,
+            else => error.UnexpectedToken,
+        };
     }
-    return out;
-}
 
-fn readProperties(arena: Allocator, scanner: *Scanner) ReadError![]const Property {
-    if (!try enterArray(scanner)) return &.{};
-    var list: std.ArrayList(Property) = .empty;
-    while (try more(scanner)) {
-        if (!try enterObject(scanner)) continue;
-        var property: Property = .{};
-        while (try key(arena, scanner)) |k| {
-            if (eql(k, "name")) {
-                property.name = (try readString(arena, scanner)) orelse "";
-            } else if (eql(k, "value")) {
-                // The AXValue's own value; undefined when it is not an
-                // object.
-                const v = try readAXValue(arena, scanner);
-                property.value = if (v.object) v.value else null;
-            } else try scanner.skipValue();
+    fn more(self: *ScannerReader, _: *Items) ReadError!bool {
+        if (try self.scanner.peekNextTokenType() != .array_end) return true;
+        _ = try self.scanner.next();
+        return false;
+    }
+
+    fn enterObject(self: *ScannerReader) ReadError!bool {
+        if (try self.scanner.peekNextTokenType() != .object_begin) {
+            try self.scanner.skipValue();
+            return false;
         }
-        try list.append(arena, property);
+        _ = try self.scanner.next();
+        return true;
     }
-    return list.items;
-}
 
-fn readChildIds(arena: Allocator, scanner: *Scanner) ReadError![]const []const u8 {
-    if (!try enterArray(scanner)) return &.{};
-    var ids: std.ArrayList([]const u8) = .empty;
-    while (try more(scanner)) {
-        if (try readString(arena, scanner)) |id| try ids.append(arena, id);
+    fn enterArray(self: *ScannerReader) ReadError!bool {
+        if (try self.scanner.peekNextTokenType() != .array_begin) {
+            try self.scanner.skipValue();
+            return false;
+        }
+        _ = try self.scanner.next();
+        return true;
     }
-    return ids.items;
+
+    fn skipValue(self: *ScannerReader) ReadError!void {
+        try self.scanner.skipValue();
+    }
+
+    fn readString(self: *ScannerReader) ReadError!?[]const u8 {
+        if (try self.scanner.peekNextTokenType() != .string) {
+            try self.scanner.skipValue();
+            return null;
+        }
+        return switch (try self.scanner.nextAllocMax(self.arena, .alloc_if_needed, self.scanner.input.len)) {
+            .string, .allocated_string => |s| s,
+            else => error.UnexpectedToken,
+        };
+    }
+
+    fn readValue(self: *ScannerReader) ReadError!std.json.Value {
+        return valueOf(self.arena, &self.scanner);
+    }
+};
+
+/// `readAnswer` by the reference (tests).
+fn referenceAnswer(arena: Allocator, text: []const u8) ReadError!Answer {
+    var reader: ScannerReader = .{ .arena = arena, .scanner = Scanner.initCompleteInput(arena, text) };
+    defer reader.scanner.deinit();
+    return answerOf(arena, &reader);
 }
 
 /// AXNode.createTree: the nodes by id, children from childIds; the root is
@@ -710,4 +1093,267 @@ test "readAnswer passes over the values Puppeteer never reads without tokenizing
     try std.testing.expect(stats.skipped_bytes * 2 >= text.len);
     // ... and what is decoded is the rest at most.
     try std.testing.expect(stats.decoded_bytes + stats.skipped_bytes <= text.len);
+}
+
+/// `answer` as JSON text: two answers are the same when these are (tests).
+fn answerText(arena: Allocator, answer: Answer) ![]const u8 {
+    return std.json.Stringify.valueAlloc(arena, answer, .{});
+}
+
+/// A reading: the answer's JSON text, or the error's name (tests).
+fn readingOf(arena: Allocator, text: []const u8, comptime reference: bool) ![]const u8 {
+    const answer = (if (reference) referenceAnswer(arena, text) else readAnswer(arena, text)) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return std.fmt.allocPrint(arena, "error.{s}", .{@errorName(err)}),
+    };
+    return answerText(arena, answer);
+}
+
+test "the reader reads every answer above as std.json's scanner reads it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const texts = [_][]const u8{
+        try sampleAnswer(arena, 40),
+        "{\"id\":4,\"result\":{\"other\":[1,{\"a\":[]}],\"nodes\":[{\"childIds\":[\"2\",\"x\",3],\"backendDOMNodeId\":7,\"name\":{\"value\":\"T\",\"sources\":[{\"v\":\"[{\\\"\"}]},\"properties\":[{\"value\":{\"value\":true},\"name\":\"focusable\"},7,{\"value\":{\"type\":\"token\"}}],\"role\":{\"value\":\"heading\"},\"ignored\":false,\"nodeId\":\"1\"},\"not a node\",{\"nodeId\":3,\"ignored\":1,\"role\":\"button\",\"backendDOMNodeId\":1.5,\"properties\":{},\"childIds\":\"2\"}]},\"sessionId\":\"S\"}",
+        "{\"id\":1,\"error\":{\"code\":-32000,\"message\":\"Frame not found\"}}",
+        "{\"error\":{\"message\":5},\"id\":1}",
+        "{\"error\":\"x\",\"result\":{\"nodes\":[]}}",
+        "{\"id\":1,\"result\":{}}",
+        "{\"id\":1,\"result\":{\"nodes\":{}}}",
+        "{\"id\":1,\"result\":[]}",
+        " \t\n{ \"result\" : { \"nodes\" : [ { \"nodeId\" : \"1\" , \"name\" : { \"value\" : [ 1 , { \"a\" : null } ] } } ] } } \r\n",
+        "{\"result\":{\"nod\\u0065s\":[{\"node\\u0049d\":\"7\",\"ign\\\"ored\":true}]}}",
+        "{\"result\":{\"nodes\":[{\"nodeId\":\"caf\\u00e9 \\ud83d\\ude00\",\"name\":{\"value\":\"raw caf\xc3\xa9\"},\"properties\":[{\"name\":\"a\\/b\",\"value\":{\"value\":-1.5e3}}]}]}}",
+        "[]",
+        "{\"id\":1,",
+        "",
+        "{\"result\":{\"nodes\":[{\"nodeId\":\"\\ud83d\"}]}}",
+        "{\"result\":{\"nodes\":[]}} x",
+        "{\"result\":{\"nodes\":[]},}",
+        "{\"result\":{\"nodes\":[1,]}}",
+        "{\"result\" {\"nodes\":[]}}",
+    };
+    for (texts) |text| {
+        const want = try readingOf(arena, text, true);
+        const got = try readingOf(arena, text, false);
+        if (!std.mem.eql(u8, want, got)) std.debug.print("text: {s}\n reference: {s}\n reader:    {s}\n", .{ text, want, got });
+        try std.testing.expectEqualStrings(want, got);
+    }
+}
+
+test "the reader passes over a skipped value's quotes, escapes and brackets at every offset of its 16-byte steps" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const tails = [_][]const u8{ "\\\"", "\\\\", "\\\\\\\"", "\\u005d", "]", "}", "[{", "\\/" };
+    for (0..40) |pad| for (tails) |tail| {
+        const filler = try arena.alloc(u8, pad);
+        @memset(filler, 'a');
+        const text = try std.fmt.allocPrint(arena, "{{\"skip\":[\"{s}{s}\",{{\"k\":\"{s}{s}\"}}],\"result\":{{\"nodes\":[{{\"nodeId\":\"{s}{s}\"}}]}}}}", .{ filler, tail, tail, filler, filler, tail });
+        const want = try readingOf(arena, text, true);
+        const got = try readingOf(arena, text, false);
+        try std.testing.expectEqualStrings(want, got);
+    };
+}
+
+test "every proper prefix of an answer is an error, never a read past its end" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text = try sampleAnswer(arena, 3);
+    for (0..text.len) |n| {
+        if (readAnswer(arena, text[0..n])) |_| {
+            std.debug.print("a prefix of {d} bytes read as an answer\n", .{n});
+            return error.TestUnexpectedResult;
+        } else |err| if (err == error.OutOfMemory) return err;
+    }
+}
+
+test "the On-demand contract: a fault std.json refuses inside a skipped value reads as the answer, outside one it is an error" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Inside a skipped value: a missing comma, a bad number, invalid UTF-8.
+    for ([_][]const u8{ "[1 2]", "{\"a\" 1}", "01.", "\"\xff\"" }) |fault| {
+        const text = try std.fmt.allocPrint(arena, "{{\"x\":{s},\"result\":{{\"nodes\":[{{\"nodeId\":\"1\"}}]}}}}", .{fault});
+        try std.testing.expect(std.mem.startsWith(u8, try readingOf(arena, text, true), "error."));
+        try std.testing.expectEqualStrings("{\"nodes\":[{\"node_id\":\"1\",\"ignored\":false,\"role\":null,\"name\":{\"object\":false,\"value\":null},\"value\":{\"object\":false,\"value\":null},\"description\":{\"object\":false,\"value\":null},\"properties\":[],\"child_ids\":[],\"backend_node_id\":null}]}", try readingOf(arena, text, false));
+    }
+    // Its structure is checked: unpaired brackets, an unended string, a bad
+    // escape, a control byte, a backslash outside a string.
+    for ([_][]const u8{ "[1}", "{\"a\":[}", "\"abc", "\"\\x\"", "\"a\x01\"", "[\\]", "[1,{]" }) |fault| {
+        const text = try std.fmt.allocPrint(arena, "{{\"x\":{s},\"result\":{{\"nodes\":[]}}}}", .{fault});
+        try std.testing.expect(std.mem.startsWith(u8, try readingOf(arena, text, false), "error."));
+    }
+}
+
+/// Fuzz: a random answer (tests). Each skipped member's value range is put
+/// in `skipped`.
+const Generator = struct {
+    random: std.Random,
+    arena: Allocator,
+    out: std.ArrayList(u8) = .empty,
+    skipped: std.ArrayList([2]usize) = .empty,
+
+    fn ws(g: *Generator) !void {
+        if (g.random.uintLessThan(u8, 8) == 0) try g.out.appendSlice(g.arena, (" \t\n\r")[0 .. g.random.uintLessThan(usize, 4) + 1]);
+    }
+
+    fn string(g: *Generator) !void {
+        const pieces = [_][]const u8{ "a", "Zz", " ", "\\\"", "\\\\", "\\/", "\\n", "\\u00e9", "\\uD83D\\uDE00", "[", "]", "{", "}", ",", ":", "\xc3\xa9", "0123456789abcdef" };
+        try g.out.append(g.arena, '"');
+        for (0..g.random.uintLessThan(usize, 12)) |_| try g.out.appendSlice(g.arena, pieces[g.random.uintLessThan(usize, pieces.len)]);
+        try g.out.append(g.arena, '"');
+    }
+
+    fn value(g: *Generator, depth: usize) !void {
+        try g.ws();
+        switch (g.random.uintLessThan(u8, if (depth > 3) 5 else 7)) {
+            0 => try g.string(),
+            1 => try g.out.print(g.arena, "{d}", .{g.random.int(i32)}),
+            2 => try g.out.print(g.arena, "{d}.{d}e-{d}", .{ g.random.uintLessThan(u16, 100), g.random.int(u8), g.random.uintLessThan(u8, 5) }),
+            3 => try g.out.appendSlice(g.arena, (&[_][]const u8{ "true", "false", "null" })[g.random.uintLessThan(usize, 3)]),
+            4 => try g.string(),
+            5 => {
+                try g.out.append(g.arena, '[');
+                for (0..g.random.uintLessThan(usize, 4)) |i| {
+                    if (i != 0) try g.out.append(g.arena, ',');
+                    try g.value(depth + 1);
+                }
+                try g.ws();
+                try g.out.append(g.arena, ']');
+            },
+            else => {
+                try g.out.append(g.arena, '{');
+                for (0..g.random.uintLessThan(usize, 4)) |i| {
+                    if (i != 0) try g.out.append(g.arena, ',');
+                    try g.ws();
+                    try g.string();
+                    try g.out.append(g.arena, ':');
+                    try g.value(depth + 1);
+                }
+                try g.ws();
+                try g.out.append(g.arena, '}');
+            },
+        }
+        try g.ws();
+    }
+
+    /// A member no read takes: its value's range recorded.
+    fn skippedMember(g: *Generator) !void {
+        const names = [_][]const u8{ "sources", "chromeRole", "parentId", "frameId", "ignoredReasons", "type", "x" };
+        try g.out.print(g.arena, "\"{s}\":", .{names[g.random.uintLessThan(usize, names.len)]});
+        try g.ws();
+        const start = g.out.items.len;
+        try g.value(0);
+        try g.skipped.append(g.arena, .{ start, g.out.items.len });
+    }
+
+    fn axValue(g: *Generator) !void {
+        if (g.random.uintLessThan(u8, 6) == 0) return g.value(2);
+        try g.out.append(g.arena, '{');
+        try g.out.appendSlice(g.arena, "\"type\":\"computedString\",");
+        if (g.random.boolean()) {
+            try g.skippedMember();
+            try g.out.append(g.arena, ',');
+        }
+        try g.out.appendSlice(g.arena, "\"value\":");
+        try g.value(2);
+        try g.out.append(g.arena, '}');
+    }
+
+    fn node(g: *Generator, n: usize) !void {
+        try g.out.append(g.arena, '{');
+        const fields = 9;
+        var order: [fields]u8 = .{ 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+        g.random.shuffle(u8, &order);
+        for (order, 0..) |field, i| {
+            if (i != 0) try g.out.append(g.arena, ',');
+            try g.ws();
+            switch (field) {
+                0 => try g.out.print(g.arena, "\"nodeId\":\"{d}\"", .{n}),
+                1 => try g.out.appendSlice(g.arena, if (g.random.boolean()) "\"ignored\":true" else "\"ignored\":false"),
+                2 => {
+                    try g.out.appendSlice(g.arena, "\"role\":");
+                    try g.axValue();
+                },
+                3 => {
+                    try g.out.appendSlice(g.arena, "\"name\":");
+                    try g.axValue();
+                },
+                4 => {
+                    try g.out.appendSlice(g.arena, "\"properties\":[");
+                    for (0..g.random.uintLessThan(usize, 4)) |k| {
+                        if (k != 0) try g.out.append(g.arena, ',');
+                        try g.out.appendSlice(g.arena, "{\"name\":");
+                        try g.string();
+                        try g.out.appendSlice(g.arena, ",\"value\":");
+                        try g.axValue();
+                        try g.out.append(g.arena, '}');
+                    }
+                    try g.out.append(g.arena, ']');
+                },
+                5 => try g.out.print(g.arena, "\"childIds\":[\"{d}\",\"{d}\"]", .{ n + 1, n + 2 }),
+                6 => try g.out.print(g.arena, "\"backendDOMNodeId\":{d}", .{n * 3}),
+                else => try g.skippedMember(),
+            }
+            try g.ws();
+        }
+        try g.out.append(g.arena, '}');
+    }
+
+    fn answer(g: *Generator) ![]const u8 {
+        try g.out.appendSlice(g.arena, "{\"id\":3,");
+        try g.skippedMember();
+        try g.out.appendSlice(g.arena, ",\"result\":{\"nodes\":[");
+        for (0..g.random.uintLessThan(usize, 6) + 1) |n| {
+            if (n != 0) try g.out.append(g.arena, ',');
+            try g.node(n);
+        }
+        try g.out.appendSlice(g.arena, "]},");
+        try g.skippedMember();
+        try g.out.append(g.arena, '}');
+        return g.out.items;
+    }
+};
+
+test "fuzz (seed 0x5eed0618): random answers read as std.json's scanner reads them; a byte flipped inside a skipped value reads as the scanner reads the text, or as the answer, or is an error" {
+    var prng = std.Random.DefaultPrng.init(0x5eed0618);
+    const random = prng.random();
+    var flips: usize = 0;
+    var flips_read: usize = 0;
+    for (0..400) |_| {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var g: Generator = .{ .random = random, .arena = arena };
+        const text = try g.answer();
+        const original = try readingOf(arena, text, true);
+        try std.testing.expect(!std.mem.startsWith(u8, original, "error."));
+        try std.testing.expectEqualStrings(original, try readingOf(arena, text, false));
+        // Flip one byte inside a skipped value, 20 times.
+        for (0..20) |_| {
+            const range = g.skipped.items[random.uintLessThan(usize, g.skipped.items.len)];
+            if (range[1] == range[0]) continue;
+            const flipped = try arena.dupe(u8, text);
+            const at = range[0] + random.uintLessThan(usize, range[1] - range[0]);
+            flipped[at] = random.int(u8);
+            flips += 1;
+            const got = try readingOf(arena, flipped, false);
+            const reference = try readingOf(arena, flipped, true);
+            if (std.mem.startsWith(u8, got, "error.")) {
+                // An error only where std.json too refuses the text.
+                if (!std.mem.startsWith(u8, reference, "error.")) std.debug.print("refused what std.json reads: {s}\n", .{flipped});
+                try std.testing.expect(std.mem.startsWith(u8, reference, "error."));
+                continue;
+            }
+            flips_read += 1;
+            // What std.json reads, the same; else the answer it was.
+            const want = if (std.mem.startsWith(u8, reference, "error.")) original else reference;
+            if (!std.mem.eql(u8, want, got)) std.debug.print("flip at {d}: {s}\n", .{ at, flipped });
+            try std.testing.expectEqualStrings(want, got);
+        }
+    }
+    try std.testing.expect(flips > 4000 and flips_read > 0);
 }
