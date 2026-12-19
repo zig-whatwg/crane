@@ -174,3 +174,40 @@ fn namespacedAttributes() !void {
 test "a usemap or a map's name set in a namespace names nothing, for the accessibility tree and focus alike" {
     try helpers.onFreshThread(namespacedAttributes);
 }
+
+fn usemapRule() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    const area = "shape=rect coords='0,0,10,10'";
+    try setBody(page, "<img id=i1 usemap='page.html#m1' width=10 height=10 alt=1><map name=m1><area id=a1 href='#a' " ++ area ++ "></map>" ++
+        "<img id=i2 usemap='# ' width=10 height=10 alt=2><map name=' '><area id=a2 href='#b' " ++ area ++ "></map>" ++
+        "<img id=i3 usemap='#m3 ' width=10 height=10 alt=3><map name=m3><area id=a3 href='#c' " ++ area ++ "></map>" ++
+        "<img id=i4 usemap='m4' width=10 height=10 alt=4><map name=m4><area id=a4 href='#d' " ++ area ++ "></map>" ++
+        "<img id=i5 usemap=' #m5' width=10 height=10 alt=5><map name=m5><area id=a5 href='#e' " ++ area ++ "></map>" ++
+        "<img id=i6 width=10 height=10 alt=6><map name=m6><area id=a6 href='#f' " ++ area ++ "></map>");
+    try page.run("document.getElementById('i6').setAttributeNS('urn:x', 'usemap', '#m6')");
+    // HTML 2.3.9: what follows the first "#", untrimmed, when not empty.
+    const Case = struct { image: []const u8, area: []const u8, uses_map: bool };
+    const cases = [_]Case{
+        .{ .image = "i1", .area = "a1", .uses_map = true }, // text before the "#"
+        .{ .image = "i2", .area = "a2", .uses_map = true }, // a map named " "
+        .{ .image = "i3", .area = "a3", .uses_map = false }, // names "m3 ", no such map
+        .{ .image = "i4", .area = "a4", .uses_map = false }, // no "#"
+        .{ .image = "i5", .area = "a5", .uses_map = true }, // a space before the "#"
+        .{ .image = "i6", .area = "a6", .uses_map = false }, // a usemap in a namespace is none
+    };
+    for (cases) |case| {
+        const image = try byId(page, case.image);
+        const area_element = try byId(page, case.area);
+        // The accessibility tree's image, focus and the hit test agree.
+        try testing.expectEqualStrings(if (case.uses_map) case.image else "", try imageOf(page, case.area));
+        try testing.expectEqual(case.uses_map, html.focus.isFocusableArea(area_element));
+        const hit = html.user_input.hitTest(image, 0, 0);
+        if ((hit == area_element) != case.uses_map) std.debug.print("hit test of #{s}: {s}\n", .{ case.image, if (hit == image) "the image" else "another element" });
+        try testing.expectEqual(case.uses_map, hit == area_element);
+    }
+}
+
+test "an image's map by the spec's hash-name rule, for the accessibility tree, focus and the hit test alike" {
+    try helpers.onFreshThread(usemapRule);
+}
