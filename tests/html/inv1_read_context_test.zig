@@ -316,6 +316,46 @@ test "a layout pass that reads no style opens no reader scope" {
     try helpers.onFreshThread(passReadingNoStyleOpensNoScope);
 }
 
+/// The layout source keeps each pass slot's reader, and its lineage buffer,
+/// from pass to pass (dom.layout_source `Pass`), reset at each pass's end:
+/// nothing a pass read may stand for the next. A title moved to another
+/// container, and an ancestor's class changed, between two geometry reads:
+/// each read's layout reads the moved or restyled element's new style - its
+/// box's height, which only the new rules give - with the Debug
+/// verification's whole-document layout in the same pass agreeing.
+fn keptReaderReadsEachPassAfresh() !void {
+    const page = try openCards(30, row_rules ++
+        \\ .other .title { display: block; height: 37px; }
+        \\ .section.tall .title { display: block; height: 23px; }
+    );
+    defer page.close();
+    const bp = try browserPlatformOf(page);
+    try page.run("document.body.insertAdjacentHTML('beforeend', '<div class=\"other\" id=\"other\"></div>'); cards[3].clientHeight;");
+    const opens = (try Counts.of(page)).reader_opens;
+    try page.run(
+        \\{
+        \\  const h = (i) => $('title' + i).clientHeight;
+        \\  const before = h(5);
+        \\  if (before === 37) throw new Error('title5 is 37px before it moved');
+        \\  $('other').append($('title5'));
+        \\  if (h(5) !== 37) throw new Error('title5 under .other: ' + h(5));
+        \\  $('card5').append($('title5'));
+        \\  if (h(5) !== before) throw new Error('title5 back in its card: ' + h(5) + ', was ' + before);
+        \\  $('section').classList.add('tall');
+        \\  for (const i of [0, 5, 29]) if (h(i) !== 23) throw new Error('title' + i + ' under .section.tall: ' + h(i));
+        \\  $('section').classList.remove('tall');
+        \\  for (const i of [0, 5, 29]) if (h(i) !== before) throw new Error('title' + i + ' after .tall went: ' + h(i));
+        \\}
+    );
+    // Each of those reads laid out a pass that read styles, through a scope.
+    try std.testing.expect((try Counts.of(page)).reader_opens >= opens + 4);
+    try std.testing.expect(platform.adapter.layoutVerifications(bp) > 0);
+}
+
+test "a layout pass's kept reader reads each pass afresh: a moved element and a restyled ancestor read their new styles" {
+    try helpers.onFreshThread(keptReaderReadsEachPassAfresh);
+}
+
 /// A read outside any walk - getComputedStyle of an element whose cached
 /// style is stale - checks the active sheets once: its setup took them, and
 /// the registered properties it reads are those sheets' (prepare,
