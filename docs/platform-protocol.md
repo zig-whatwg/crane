@@ -628,7 +628,17 @@ pass, nested only by another document's pass; a source sets both or neither, and
 neither when they are null. Nothing runs script or changes the tree inside a pass, so Crane serves the
 pass's computed styles from one style reader prepared once (each read starting at its parent's entry,
 not validating its lineage from the root), as Blink and Gecko lay out from the styles their last style
-recalc left. Platforms that lay nothing out (headless) read no source and call neither. Crane's side
+recalc left. A renderer that keeps boxes asks the source's optional `styleChanged(node)` before
+reading a reported node again in full (GitHub #637): whether any value it reads of the node - what
+`style` answers for it, which pseudo-element boxes `children` lists for it, what `style` and `text`
+answer for those - may differ from what the source last answered for it. Crane's style engine decides
+it when it resolves a style, comparing the values the layout reads (dom.layout_source
+`layout_longhands`, the one table its reads of a computed style go through) of the old and the new
+style group by group - Blink decides the same at its style recalc (LayoutObject::SetStyle,
+ComputedStyle::VisualInvalidationDiff), Gecko (ComputedStyle::CalcStyleDifference) and WebKit
+(RenderElement::setStyle, Style::difference) - so a change resolved to values no box reads (a colour)
+costs the layout one question and no read; anything the source cannot tell answers true, and a renderer
+reads in full when it is null. Platforms that lay nothing out (headless) read no source and call neither. Crane's side
 (src/dom/layout_source.zig) answers what the DOM holds and CSS computed, never a size or a position: a
 SwiftUI or Compose renderer reads the same. `discardLayout` ends a document's layout at the document's
 end. The HTML headless renderer's approximate layout (src/platform/kit/html_layout, imported only by

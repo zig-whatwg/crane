@@ -32,6 +32,7 @@
 //! again.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const platform = @import("platform");
 const box_tree = @import("box_tree.zig");
 const block = @import("block.zig");
@@ -557,6 +558,17 @@ const Pass = struct {
         const index = tree.of(node) orelse return self.unboxedChanged(node, .style);
         const box = tree.get(index);
         if (box.node_kind == .text) return;
+        // Whether a value a box reads moved, asked first (GitHub #637): the
+        // style engine decided it when it resolved the style, as Blink's
+        // LayoutObject::SetStyle, Gecko's RestyleManager and WebKit's
+        // RenderElement::setStyle do at their style recalc - a colour lays
+        // nothing out and reads nothing. Debug builds read it in full anyway
+        // and check that nothing moved.
+        if (!self.reader.styleChanged(node)) {
+            self.rechecks.skipped += 1;
+            if (builtin.mode == .debug) try self.verifyUnchanged(index);
+            return;
+        }
         self.rechecks.full += 1;
         var value: LayoutStyle = undefined;
         // No style now: out of the flat tree, or under display: none.
@@ -571,6 +583,60 @@ const Pass = struct {
         try self.restyle(index, &value);
         if (tree.get(index).node_kind == .element) return self.recheckPseudos(index);
         try self.recheckGeneratedText(index);
+    }
+
+    /// Debug builds: box `index`, whose node the source answered unchanged
+    /// (LayoutSource.styleChanged false), read in full - its style, which
+    /// pseudo-element boxes it has, theirs and their generated text - must
+    /// be what its boxes hold: a wrong answer would leave a stale box, and
+    /// no whole-document comparison sees one the whole layout reads stale
+    /// too (GitHub #637).
+    fn verifyUnchanged(self: *Pass, index: Index) Error!void {
+        const tree = self.tree;
+        const node = tree.get(index).node;
+        const node_kind = tree.get(index).node_kind;
+        var value: LayoutStyle = undefined;
+        if (!self.reader.style(node, &value)) std.debug.panic("html_layout: styleChanged answered unchanged for a node with no style now ({t})", .{node_kind});
+        if (index == tree.root) value = box_tree.Builder.rootStyle(&value);
+        if (!style_mod.sameStyle(tree.get(index).style, &value)) std.debug.panic("html_layout: styleChanged answered unchanged for a {t} whose style changed", .{node_kind});
+        switch (node_kind) {
+            .element => {
+                const children = try self.reader.children(node);
+                var wanted: [3]LayoutNode = .{ .none, .none, .none };
+                for (children[0..@min(children.len, 2)]) |child| switch (self.reader.kind(child)) {
+                    .marker => wanted[0] = child,
+                    .before => wanted[1] = child,
+                    else => {},
+                };
+                if (children.len > 0) {
+                    const last = children[children.len - 1];
+                    if (self.reader.kind(last) == .after) wanted[2] = last;
+                }
+                for (wanted, 0..) |pseudo, slot| {
+                    if (pseudo.id == 0) {
+                        if (self.hasPseudoBox(index, slot)) std.debug.panic("html_layout: styleChanged answered unchanged for an element whose pseudo-element {d} went", .{slot});
+                        continue;
+                    }
+                    const boxed = tree.of(pseudo) orelse {
+                        if (slot == 0) {
+                            var marker: LayoutStyle = undefined;
+                            if (self.reader.style(pseudo, &marker) and marker.list_style_position == .outside and marker.display.box != .none) continue;
+                        }
+                        std.debug.panic("html_layout: styleChanged answered unchanged for an element whose pseudo-element {d} came", .{slot});
+                    };
+                    try self.verifyUnchanged(boxed);
+                }
+            },
+            .before, .after, .marker => {
+                const box = tree.get(index);
+                const has_text = box.first_child != none;
+                const content = self.reader.text(node);
+                if ((content.len > 0) != has_text) std.debug.panic("html_layout: styleChanged answered unchanged for a pseudo-element whose text came or went", .{});
+                if (has_text and @as(u64, @bitCast(tree.get(box.first_child).cache.width)) != @as(u64, @bitCast(Box.textHash(content))))
+                    std.debug.panic("html_layout: styleChanged answered unchanged for a pseudo-element whose text changed", .{});
+            },
+            else => {},
+        }
     }
 
     /// A pseudo-element box's generated text (its `content`, read when laid

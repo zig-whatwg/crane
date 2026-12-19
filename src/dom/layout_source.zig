@@ -39,6 +39,7 @@ const shadows = @import("shadow_hosts.zig");
 const slots = @import("slot_helpers.zig");
 const style_engine = @import("style/engine.zig");
 const style_hooks = @import("style/hooks.zig");
+const element_style = @import("style/element_style.zig");
 const refcount = @import("refcount.zig");
 const document_internals = @import("document_internals.zig");
 const character_data = @import("character_data.zig");
@@ -178,6 +179,7 @@ pub const Source = struct {
             .parent = parentOf,
             .beginPass = beginPass,
             .endPass = endPass,
+            .styleChanged = styleChanged,
         };
     }
 };
@@ -331,6 +333,9 @@ fn children(context: ?*anyopaque, id: LayoutNode, out: [*]LayoutNode, capacity: 
     if (base.node_type == NodeBase.ELEMENT_NODE) {
         openPassScope(source);
         const pseudos = style_engine.generatedPseudosForLayout(node);
+        // A pseudo-element with no box has nothing more for the layout to
+        // read (`styleChanged`): it was told so now.
+        if (element_style.existingOf(node)) |state| state.layout.listed(pseudos.before, pseudos.after, pseudos.marker);
         if (pseudos.marker) list.add(idOf(node, .marker));
         if (pseudos.before) list.add(idOf(node, .before));
         if (shadows.rootForHost(node)) |shadow| {
@@ -403,7 +408,7 @@ fn text(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Str {
     openPassScope(source);
     const held = (style_engine.computedStyle(resolved.node, pseudoName(resolved.pseudo)) catch return .empty) orelse return .empty;
     defer held.release();
-    const value = held.style.get(.content);
+    const value = (Read{ .style = held.style }).get(.content);
     if (value != .content) return .empty;
     source.scratch.clearRetainingCapacity();
     const content = value.content;
@@ -450,25 +455,88 @@ fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) b
     const held = (style_engine.computedStyle(resolved.node, pseudo) catch return false) orelse return false;
     defer held.release();
     fill(held.style, out);
-    if (resolved.pseudo == .none) elementState(resolved.node, held.style, out);
+    const state = element_style.existingOf(resolved.node);
+    if (resolved.pseudo == .none) {
+        const now = elementState(resolved.node, held.style);
+        out.line_if_empty = now.line_if_empty;
+        out.base_select = now.base_select;
+        out.picker_open = now.picker_open;
+        // What was answered is the layout's now (`styleChanged`).
+        if (state) |s| s.layout.answered(now.bits());
+    } else if (state) |s| s.layout.answeredPseudo(@tagName(resolved.pseudo));
     return true;
 }
+
+/// Whether any value a layout reads of `id` may differ from what `style`
+/// last answered for it (protocol 6.9 LayoutSource.styleChanged; GitHub
+/// #637): its style, which of its pseudo-elements have boxes, theirs and
+/// their generated text. The style engine records it where a style is
+/// resolved, comparing the values the layout reads (`layoutValuesDiffer`;
+/// ElementStyle.layout) - the decision Blink's LayoutObject::SetStyle makes
+/// with ComputedStyle::VisualInvalidationDiff, Gecko's RestyleManager with
+/// ComputedStyle::CalcStyleDifference and WebKit's RenderElement::setStyle
+/// with Style::difference, once, when the style is computed. Its style and
+/// its pseudo-elements' that were resolved before are brought up to date
+/// first (resolving what is stale, as a read would); HTML's state that
+/// `style` adds (`elementState`) is compared with what was answered. Every
+/// unknown answers yes: no style state, no style, a state the engine made
+/// or dropped since.
+fn styleChanged(context: ?*anyopaque, id: LayoutNode) callconv(.c) bool {
+    const source = sourceOf(context);
+    const resolved = source.resolveId(id) orelse return true;
+    openPassScope(source);
+    const element = resolved.node;
+    const held = (style_engine.computedStyle(element, null) catch return true) orelse return true;
+    defer held.release();
+    const state = element_style.existingOf(element) orelse return true;
+    switch (resolved.pseudo) {
+        .none => {
+            inline for (.{ "before", "after", "marker" }) |pseudo_name| if (state.pseudoCached(pseudo_name) != null) {
+                const pseudo = (style_engine.computedStyle(element, pseudo_name) catch return true) orelse return true;
+                defer pseudo.release();
+            };
+            if (state.layout.anyChanged()) return true;
+            return elementState(element, held.style).bits() != state.layout.state;
+        },
+        else => |pseudo| {
+            const pseudo_name = @tagName(pseudo);
+            if (state.pseudoCached(pseudo_name) == null) return true;
+            const pseudo_held = (style_engine.computedStyle(element, pseudo_name) catch return true) orelse return true;
+            defer pseudo_held.release();
+            return state.layout.pseudoChanged(pseudo_name);
+        },
+    }
+}
+
+/// What an element's box takes from HTML's state rather than its style
+/// (`elementState`).
+const ElementState = struct {
+    line_if_empty: bool = false,
+    base_select: bool = false,
+    picker_open: bool = false,
+
+    fn bits(self: ElementState) element_style.ElementStyle.LayoutRead.State {
+        return .{ .line_if_empty = self.line_if_empty, .base_select = self.base_select, .picker_open = self.picker_open };
+    }
+};
 
 /// What an element's box takes from HTML's state rather than its style: an
 /// editing host keeps a line when empty (it matches :read-write and its
 /// parent does not - an input's or a textarea's box is replaced anyway);
 /// a customizable select (appearance: base-select) lays out its children,
 /// its picker's while it matches :open.
-fn elementState(element: *runtime.Instance, computed: *const ComputedStyle, out: *LayoutStyle) void {
+fn elementState(element: *runtime.Instance, computed: *const ComputedStyle) ElementState {
+    var out: ElementState = .{};
     if (html_pseudo_classes.matches(element, .read_write)) {
         const parent = a11y.parent(element);
         out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;
     }
-    const data = element_data.of(element) orelse return;
-    if (std.mem.eql(u8, data.localName(), "select") and computed.keyword(.appearance) == .base_select) {
+    const data = element_data.of(element) orelse return out;
+    if (std.mem.eql(u8, data.localName(), "select") and (Read{ .style = computed }).keyword(.appearance) == .base_select) {
         out.base_select = true;
         out.picker_open = html_pseudo_classes.matches(element, .open);
     }
+    return out;
 }
 
 /// An image's decoded size (HTML "check the usability of the image
@@ -601,9 +669,124 @@ fn parentOf(context: ?*anyopaque, id: LayoutNode) callconv(.c) LayoutNode {
 // Computed values to LayoutStyle
 // ---------------------------------------------------------------------------
 
+/// The longhands a layout reads (GitHub #637): what `fill` turns into a
+/// LayoutStyle, what `elementState` reads beside it and what `text` reads
+/// of a pseudo-element - ONE table. They read a computed style only through
+/// `Read`, which rejects at compile time a longhand this table lacks, so the
+/// comparison a resolution makes for the layout (`layoutValuesDiffer`, the
+/// answer of `styleChanged`) covers every value a layout reads by
+/// construction; a test holds that it compares each one.
+pub const layout_longhands = [_]Longhand{
+    .display,                  .position,            .float,              .clear,
+    .box_sizing,               .width,               .height,             .min_width,
+    .min_height,               .max_width,           .max_height,         .margin_top,
+    .margin_right,             .margin_bottom,       .margin_left,        .padding_top,
+    .padding_right,            .padding_bottom,      .padding_left,       .top,
+    .right,                    .bottom,              .left,               .border_top_width,
+    .border_right_width,       .border_bottom_width, .border_left_width,  .border_top_style,
+    .border_right_style,       .border_bottom_style, .border_left_style,  .overflow_x,
+    .overflow_y,               .visibility,          .pointer_events,     .z_index,
+    .opacity,                  .font_size,           .line_height,        .font_family,
+    .font_weight,              .font_style,          .letter_spacing,     .word_spacing,
+    .text_indent,              .text_align,          .text_transform,     .white_space_collapse,
+    .text_wrap_mode,           .word_break,          .overflow_wrap,      .direction,
+    .writing_mode,             .baseline_shift,      .alignment_baseline, .list_style_position,
+    .aspect_ratio,             .content_visibility,  .contain,            .contain_intrinsic_width,
+    .contain_intrinsic_height, .margin_trim,         .appearance,         .content,
+};
+
+const Longhand = css.properties.Longhand;
+
+fn readsLonghand(comptime l: Longhand) bool {
+    inline for (layout_longhands) |known| if (known == l) return true;
+    return false;
+}
+
+fn checkRead(comptime l: Longhand) void {
+    if (!readsLonghand(l)) @compileError("dom.layout_source reads " ++ @tagName(l) ++ ", which layout_longhands lacks: add it there (GitHub #637), or a change of it never reaches the layout");
+}
+
+/// A computed style as a layout reads it: only `layout_longhands`.
+const Read = struct {
+    style: *const ComputedStyle,
+
+    fn get(self: Read, comptime l: Longhand) Value {
+        comptime checkRead(l);
+        return self.style.get(l);
+    }
+
+    fn keyword(self: Read, comptime l: Longhand) css.style_values.Keyword {
+        comptime checkRead(l);
+        return self.style.keyword(l);
+    }
+
+    fn display(self: Read) css.style_values.Display {
+        comptime checkRead(.display);
+        return self.style.display();
+    }
+
+    fn textTransform(self: Read) css.style_values.TextTransform {
+        comptime checkRead(.text_transform);
+        return self.style.textTransform();
+    }
+
+    /// Backgrounds 3 3.3: a none or hidden side has a used width of 0 - its
+    /// style read too.
+    fn undrawnBorderWidth(self: Read, comptime l: Longhand) bool {
+        comptime checkRead(l);
+        comptime checkRead(switch (l) {
+            .border_top_width => .border_top_style,
+            .border_right_width => .border_right_style,
+            .border_bottom_width => .border_bottom_style,
+            .border_left_width => .border_left_style,
+            else => @compileError("no side: " ++ @tagName(l)),
+        });
+        return self.style.undrawnBorderWidth(l);
+    }
+};
+
+/// `layout_longhands`' places in a computed style's value groups
+/// (css.computed_style.groups): for each group, the indexes the layout
+/// reads.
+const LayoutGroup = struct { group: u8, indexes: []const u8 };
+
+const layout_groups: []const LayoutGroup = blk: {
+    @setEvalBranchQuota(100_000);
+    const groups = css.computed_style.groups;
+    var out: []const LayoutGroup = &.{};
+    for (0..groups.count) |g| {
+        var indexes: []const u8 = &.{};
+        for (layout_longhands) |l| {
+            const loc = groups.location[@backingInt(l)];
+            if (loc.group == g) indexes = indexes ++ [_]u8{loc.index};
+        }
+        if (indexes.len > 0) out = out ++ [_]LayoutGroup{.{ .group = g, .indexes = indexes }};
+    }
+    break :blk out;
+};
+
+/// Whether a value a layout reads differs between two computed styles of
+/// one element (GitHub #637): the style engine's question at each
+/// resolution of a laid-out document's element, whose answer the layout
+/// asks first (`styleChanged`). A group the two share is skipped whole -
+/// Blink's DataRef groups and Gecko's style structs compare by pointer the
+/// same way - and the rest compare the layout's values one by one.
+pub fn layoutValuesDiffer(old: *const ComputedStyle, new: *const ComputedStyle) bool {
+    if (old == new) return false;
+    inline for (layout_groups) |g| {
+        const a = old.slots[g.group];
+        const b = new.slots[g.group];
+        if (a != b) inline for (g.indexes) |i| {
+            if (!css.computed_style.identical(a[i], b[i]) and !a[i].eql(b[i])) return true;
+        };
+    }
+    return false;
+}
+
 /// `computed`'s values as a layout reads them (platform.LayoutStyle): CSS's
 /// computed values typed, nothing resolved against a box.
-pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
+pub fn fill(style_values: *const ComputedStyle, out: *LayoutStyle) void {
+    const computed: Read = .{ .style = style_values };
     const display = computed.display();
     out.display = .{
         .box = switch (display.box) {
@@ -658,13 +841,13 @@ pub fn fill(computed: *const ComputedStyle, out: *LayoutStyle) void {
     // item's automatic minimum is phase 3's).
     if (out.min_width.kind == .auto) out.min_width = LayoutLength.fixed(0);
     if (out.min_height.kind == .auto) out.min_height = LayoutLength.fixed(0);
-    const sides = [4]struct { css.properties.Longhand, css.properties.Longhand, css.properties.Longhand, css.properties.Longhand }{
+    const sides = [4]struct { Longhand, Longhand, Longhand, Longhand }{
         .{ .margin_top, .padding_top, .top, .border_top_width },
         .{ .margin_right, .padding_right, .right, .border_right_width },
         .{ .margin_bottom, .padding_bottom, .bottom, .border_bottom_width },
         .{ .margin_left, .padding_left, .left, .border_left_width },
     };
-    for (sides, 0..) |side, i| {
+    inline for (sides, 0..) |side, i| {
         out.margin[i] = size(computed.get(side[0]));
         out.padding[i] = size(computed.get(side[1]));
         out.inset[i] = size(computed.get(side[2]));
@@ -962,4 +1145,32 @@ fn aspectRatio(value: Value, out: *LayoutStyle) void {
     out.aspect_ratio_auto = auto;
     if (count == 2 and numbers[1] > 0) out.aspect_ratio = numbers[0] / numbers[1];
     if (count == 1) out.aspect_ratio = numbers[0];
+}
+
+/// A value unlike `v`: what the comparison must tell apart (it compares
+/// values, never parses them).
+fn otherValue(v: Value) Value {
+    if (v == .keyword and v.keyword == .inherit) return .{ .keyword = .initial };
+    return .{ .keyword = .inherit };
+}
+
+test "every longhand the layout reads is compared at a resolution: a change of any one is a difference, a colour's none ([ruling relay1-a] 1)" {
+    const base = try ComputedStyle.initial(std.testing.allocator);
+    defer base.release();
+    try std.testing.expect(!layoutValuesDiffer(base, base));
+    inline for (layout_longhands) |l| {
+        const other = try base.clone(std.testing.allocator);
+        defer other.release();
+        try other.set(l, otherValue(base.get(l)));
+        if (!layoutValuesDiffer(base, other)) {
+            std.debug.print("layoutValuesDiffer misses {t}\n", .{l});
+            return error.TestUnexpectedResult;
+        }
+    }
+    inline for (.{ .color, .background_color, .border_top_color, .outline_color, .text_decoration_line }) |l| {
+        const other = try base.clone(std.testing.allocator);
+        defer other.release();
+        try other.set(l, otherValue(base.get(l)));
+        try std.testing.expect(!layoutValuesDiffer(base, other));
+    }
 }

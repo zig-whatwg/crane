@@ -2036,6 +2036,16 @@ pub const LayoutSource = extern struct {
     beginPass: ?*const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) void = null,
     /// The pass `beginPass` began ends: the source drops what it prepared.
     endPass: ?*const fn (context: ?*anyopaque, document: LayoutNode) callconv(.c) void = null,
+    /// Whether any value a layout reads of `node` - what `style` answers
+    /// for it, which pseudo-element boxes `children` lists for it, what
+    /// `style` and `text` answer for those - may differ from what this
+    /// source last answered for it (GitHub #637). False only when none can:
+    /// a change resolved to values no box reads, such as a colour. The source
+    /// resolves the node's style first when it is stale, and those of its
+    /// pseudo-elements it answered before; anything it cannot tell answers
+    /// true. A renderer that keeps boxes asks it before reading a reported
+    /// node again in full. Optional: a renderer reads in full when null.
+    styleChanged: ?*const fn (context: ?*anyopaque, node: LayoutNode) callconv(.c) bool = null,
 };
 
 /// A document's layout input revision, in two parts (LayoutSource.revision;
