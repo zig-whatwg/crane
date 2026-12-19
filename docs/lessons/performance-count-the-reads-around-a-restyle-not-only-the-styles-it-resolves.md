@@ -18,9 +18,12 @@ The fix did not touch the sets. Each step was measured with Linux two-point coun
 - S3: each layout pass reads through one reader scope, opened by the layout source's new beginPass/endPass hooks. The toggle fell to 36.6 M, 42% below main.
 A toggle whose rule reaches the whole subtree fell from 339 to 202 M, the same 40%.
 
+The first cut of S3 opened the pass's scope at every layout pass, and S1 made the update's reader at every update. A pass or an update that reads nothing (a class set to the value it had, then a geometry read) paid for both: Linux instructions went from 33,597 to 34,556 per op, and the cost pair read style.geometry-read-same-class-3000 at 1.044. Opening the scope at the pass's first style read, keeping the reader's buffers across passes, and making the update's reader at its first subtree brought that op to 21,211.
+
 **Fix**:
 1. Before designing an invalidation change, count per operation: styles resolved (the style serial counter), style reads, `prepare` calls, lineage entries and update-walk visits (the engine's Debug counters in `StyleEngine.Rare`).
 2. Split the reads by caller with `perf record -j call,u` (tmp/inv1/lbrcall.py: who calls `resolvedStyleWith`, and how often).
 3. If reads far outnumber resolutions, the lever is the read's context (one TreeStyleReader per walk or pass), not the invalidation's breadth.
+4. Make the context lazy. Open it at the extent's first read and keep its buffers, so an extent that reads nothing pays nothing. Measure the empty case too: a cost pair's no-op rows (a same-value write, then a read) show what a per-extent setup costs.
 
 **Takeaway**: **Resolutions are not the cost of a restyle in a lazy style engine: count the reads, their setups and their lineage walks, and give every walk one read context.**
