@@ -422,7 +422,22 @@ fn originOf(global: *runtime.Instance) ?[]const u8 {
 /// "A BroadcastChannel object is said to be eligible for messaging when its
 /// relevant global object is either: a Window object whose associated
 /// Document is fully active, or a WorkerGlobalScope object whose closing
-/// flag is false and is not suspendable." No worker here is suspendable.
+/// flag is false and is not suspendable."
+///
+/// Stated deviation (docs/deviations.md; GitHub #633, [ruling bfw2-5]): a
+/// worker that is suspendable - its owner Documents in the back/forward
+/// cache, so suspended ("run a worker" step 8) - stays eligible. The
+/// message is queued and runs once a page is shown again and the worker
+/// resumes, where the spec leaves it out of postMessage's destinations and
+/// it is never delivered. All three browsers queue it (measured 2026-12-19
+/// in Chrome 159, Firefox 161 and Safari 27.3: three messages to a cached
+/// page's dedicated worker were delivered at the restore, wpt-results/
+/// lanes/bfw2/measurements, mode dbcfew), and Chrome's tentative
+/// back-forward-cache/broadcastchannel/dedicatedworker.tentative.window.js
+/// expects it: a restored page whose worker silently missed messages its
+/// peers sent is out of step with them. What a suspended worker holds is
+/// bounded (runtime.task_sink `hold_budget_bytes`): past it, its pages are
+/// evicted.
 fn eligibleForMessaging(instance: *runtime.Instance) bool {
     const global = relevantGlobal(instance) orelse return false;
     if (global.stateAs(interfaces.Window.State) != null) {
@@ -491,8 +506,9 @@ const Delivery = struct {
         // "broadcastchannel-message" (BackForwardCacheImpl, kBroadcastChannelOnMessage),
         // which the design takes (tmp/plans/bfcache-design.md item 2). Decided
         // here, on the destination's own thread, before its realm is entered.
-        // (A worker's global is never cached, and its cache is another
-        // thread's: only a Window's is asked.)
+        // (A worker's global is never cached - a worker its page's cache keeps
+        // is suspended, and this task waits in its loop until it resumes -
+        // and its cache is another thread's: only a Window's is asked.)
         if (relevantGlobal(channel)) |global| if (global.stateAs(interfaces.Window.State) != null) {
             if (@import("dom").bfcache.holds(global)) {
                 @import("dom").bfcache.evict(global, .broadcastchannel_message);
@@ -561,8 +577,9 @@ fn queueDelivery(entry: Destination, serialized: []const u8, shared_memory: ?*ru
     // Names no Window (runtime.CrossThreadTask.global; lane queuetask1): a
     // message to a page the back/forward cache keeps evicts the page
     // (`Delivery.run`, Chromium's "broadcastchannel-message"), where a global
-    // task naming the Window would wait with it.
-    _ = entry.sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = task, .source = .dom_manipulation });
+    // task naming the Window would wait with it. A worker the cache keeps
+    // suspended holds it, charged to its hold budget (`size`, GitHub #633).
+    _ = entry.sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = task, .source = .dom_manipulation, .size = bytes.len + origin_copy.len });
 }
 
 /// Fire a MessageEvent named `event_type` at `channel`, with `data` (null for

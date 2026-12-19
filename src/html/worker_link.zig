@@ -282,21 +282,32 @@ pub const WorkerLink = struct {
     /// closing. A script running now runs to its end - Blink freezes a
     /// worker's task queues (WorkerThread::Freeze, "pause or freeze" at a
     /// task boundary), Gecko's WorkerPrivate::Freeze is a control runnable.
-    /// No wake: a loop waiting for work runs nothing, and parks at the post
-    /// that wakes it. Whether this call suspended it (false: it already was).
-    /// Any thread.
+    /// What is posted to it from now on is held and metered (TaskSink
+    /// `beginHolding`, GitHub #633). A loop waiting for work is woken - a
+    /// notify, no task - so it parks now (WorkerEventLoop.
+    /// parkWhileSuspended): its timers' clock stops at the suspension, not
+    /// at its next wake, and it reports its park on its own thread (a shared
+    /// worker's service worker client is kept from then on, GitHub #632).
+    /// Whether this call suspended it (false: it already was). Any thread.
     pub fn suspendExecution(self: *WorkerLink) bool {
-        return !self.suspended.swap(true, .acq_rel);
+        if (self.suspended.swap(true, .acq_rel)) return false;
+        self.worker_sink.beginHolding();
+        self.worker_sink.notify();
+        return true;
     }
 
-    /// Resume a suspended worker: its loop, parked or not, runs again. The
-    /// flag is cleared before the wake is posted, so a loop that read it set
-    /// and is about to wait finds the post (TaskSink.waitForWork returns at
-    /// once for a post that landed before it waits). Whether this call
-    /// resumed it (false: it was not suspended). Any thread.
+    /// Resume a suspended worker: its loop, parked or not, runs again, and
+    /// nothing is held any more (TaskSink `endHolding`). The flag is cleared
+    /// before the wake is posted, so a loop that read it set and is about to
+    /// wait finds the post (TaskSink.waitForWork returns at once for a post
+    /// that landed before it waits). Whether this call resumed it (false: it
+    /// was not suspended). Any thread.
     pub fn resumeFromSuspension(self: *WorkerLink) bool {
         const was = self.suspended.swap(false, .acq_rel);
-        if (was) self.wake();
+        if (was) {
+            self.worker_sink.endHolding();
+            self.wake();
+        }
         return was;
     }
 

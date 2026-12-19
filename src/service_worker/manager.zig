@@ -325,6 +325,23 @@ pub const Delivery = union(enum) {
         return taken;
     }
 
+    /// The bytes it carries beyond the task that posts it: a client
+    /// message's serialization, transferred buffers and origin - what a
+    /// suspended worker's hold budget charges on top of each item's own
+    /// cost (runtime.task_sink `hold_item_bytes`, GitHub #633). The rest
+    /// carry ids, states and a few URLs, which that cost covers.
+    pub fn heldBytes(self: Delivery) usize {
+        return switch (self) {
+            .client_message => |maybe| {
+                const message = maybe orelse return 0;
+                var bytes: usize = message.origin.len;
+                if (message.message) |m| bytes += @intCast(m.byteSize());
+                return bytes;
+            },
+            else => 0,
+        };
+    }
+
     /// The task source of the task that carries this delivery to its realm:
     /// Client.postMessage adds its task to the client's client message
     /// queue (Service Workers 4.2.6, specs/w3c/ServiceWorker.md:2104),
@@ -1193,31 +1210,7 @@ pub const Manager = struct {
         const endpoint = endpointOfEnvironment(environment) orelse return owned.deinit(self.allocator);
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = id, .delivery = owned };
-        self.countKept(environment);
         _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
-    }
-
-    /// A delivery posted to a dedicated worker whose page the back/forward
-    /// cache keeps (Environment.cached) waits in the worker's suspended
-    /// event loop until the page is shown again (HTML "run a worker" step 8,
-    /// and a task runs only once it is runnable), and runs then, in order
-    /// (GitHub #626, [ruling bfw1-1]). Each is counted: the one past
-    /// `max_kept_deliveries` tells the Window at the top of the worker's
-    /// owner chain that its page is evicted, saying "masked"
-    /// (`held_limit`) - the bound a kept Window's own realm holds to
-    /// (realm.zig `deliverWhileKept`, GitHub #610): a worker that keeps
-    /// posting must not grow a kept page without end, and replaying a long
-    /// backlog costs the page more than a reload. The deliveries are still
-    /// posted: a page shown again before its eviction ran drops the
-    /// eviction (realm.zig `deliver`), and its worker runs them as any
-    /// shown worker would; an evicted page's worker ends, and its queue
-    /// with it. Locked.
-    fn countKept(self: *Manager, environment: *registry_mod.Environment) void {
-        if (environment.kind != .dedicated_worker or !environment.cached) return;
-        environment.kept_deliveries +|= 1;
-        if (environment.kept_deliveries != registry_mod.max_kept_deliveries + 1) return;
-        const window = self.registry.ownerWindow(environment) orelse return;
-        self.postDelivery(window, .{ .cached_eviction = .held_limit });
     }
 
     /// The realm of the environment `id` made its ServiceWorkerContainer
@@ -2767,9 +2760,11 @@ pub const Manager = struct {
         const endpoint = endpointOfEnvironment(environment) orelse return owned.deinit(self.allocator);
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = environment.id, .delivery = owned };
-        self.countKept(environment);
-        // A closed sink - the realm's loop has ended - drops it.
-        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = owned.taskSource() });
+        // A closed sink - the realm's loop has ended - drops it. A worker
+        // its page's back/forward cache keeps suspended holds it until the
+        // restore, charged to its hold budget (`size`; GitHub #633, [ruling
+        // bfw2-4], which took the 64-delivery bound of GitHub #626 into it).
+        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = owned.taskSource(), .size = owned.heldBytes() });
     }
 
     /// Post `delivery` (taken) to the environment `id`, if it is still there.
@@ -3626,7 +3621,6 @@ pub const Manager = struct {
                 return;
             },
         };
-        self.countKept(environment);
         // A closed sink - the realm's loop has ended - drops it.
         _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
     }

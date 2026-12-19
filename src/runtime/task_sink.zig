@@ -70,6 +70,64 @@ pub const CrossThreadTask = struct {
     /// thread (runtime.SlabAllocator.generationOf): a Window freed since,
     /// its slot reissued, compares unequal and its task is dropped.
     global_generation: u64 = 0,
+    /// The bytes `data` holds beyond the task itself - a message's
+    /// serialization - for the hold budget of a suspended worker's sink
+    /// (`TaskSink.chargeHeld`): 0 for a task that carries no payload.
+    size: usize = 0,
+};
+
+/// The most a suspended worker's sink holds, in bytes (GitHub #633, [ruling
+/// bfw2-3]): past it, the pages that keep the worker suspended are evicted,
+/// saying "masked" (html.worker_host `evictOwnerPages`).
+///
+/// A worker whose owner Documents are all in the back/forward cache is
+/// suspended (HTML "run a worker" step 8), and everything another thread
+/// posts to it waits in its loop until a page is shown again: a
+/// BroadcastChannel sender, a MessagePort peer, a service worker. No spec
+/// step bounds that, and no browser does (measured 2026-12-19, Chrome 159,
+/// Firefox 161, Safari 27.3: 10,000 x 1,000 B and 2 x 16 MiB to a cached
+/// page's worker were all delivered at the restore; wpt-results/lanes/bfw2/
+/// measurements). Crane bounds it (docs/deviations.md): a page that may
+/// stay cached for ten minutes must not grow without end for messages it
+/// cannot run, and a page past the budget is reloaded on the way back,
+/// losing nothing it had not lost by being cached that long.
+///
+/// A byte budget, not a count: the harm is memory - a count lets a few huge
+/// messages through or evicts a chatty subscriber of small ones - and
+/// `hold_item_bytes` makes it a count too (at most 4,096 items a MiB), which
+/// bounds the replay at the restore. Its size follows the bound Chrome puts
+/// on what a cached page accumulates from the network: 1,024,000 bytes of
+/// response bodies buffered per renderer process while in the cache, past
+/// which the page is evicted (third_party/blink/renderer/platform/
+/// back_forward_cache_buffer_limit_tracker.cc,
+/// kDefaultMaxBufferedBodyBytesPerProcess; chromium 2e196eedb396, BSD-3:
+/// the design, not the code). A worker hearing 1 KB a second stays under it
+/// for the cache's ten-minute time to live.
+pub const hold_budget_bytes: u64 = 1 << 20;
+
+/// What each held item - a posted task, a port message - is charged on top
+/// of its payload: what it costs to hold one beyond its bytes (its task
+/// record in the inbox and then in the loop's queue, the record carrying
+/// it, its copied origin), so a flood of empty messages is bounded too.
+pub const hold_item_bytes: u64 = 256;
+
+/// A sink's hold meter (`TaskSink.hold`), while the worker it feeds is
+/// suspended. Atomics only: charged from any posting thread, answered on
+/// the loop's.
+pub const HoldMeter = struct {
+    pub const State = enum(u8) {
+        /// Not suspended: nothing is charged.
+        off,
+        /// Suspended: every post and port message is charged.
+        holding,
+        /// The budget was passed; the loop has not answered yet.
+        tripped,
+        /// Answered (`takeHoldTrip`): charged on, never tripped again until
+        /// the next suspension.
+        spent,
+    };
+    state: std.atomic.Value(State) = .init(.off),
+    bytes: std.atomic.Value(u64) = .init(0),
 };
 
 /// What a test build counts and holds, for the tests that pin how a loop
@@ -139,6 +197,10 @@ pub const TaskSink = struct {
     /// owner's loop this is. A loop with a source left is not idle: a worker
     /// that is running may post at any time (`hasPendingWork`).
     sources: std.atomic.Value(u32) = .init(0),
+    /// The hold meter, while the worker this sink feeds is suspended
+    /// (`beginHolding`; GitHub #633): what is posted meanwhile, charged in
+    /// bytes against `hold_budget_bytes`. Off for every other sink.
+    hold: HoldMeter = .{},
     probe: Probe = .{},
 
     /// A new sink, its one reference the caller's (the loop's).
@@ -217,6 +279,9 @@ pub const TaskSink = struct {
             task.drop(task.data);
             return false;
         }
+        // A suspended worker holds it (GitHub #633): charged. The wake below
+        // brings the loop to a trip.
+        _ = self.chargeHeld(hold_item_bytes + task.size);
         if (comptime builtin.is_test) if (self.probe.after_handoff) |hold| hold.call(hold.context);
         self.notify();
         return true;
@@ -366,6 +431,50 @@ pub const TaskSink = struct {
             .clock = .awake,
         } } else .none;
         futexIo().futexWaitTimeout(u32, &self.wake.raw, seen, timeout) catch {};
+    }
+
+    /// The worker this sink feeds is suspended (WorkerLink.
+    /// suspendExecution): what is posted from now on - and every port
+    /// message for an end its realm owns (port_channels End.post) - is held
+    /// and charged (`chargeHeld`), from nothing. Any thread.
+    pub fn beginHolding(self: *TaskSink) void {
+        self.hold.bytes.store(0, .monotonic);
+        self.hold.state.store(.holding, .release);
+    }
+
+    /// The worker is resumed (WorkerLink.resumeFromSuspension): what it
+    /// held runs, and nothing is charged until its next suspension. Any
+    /// thread.
+    pub fn endHolding(self: *TaskSink) void {
+        self.hold.state.store(.off, .release);
+        self.hold.bytes.store(0, .monotonic);
+    }
+
+    /// Charge `bytes` held for the suspended worker: whether this charge
+    /// took the total past `hold_budget_bytes` - the trip, which only one
+    /// charge of a suspension makes; the caller wakes the loop, which
+    /// answers it (`takeHoldTrip`). Nothing, and false, when the sink is not
+    /// holding: one load and one compare on every post. Any thread.
+    pub inline fn chargeHeld(self: *TaskSink, bytes: u64) bool {
+        if (self.hold.state.load(.monotonic) == .off) return false;
+        return self.chargeHolding(bytes);
+    }
+
+    fn chargeHolding(self: *TaskSink, bytes: u64) bool {
+        const total = self.hold.bytes.fetchAdd(bytes, .monotonic) +% bytes;
+        if (total <= hold_budget_bytes) return false;
+        return self.hold.state.cmpxchgStrong(.holding, .tripped, .acq_rel, .monotonic) == null;
+    }
+
+    /// The loop's thread: whether the budget was passed and not yet
+    /// answered - true once per suspension.
+    pub fn takeHoldTrip(self: *TaskSink) bool {
+        return self.hold.state.cmpxchgStrong(.tripped, .spent, .acq_rel, .monotonic) == null;
+    }
+
+    /// The bytes charged since the worker was suspended (0 when it is not).
+    pub fn heldBytes(self: *TaskSink) u64 {
+        return self.hold.bytes.load(.monotonic);
     }
 
     /// A source that may post was added (a worker started for this loop).

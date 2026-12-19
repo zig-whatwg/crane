@@ -244,26 +244,23 @@ pub const Environment = struct {
     secure_context: bool = true,
     execution_ready: bool = true,
     discarded: bool = false,
-    /// A client whose page the back/forward cache keeps
-    /// (`setEnvironmentCached`): a window client, or a dedicated worker
-    /// whose owner chain leads to one (GitHub #626). It is using no
-    /// registration until it is shown again.
+    /// A client the back/forward cache keeps (`setEnvironmentCached`): a
+    /// window client whose page it keeps; a shared worker HTML suspends
+    /// because no Document of its owner set is fully active (GitHub #632);
+    /// or a dedicated worker whose owner chain leads to either (GitHub
+    /// #626). It is using no registration until it is shown again.
     cached: bool = false,
     /// A dedicated worker client's owner: the environment of the Window or
     /// the dedicated worker whose Worker object made it - HTML's owner set,
     /// which for a dedicated worker holds exactly that one (10.2.1) - from
     /// its reserved client's creator (Manager.createClientControlled); 0:
-    /// unknown. What makes the worker kept with its page (`ownerWindow`).
+    /// unknown. What makes the worker kept with its page (`keptRoot`).
     owner: u64 = 0,
     /// Its realm made a ServiceWorkerContainer (realm.zig containerMade):
     /// without one a realm holds no ServiceWorkerRegistration or
     /// ServiceWorker object, so a registration's broadcasts change nothing
     /// there (`broadcastConcerns`).
     has_container: bool = false,
-    /// The deliveries posted to it since the back/forward cache kept its
-    /// page - a dedicated worker's, which wait in its suspended event loop
-    /// (Manager.countKept; `max_kept_deliveries`).
-    kept_deliveries: u32 = 0,
     /// Its active service worker (a counted reference): it is controlled.
     active_worker: ?*Worker = null,
     /// A window client's frame type and document state, as last reported.
@@ -409,19 +406,7 @@ pub const CachedEviction = enum {
     /// -> ServiceWorkerClient::NotifyControllerLost,
     /// kServiceWorkerUnregistration).
     unregistered,
-    /// No reason of HTML's list ("masked"): a dedicated worker of its page
-    /// would hold more than `max_kept_deliveries` deliveries (GitHub #626,
-    /// [ruling bfw1-1]; Manager's kept-worker bound) - told to the Window at
-    /// the top of the worker's owner chain, whose page is the one kept.
-    held_limit,
 };
-
-/// The most deliveries a kept page holds for one of its realms before it is
-/// evicted ("masked"): a Window's realm holds them itself (realm.zig
-/// `deliverWhileKept`, GitHub #610, [ruling nrr2-2], which says why 64), a
-/// dedicated worker's wait in its suspended event loop and the manager
-/// counts them (GitHub #626, [ruling bfw1-1]).
-pub const max_kept_deliveries = 64;
 
 /// What an algorithm hands to a realm, as a task of its event loop.
 pub const Message = union(enum) {
@@ -2334,36 +2319,38 @@ pub const Registry = struct {
         self.tryActivate(registration) catch {};
     }
 
-    /// The Window environment whose page `environment` belongs to: a
-    /// window client itself; for a dedicated worker, the Window at the top of
-    /// its owner chain (`Environment.owner`). Null when the chain ends
-    /// elsewhere - an owner that has gone, a dedicated worker a shared
-    /// worker made - or does not end.
-    pub fn ownerWindow(self: *const Registry, environment: *Environment) ?*Environment {
+    /// The environment whose keeping keeps `environment` (GitHub #626,
+    /// #632): a window client or a shared worker itself; for a dedicated
+    /// worker, the Window or shared worker at the top of its owner chain
+    /// (`Environment.owner`) - HTML suspends a dedicated worker with its
+    /// owner, and a page's or a shared worker's whole subtree with it. Null
+    /// when the chain ends elsewhere - an owner that has gone, a service
+    /// worker - or does not end.
+    pub fn keptRoot(self: *const Registry, environment: *Environment) ?*Environment {
         var current = environment;
         var steps: usize = 0;
         while (steps <= self.environments.items.len) : (steps += 1) {
             switch (current.kind) {
-                .window => return current,
+                .window, .shared_worker => return current,
                 .dedicated_worker => {
                     if (current.owner == 0) return null;
                     current = self.findEnvironment(current.owner) orelse return null;
                 },
-                .shared_worker, .service_worker => return null,
+                .service_worker => return null,
             }
         }
         return null;
     }
 
-    /// A dedicated worker client made while the back/forward cache keeps the
-    /// page at the top of its owner chain - its script fetched while the page
-    /// was being kept - is kept with it (GitHub #626), as Chromium's
-    /// ServiceWorkerClient::InheritControllerFrom copies its creator's
-    /// is_in_back_forward_cache_.
+    /// A dedicated worker client made while the page or the shared worker
+    /// at the top of its owner chain is kept - its script fetched while the
+    /// page was being kept, or the shared worker suspended - is kept with
+    /// it (GitHub #626, #632), as Chromium's ServiceWorkerClient::
+    /// InheritControllerFrom copies its creator's is_in_back_forward_cache_.
     pub fn inheritCached(self: *Registry, environment: *Environment) void {
         if (environment.kind != .dedicated_worker or environment.cached) return;
-        const window = self.ownerWindow(environment) orelse return;
-        if (window.cached) self.enterCache(environment);
+        const root = self.keptRoot(environment) orelse return;
+        if (root.cached) self.enterCache(environment);
     }
 
     /// `environment`'s page entered the back/forward cache (`cached`), or is
@@ -2400,7 +2387,7 @@ pub const Registry = struct {
     ///
     /// A window's page is kept with its dedicated workers (GitHub #626,
     /// [ruling bfw1-1]): each one whose owner chain leads to the window
-    /// (`ownerWindow`) - suspended with it, HTML "run a worker" step 8 - is
+    /// (`keptRoot`) - suspended with it, HTML "run a worker" step 8 - is
     /// kept and shown again with it, and is no more "using" its registration
     /// while kept than the window is. Chrome does the same:
     /// DedicatedWorkerHostsForDocument::OnEnterBackForwardCache moves each
@@ -2413,38 +2400,51 @@ pub const Registry = struct {
     /// wactivate). All are marked before any of them leaves the controllees,
     /// so the Activate or Clear Registration that leaving runs sees the
     /// whole page out.
+    ///
+    /// A shared worker is kept the same way, root of its own dedicated
+    /// workers (GitHub #632, [ruling bfw2-2]): from its park to its
+    /// resumption, as its own loop reports them (realm.zig
+    /// `workerSuspended`) - HTML suspends it while no Document of its owner
+    /// set is fully active, once its extended lifetime, if any, has run out
+    /// ("run a worker" step 8). Safari does the same (its suspended worker
+    /// leaves its server: WorkerGlobalScope::suspend ->
+    /// unregisterServiceWorkerClient, for shared workers too); Chrome 159
+    /// and Firefox 161 keep counting it, so a newer version waits until a
+    /// page leaves the cache (measured 2026-12-19, wpt-results/lanes/bfw2/
+    /// measurements, modes sactivate and sactivatefast; Chromium's
+    /// SharedWorkerHost freezes the worker and never moves its
+    /// ServiceWorkerClient out of the controllees, shared_worker_host.cc
+    /// OnClientStateChanged).
     pub fn setEnvironmentCached(self: *Registry, environment: *Environment, cached: bool) void {
         if (environment.cached == cached) return;
-        // 1. Mark the environment and the dedicated workers of its page.
+        const root = environment.kind == .window or environment.kind == .shared_worker;
+        // 1. Mark the environment and the dedicated workers it keeps.
         environment.cached = cached;
-        environment.kept_deliveries = 0;
-        if (environment.kind == .window) {
+        if (root) {
             for (self.environments.items) |other| {
-                if (!self.keptWith(other, environment)) continue;
-                other.cached = cached;
-                other.kept_deliveries = 0;
+                if (self.keptWith(other, environment)) other.cached = cached;
             }
         }
         // 2. What each one's leaving or coming back runs.
         self.cacheTransition(environment, cached);
-        if (environment.kind != .window) return;
+        if (!root) return;
         for (self.environments.items) |other| {
             if (self.keptWith(other, environment)) self.cacheTransition(other, cached);
         }
     }
 
-    /// Whether `environment` is a dedicated worker of `window`'s page.
-    fn keptWith(self: *const Registry, environment: *Environment, window: *const Environment) bool {
+    /// Whether `environment` is a dedicated worker kept with `root` - a
+    /// window's page, or a shared worker.
+    fn keptWith(self: *const Registry, environment: *Environment, root: *const Environment) bool {
         if (environment.kind != .dedicated_worker) return false;
-        const top = self.ownerWindow(environment) orelse return false;
-        return top == window;
+        const top = self.keptRoot(environment) orelse return false;
+        return top == root;
     }
 
     /// `environment` is kept from now on, and leaves its controller's
     /// controllees (`setEnvironmentCached`).
     fn enterCache(self: *Registry, environment: *Environment) void {
         environment.cached = true;
-        environment.kept_deliveries = 0;
         self.cacheTransition(environment, true);
     }
 
@@ -2542,8 +2542,7 @@ pub const Registry = struct {
     }
 
     /// Post `message` to every environment whose origin is `url`'s - but
-    /// not to a kept page's dedicated worker it cannot concern
-    /// (`broadcastConcerns`).
+    /// not to a kept worker it cannot concern (`broadcastConcerns`).
     fn notifySameOrigin(self: *Registry, url: []const u8, message: Message) void {
         const origin = scope_mod.originOf(self.allocator, url) catch return;
         defer self.allocator.free(origin);
@@ -2557,17 +2556,20 @@ pub const Registry = struct {
     /// Whether a registration's broadcast (`notifySameOrigin`) can change
     /// anything in `environment`'s realm. Every realm of the origin is told,
     /// and one with no object for what it names does nothing - except a
-    /// dedicated worker of a page the back/forward cache keeps (GitHub #626,
-    /// [ruling bfw1-1]), whose deliveries wait in its suspended event loop
-    /// and count toward its page's bound (Manager.countKept): one whose
-    /// realm made no ServiceWorkerContainer holds no ServiceWorkerRegistration
-    /// or ServiceWorker object, so of these it is told only its own
-    /// controller's state changes (the controller its realm keeps). A
-    /// worker that never used the API is not lost with its page to another
-    /// page's service worker churning, as a kept Window is not (realm.zig
-    /// `concerns`, GitHub #610).
+    /// kept worker - a dedicated worker of a page the back/forward cache
+    /// keeps (GitHub #626, [ruling bfw1-1]), a suspended shared worker or
+    /// one of its dedicated workers (GitHub #632, [ruling bfw2-2]) - whose
+    /// deliveries wait in its suspended event loop and count toward its hold
+    /// budget (runtime.task_sink `hold_budget_bytes`, GitHub #633): one
+    /// whose realm made no ServiceWorkerContainer holds no
+    /// ServiceWorkerRegistration or ServiceWorker object, so of these it is
+    /// told only its own controller's state changes (the controller its
+    /// realm keeps). A worker that never used the API is not lost with its
+    /// pages to another page's service worker churning, as a kept Window is
+    /// not (realm.zig `concerns`, GitHub #610).
     fn broadcastConcerns(environment: *const Environment, message: Message) bool {
-        if (environment.kind != .dedicated_worker or !environment.cached or environment.has_container) return true;
+        const worker = environment.kind == .dedicated_worker or environment.kind == .shared_worker;
+        if (!worker or !environment.cached or environment.has_container) return true;
         return switch (message) {
             .worker_state => |m| if (environment.active_worker) |w| w.id == m.worker else false,
             .registration_slot, .update_found, .update_via_cache => false,

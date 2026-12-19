@@ -303,7 +303,7 @@ pub const RealmEnvironment = struct {
     /// reload, and a worker that keeps posting must not grow a kept page's
     /// memory without end (each delivery is a few hundred bytes with its
     /// copied URLs).
-    pub const max_held_deliveries = registry_mod.max_kept_deliveries;
+    pub const max_held_deliveries = 64;
 
     /// A delivery reaching the realm while the back/forward cache keeps its
     /// page, which cannot run script (a kept realm is attached: the engine's
@@ -345,9 +345,6 @@ pub const RealmEnvironment = struct {
                 .claimed => .serviceworker_claimed,
                 .version_activated => .serviceworker_version_activated,
                 .unregistered => .serviceworker_unregistered,
-                // A dedicated worker of this page would hold too many
-                // deliveries (Manager.countKept, GitHub #626): "masked".
-                .held_limit => null,
             }),
             .client_message => return self.evictKept(window, .serviceworker_postmessage),
             .navigate => return self.evictKept(window, null),
@@ -1579,6 +1576,24 @@ pub fn environmentRestored(realm: runtime.Context) void {
     if (environment.ended) return;
     environment.runHeldLater();
     manager.environmentCached(environment.id, false);
+}
+
+/// The worker whose realm is `realm` parked for its suspension, or was
+/// resumed (dom.service_worker_clients `workerSuspended`), on its own thread
+/// between tasks: a shared worker's environment is kept from its park to
+/// its resumption, and with it the dedicated workers it made (GitHub #632,
+/// [ruling bfw2-2]; Registry.setEnvironmentCached). HTML suspends it when
+/// no Document of its owner set is fully active and its extended lifetime,
+/// if any, has run out ("run a worker" step 8). A dedicated worker's
+/// environment is kept with the Window at the top of its owner chain, from
+/// that page's store and restore steps (GitHub #626): its park changes
+/// nothing here.
+pub fn workerSuspended(realm: runtime.Context, suspended: bool) void {
+    const manager = Manager.existingOf(realm) orelse return;
+    const endpoint = manager.endpointOf(realm) orelse return;
+    const environment = RealmEnvironment.ofEndpoint(endpoint);
+    if (environment.ended or environment.kind != .shared_worker) return;
+    manager.environmentCached(environment.id, suspended);
 }
 
 fn environmentCached(realm: runtime.Context, cached: bool) void {

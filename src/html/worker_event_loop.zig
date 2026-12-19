@@ -116,6 +116,23 @@ pub const WorkerEventLoop = struct {
     microtasks: ?*QueuedMicrotask = null,
     /// What a test build holds (`WaitProbe`); nothing outside one.
     probe: if (builtin.is_test) WaitProbe else void = if (builtin.is_test) .{} else {},
+    /// Who hears, on this thread, that the worker parked for its suspension
+    /// or was resumed, and that what it holds passed its budget
+    /// (`parkWhileSuspended`): its worker host (worker_host
+    /// `installSuspensionHooks`). Null: nobody (a loop with no host).
+    suspension: ?SuspensionHooks = null,
+
+    /// What a suspended worker's loop tells its host, on the worker's own
+    /// thread between tasks - holding no lock, with no script running.
+    pub const SuspensionHooks = struct {
+        context: *anyopaque,
+        /// It parked (`true`): its suspension has taken effect - or it was
+        /// resumed (`false`) and runs again, its held tasks first.
+        changed: *const fn (context: *anyopaque, suspended: bool) void,
+        /// What it holds passed its hold budget (runtime.task_sink
+        /// `hold_budget_bytes`, GitHub #633): once per suspension.
+        hold_limit: *const fn (context: *anyopaque) void,
+    };
 
     /// The most a turn waits while the engine or the network has work in
     /// flight that will finish without posting to the sink.
@@ -300,15 +317,46 @@ pub const WorkerEventLoop = struct {
     /// check that finds the flag still set is followed by a wait that the
     /// post ends (TaskSink.waitForWork returns at once when the post is
     /// already there).
+    ///
+    /// Its host hears the park and the resumption (`suspension`): a shared
+    /// worker's service worker client is kept from its park to its
+    /// resumption (GitHub #632). What is posted while it waits is metered
+    /// (runtime.task_sink `hold_budget_bytes`, GitHub #633): the post that
+    /// passes the budget wakes it, and it asks its host, once, to evict the
+    /// pages that keep it suspended. Both here, on the worker's own thread
+    /// between tasks, holding no lock: the evictions take the worker
+    /// registry's, the shared worker manager's and the cache's locks, and
+    /// the service worker manager takes its own.
     fn parkWhileSuspended(self: *WorkerEventLoop) bool {
         if (!self.link.isSuspended() or !self.link.runsTasks()) return false;
         self.suspend_clock.stop();
         defer self.suspend_clock.start();
+        if (self.suspension) |hooks| hooks.changed(hooks.context, true);
         while (true) {
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
+            // The wake word before the look, for the wait below: a port
+            // message's trip wakes the loop with a bare notify - End.post
+            // posts no task for the wait to find - so one landing after the
+            // trip was looked at, and before the wait, is seen only as the
+            // word having moved since this read (TaskSink.waitForWorkSince,
+            // the turn's own step 5: the pattern of GH #138, a bare notify
+            // between the look and the wait). Read inside the wait, it was
+            // taken as seen and slept through: the page was restored with
+            // its worker's flood still held (the A/B's bug-finding run,
+            // GitHub #633).
+            const wake_seen = self.sink.wakeWord();
             self.takePosted();
+            if (self.sink.takeHoldTrip()) {
+                if (self.suspension) |hooks| hooks.hold_limit(hooks.context);
+            }
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
-            self.sink.waitForWork(null);
+            if (comptime builtin.is_test) if (self.probe.before_park_wait) |hold| hold.call(hold.context);
+            self.sink.waitForWorkSince(wake_seen, null);
+        }
+        // Resumed: its host hears it before the held tasks run. Closing: its
+        // end follows, and nothing is reported.
+        if (self.link.runsTasks()) {
+            if (self.suspension) |hooks| hooks.changed(hooks.context, false);
         }
         return true;
     }
@@ -605,6 +653,13 @@ const WaitProbe = struct {
     /// posted from another thread - the moment a wait that reads the wake
     /// word itself would sleep through. Set before the loop turns.
     before_wait: ?runtime.task_sink.Hold = null,
+    /// Called on the loop's thread when a suspended worker's loop has
+    /// looked at what was posted and at its hold budget's trip and is about
+    /// to wait (`parkWhileSuspended`): a test lands a bare notify there - a
+    /// port message's trip (port_channels End.post) posts no task - the
+    /// moment a wait that reads the wake word itself would sleep through.
+    /// Set before the loop turns.
+    before_park_wait: ?runtime.task_sink.Hold = null,
 };
 
 comptime {

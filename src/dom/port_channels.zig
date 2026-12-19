@@ -199,6 +199,15 @@ pub const PortMessage = struct {
         return self;
     }
 
+    /// The bytes the message holds beyond itself: its serialization and the
+    /// transferred ArrayBuffers' contents - what a suspended worker's hold
+    /// budget charges it (`End.post`, GitHub #633).
+    pub fn byteSize(self: *const PortMessage) u64 {
+        var bytes: u64 = self.serialized.len;
+        for (self.array_buffers) |contents| bytes += contents.len;
+        return bytes;
+    }
+
     /// The data holders, which the caller now holds (each one to receive or
     /// discard). OWNED slice (`allocator`).
     pub fn takeHolders(self: *PortMessage) []TransferDataHolder {
@@ -391,6 +400,16 @@ pub const End = struct {
             message.destroy();
             return;
         };
+        // A worker its page's back/forward cache keeps suspended holds what
+        // reaches its ends (GitHub #633, [ruling bfw2-3]): the message is
+        // charged to its hold budget here, where the queue grows - a flood
+        // posts one "has messages" task, so the sink alone would see one
+        // item. Past the budget, its loop is woken to answer the trip. The
+        // bound owner's sink is the end's (a reference) while the lock is
+        // held; charging and waking take no lock.
+        if (target.owner) |owner| {
+            if (owner.sink.chargeHeld(runtime.task_sink.hold_item_bytes + message.byteSize())) owner.sink.notify();
+        }
         const notify = target.claimNotify();
         channel.unlock();
         if (notify) |n| n.send();
