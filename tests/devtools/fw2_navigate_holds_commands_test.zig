@@ -15,6 +15,9 @@
 const std = @import("std");
 const testing = std.testing;
 const devtools = @import("devtools");
+const platform = @import("platform");
+const give_up = @import("give_up");
+const Browser = @import("browser").Browser;
 const cdp = @import("cdp_client.zig");
 const replay = @import("cdpr_replay.zig");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
@@ -220,6 +223,57 @@ const Setup = struct {
     }
 };
 
+/// A task that holds the Browser's thread (BrowserHost.post): what the client
+/// sends meanwhile waits in the session channel, behind it. It returns once
+/// the test lets it go and - `until_navigation_news` - once the tab's
+/// navigation response waits at the network's door, so the task boundary
+/// after it takes that response (event_loop runBetweenTasks: a navigation's
+/// news goes ahead of every queued and posted task) before any session
+/// message posted while it held the thread: the order a starved Browser
+/// thread met in GH #613.
+const Blocker = struct {
+    until_navigation_news: bool,
+    entered: std.atomic.Value(bool) = .init(false),
+    go: std.atomic.Value(bool) = .init(false),
+    /// The test is ending: return now.
+    abandon: std.atomic.Value(bool) = .init(false),
+    /// The response was waiting when it returned (read after the Browser's
+    /// thread answered something posted after it).
+    news_seen: std.atomic.Value(bool) = .init(false),
+
+    /// Post it, and wait until it holds the thread.
+    fn hold(self: *Blocker, setup: *Setup) !void {
+        if (!setup.fx.host.post(self, run, drop)) return error.BrowserGone;
+        const deadline: give_up.Deadline = .default();
+        while (!self.entered.load(.acquire)) {
+            deadline.check("the blocking task to start") catch return error.BlockerNeverRan;
+            platform.sleepThread(std.time.ns_per_ms);
+        }
+    }
+
+    fn run(context: ?*anyopaque, b: *Browser) void {
+        const self: *Blocker = @ptrCast(@alignCast(context.?));
+        self.entered.store(true, .release);
+        const deadline: give_up.Deadline = .default();
+        while (!self.abandon.load(.acquire) and !deadline.expired()) {
+            if (self.go.load(.acquire)) {
+                if (!self.until_navigation_news) return;
+                const loop = b.event_loop orelse return;
+                const fetches = loop.fetches orelse return;
+                if (fetches.hasNavigationNews()) {
+                    self.news_seen.store(true, .release);
+                    return;
+                }
+            }
+            platform.sleepThread(100 * std.time.ns_per_us);
+        }
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        _ = context;
+    }
+};
+
 test "a command sent after Page.navigate's answer runs in the new document: held until the commit, then in order; the browser's own commands answer at once" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
@@ -352,6 +406,91 @@ test "a session's held commands are dropped, unanswered, when it detaches" {
     try testing.expectEqualStrings("none", try setup.stringResult(try setup.sendEvaluate(second, "localStorage.getItem('ran') || 'none'")));
     try testing.expectEqual(@as(?usize, null), r.responseIndex(held));
     try testing.expectEqual(@as(usize, 0), try setup.inFlight());
+}
+
+test "a command sent while its tab navigates is dropped by its session's detach, even when the navigation ends before the Browser's thread reaches either (GH #613)" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var setup = try Setup.start(gpa.allocator());
+    defer setup.stop();
+    var target: [64]u8 = undefined;
+    const session = try setup.attachPage(&target);
+    defer gpa.allocator().free(session);
+    const r = setup.rec();
+    try setup.navigate(session, "/page.html");
+    var url_buffer: [96]u8 = undefined;
+    const page_url = try gpa.allocator().dupe(u8, try setup.site.url(&url_buffer, "/page.html"));
+    defer gpa.allocator().free(page_url);
+
+    _ = try setup.stringResult(try setup.sendEvaluate(session, "localStorage.clear() || 'cleared'"));
+    // A navigation that ends with its response (a 204: no document), so its
+    // end comes at the task boundary that takes the response.
+    _ = try setup.sendNavigate(session, "/gated-204");
+    try setup.site.awaitArrived(1);
+    // The Browser's thread is held while the command and the detach come,
+    // and goes on only once the navigation's response is in: the task
+    // boundary takes the response, and the navigation ends, before the
+    // thread reaches either message. Both came while the navigation was in
+    // flight: the command is held, and the detach drops it - Chrome decides
+    // both on its UI thread, in the order they came, before
+    // DidFinishNavigation. (GH #613's run met the same order with a commit:
+    // a starved thread took the response first.)
+    var blocker: Blocker = .{ .until_navigation_news = true };
+    defer blocker.abandon.store(true, .release);
+    try blocker.hold(&setup);
+    const held = try setup.sendEvaluate(session, "localStorage.setItem('ran', 'yes') || location.href");
+    var params: [128]u8 = undefined;
+    _ = try r.result(try r.send("Target.detachFromTarget", try std.fmt.bufPrint(&params, "{{\"sessionId\":\"{s}\"}}", .{session}), ""));
+    _ = try r.awaitEvent("Target.detachedFromTarget", "", 0, &.{});
+    setup.site.release();
+    blocker.go.store(true, .release);
+
+    const second = try replay.dupeAt(gpa.allocator(), r.at(try r.awaitResponse(try r.send("Target.attachToTarget", try std.fmt.bufPrint(&params, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{std.mem.sliceTo(&target, 0)}), ""))), "result.sessionId");
+    defer gpa.allocator().free(second);
+    const href = try setup.stringResult(try setup.sendEvaluate(second, "location.href"));
+    // The order the test is about did happen: the response was waiting when
+    // the thread went on.
+    try testing.expect(blocker.news_seen.load(.acquire));
+    try testing.expectEqualStrings(page_url, href);
+    try testing.expectEqualStrings("none", try setup.stringResult(try setup.sendEvaluate(second, "localStorage.getItem('ran') || 'none'")));
+    try testing.expectEqual(@as(?usize, null), r.responseIndex(held));
+    try testing.expectEqual(@as(usize, 0), try setup.inFlight());
+}
+
+test "a command sent just before its session's detach still runs, and never answers after Target.detachedFromTarget (GH #613)" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var setup = try Setup.start(gpa.allocator());
+    defer setup.stop();
+    var target: [64]u8 = undefined;
+    const session = try setup.attachPage(&target);
+    defer gpa.allocator().free(session);
+    const r = setup.rec();
+    try setup.navigate(session, "/page.html");
+    _ = try setup.stringResult(try setup.sendEvaluate(session, "localStorage.clear() || 'cleared'"));
+
+    // Nothing navigates: the command is not held. The Browser's thread is
+    // held while it and the detach come, so it runs after the client has
+    // been told the session is gone - as in Chrome, whose renderer had it
+    // before the detach - and its answer goes nowhere: Chrome's session
+    // ends on its UI thread with the detach, and a reply that comes later
+    // finds none.
+    var blocker: Blocker = .{ .until_navigation_news = false };
+    defer blocker.abandon.store(true, .release);
+    try blocker.hold(&setup);
+    const sent = try setup.sendEvaluate(session, "localStorage.setItem('ran', 'yes') || 'ran'");
+    var params: [128]u8 = undefined;
+    _ = try r.result(try r.send("Target.detachFromTarget", try std.fmt.bufPrint(&params, "{{\"sessionId\":\"{s}\"}}", .{session}), ""));
+    _ = try r.awaitEvent("Target.detachedFromTarget", "", 0, &.{});
+    blocker.go.store(true, .release);
+
+    // A second session's command runs after the first one's (one channel),
+    // and its answer comes on the same connection after any answer that one
+    // sent.
+    const second = try replay.dupeAt(gpa.allocator(), r.at(try r.awaitResponse(try r.send("Target.attachToTarget", try std.fmt.bufPrint(&params, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{std.mem.sliceTo(&target, 0)}), ""))), "result.sessionId");
+    defer gpa.allocator().free(second);
+    try testing.expectEqualStrings("yes", try setup.stringResult(try setup.sendEvaluate(second, "localStorage.getItem('ran') || 'none'")));
+    try testing.expectEqual(@as(?usize, null), r.responseIndex(sent));
 }
 
 test "Debugger.pause sent while commands are held is not held (Chrome sends it on the IO thread)" {
