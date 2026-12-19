@@ -1006,10 +1006,14 @@ pub const HasCache = struct {
     }
 
     /// A heap table of `len` slots, unwritten: std's `alloc` and `free`
-    /// write 0xaa over every byte in a safe build (Allocator.zig's
+    /// write 0xaa over every byte in a ReleaseSafe build (Allocator.zig's
     /// `@memset(..., undefined)`), 32 bytes a slot that the bitmap says no
-    /// read reaches - the all-miss case's tables are 43 KB a query. As
-    /// attribute_values.zig's ClassNames blocks.
+    /// read reaches - the all-miss case's tables are 43 KB a query. The
+    /// allocator's raw entry points, as attribute_values.zig's records and
+    /// ClassNames blocks take theirs (review Z5); dropping ReleaseSafe's
+    /// undefined fill is the user's 2026-11-06 approval of Z2 - Crane builds
+    /// carry no poisoning. `freeSlots` releases exactly the bytes taken here
+    /// (the unit tests grow and free through std.testing.allocator).
     fn allocSlots(allocator: std.mem.Allocator, len: usize) error{OutOfMemory}![]Slot {
         const memory = allocator.rawAlloc(len * @sizeOf(Slot), .of(Slot), @returnAddress()) orelse return error.OutOfMemory;
         const slots: [*]Slot = @ptrCast(@alignCast(memory));
@@ -3052,6 +3056,28 @@ test "HasCache: kept results by anchor, argument and scope, past the inline entr
     defer cache.close();
     const again = cache.forRead(1, 1) orelse return error.NoCache;
     try testing.expect(again.get(key(&nodes[3], &lists[0], &nodes[0], false)) == null);
+}
+
+test "HasCache: tables grown twice free each one they replace, and the last at the close" {
+    var nodes: [100]NodeBase = undefined;
+    var list: SelectorList = undefined;
+    var cache: HasCache = .{};
+    defer cache.deinit();
+    cache.open(testing.allocator);
+    const read = cache.forRead(1, 1) orelse return error.NoCache;
+    for (&nodes, 0..) |*node, i| {
+        const key: HasCache.Key = .{ .anchor = node, .list = &list, .scope = &nodes[0], .flags = .{ .scoped = false, .featureless = false } };
+        read.put(key, .{ .matched = i % 2 == 0 });
+    }
+    // 16 slots in place, then 64, then 256 on the heap: at most half full.
+    try testing.expectEqual(@as(usize, 256), read.heap_slots.len);
+    for (&nodes, 0..) |*node, i| {
+        const key: HasCache.Key = .{ .anchor = node, .list = &list, .scope = &nodes[0], .flags = .{ .scoped = false, .featureless = false } };
+        try testing.expectEqual(i % 2 == 0, (read.get(key) orelse return error.NotKept).matched);
+    }
+    // std.testing.allocator fails the test if a raw free misses a byte.
+    cache.close();
+    try testing.expectEqual(@as(usize, 0), cache.heap_slots.len);
 }
 
 test "HasCache: a read whose tree version or generation moved under kept results empties them" {
