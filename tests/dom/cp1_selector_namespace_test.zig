@@ -73,7 +73,7 @@ fn featureless() !void {
     const map = try css.namespace_map.NamespaceMap.create(a, &.{}, "urn:not-html");
     defer map.release();
     var reads: dom.selector_matching.StateReads = .{};
-    var matcher = dom.selector_matching.StyleMatcher.initForHost(host, shadow.?, &reads).?;
+    var matcher = dom.selector_matching.StyleMatcher.initForHost(host, shadow.?, &reads, null).?;
     // Under a default namespace only a compound of :host matches the
     // featureless host: `:is(:host)` carries the implied universal selector
     // the default namespace stands for, which never matches it. Chrome,
