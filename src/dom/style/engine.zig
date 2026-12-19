@@ -2263,6 +2263,20 @@ pub const TreeStyleReader = struct {
         self.lineage.deinit(self.allocator);
     }
 
+    /// Forget what the reader knows - its prepared inputs, its lineage and
+    /// its ancestor filter - and keep its lineage's buffer, for a reader
+    /// that serves extent after extent (dom.layout_source's layout passes;
+    /// GitHub #586): the next read prepares again, and its lineage grows
+    /// into the capacity the last extent left. Not while a scope is open on
+    /// it.
+    pub fn reset(self: *TreeStyleReader) void {
+        self.prepared = null;
+        self.lineage.clearRetainingCapacity();
+        self.filter.deinit();
+        self.filter = .{ .allocator = self.allocator };
+        self.root = .{};
+    }
+
     /// Every style read of `document`'s elements through this reader until
     /// the scope closes (GitHub #597): a walk's own reads, a
     /// pseudo-element's, `generatedPseudos`, the rendering checks, and the
@@ -5647,10 +5661,12 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     try collectMarked(allocator, root, true, &subtrees);
     // One walk context for the whole update (GitHub #586): its reads
     // prepared once and each started at its flat-tree parent's entry
-    // (UpdateWalk.reader).
-    var reader: TreeStyleReader = .init(allocator);
-    defer reader.deinit();
-    var walk: UpdateWalk = .{ .allocator = allocator, .reader = &reader };
+    // (UpdateWalk.reader). Made at the first subtree, as the filter below:
+    // an update that walks none - a change that reached no style, a class
+    // set to the value it had - pays nothing for it.
+    var reader: ?TreeStyleReader = null;
+    defer if (reader) |*r| r.deinit();
+    var walk: UpdateWalk = .{ .allocator = allocator };
     defer walk.deinit();
     // One ancestor filter for every subtree this update walks: a root next
     // to the last pushes only the ancestors they do not share, not its
@@ -5683,6 +5699,10 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
             break :blk !state.walk.resolved and (!cached.invalidated or cached.keep_serial);
         } else false;
         const serial = cachedSerialOf(node);
+        if (reader == null) {
+            reader = .init(allocator);
+            walk.reader = &reader.?;
+        }
         if (try walk.update(node)) any_volatile = true;
         if (keep_candidate and cachedSerialOf(node) == serial) {
             try collectMarked(allocator, node, false, &subtrees);
@@ -5692,7 +5712,7 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
         // Its subtree below it: it was resolved just above (GitHub #586: the
         // walk resolved each such element twice, once here and once as its
         // subtree's root).
-        if (try updateSubtreeWith(allocator, node, &filter.?, &reader, .below_root)) any_volatile = true;
+        if (try updateSubtreeWith(allocator, node, &filter.?, &reader.?, .below_root)) any_volatile = true;
         // Bounded: past it the rest resolve when read, or at the next full
         // update.
         if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
