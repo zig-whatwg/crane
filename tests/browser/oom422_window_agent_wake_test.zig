@@ -105,7 +105,7 @@ test "an idle Browser runs a task another thread posts for its window agent's en
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try firstTab(host, allocator);
-    const committed = try host.navigate(allocator, tab, "data:text/html,<title>idle</title><p>idle", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const committed = try host.navigate(allocator, tab, "data:text/html,<title>idle</title><p>idle", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(committed);
 
     const taken = try view(host, true);
@@ -256,7 +256,7 @@ const Server = struct {
 };
 
 fn evaluateEquals(host: *BrowserHost, allocator: std.mem.Allocator, tab: Browser.TabId, source: []const u8, expected: []const u8) !bool {
-    const result = try host.evaluate(allocator, tab, source, .{}, 10_000);
+    const result = try host.evaluate(allocator, tab, source, .{}, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     return std.mem.eql(u8, result.json, expected);
 }
@@ -271,7 +271,7 @@ test "an idle window's Atomics.waitAsync resolves when a worker notifies it" {
     const host = try BrowserHost.start(allocator, .{ .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } } });
     defer host.stop();
     const tab = try firstTab(host, allocator);
-    const committed = try host.navigate(allocator, tab, "http://localhost/page.html", .{ .wait = .complete, .timeout_ms = 20_000 });
+    const committed = try host.navigate(allocator, tab, "http://localhost/page.html", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(committed);
     try testing.expect(try evaluateEquals(host, allocator, tab, "String(self.crossOriginIsolated)", "{\"type\":\"string\",\"value\":\"true\"}"));
     // The worker holds the buffer.

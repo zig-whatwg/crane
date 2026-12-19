@@ -82,7 +82,7 @@ test "a Browser whose every tab closed sleeps: a handful of loop turns a second,
     // A tab that worked, then closed - and the Browser's first page with it:
     // the Browser of a CDP browser context whose tabs were all closed.
     const tab = try host.createTab(.{});
-    allocator.free(try host.navigate(allocator, tab, "data:text/html,<title>t</title><script>setTimeout(() => {}, 1)</script>", .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, "data:text/html,<title>t</title><script>setTimeout(() => {}, 1)</script>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     try host.closeTab(tab, .{});
     try host.closeTab(try firstTab(host), .{});
     const tabs = try host.listTabs(allocator);
@@ -161,7 +161,7 @@ test "a timer armed in a sleeping Browser fires on time: no wait of its loop sle
     // bound - and every wait the loop made while it was armed ended by its
     // deadline: ORDER, checked at each wait, never a bound on how late a
     // loaded host ran it (lane count1; was "at most 250 ms late").
-    const result = try host.evaluate(allocator, tab, "new Promise((resolve) => { const t0 = performance.now(); setTimeout(() => resolve(Math.round(performance.now() - t0 - 300)), 300); })", .{ .await_promise = true }, 60_000);
+    const result = try host.evaluate(allocator, tab, "new Promise((resolve) => { const t0 = performance.now(); setTimeout(() => resolve(Math.round(performance.now() - t0 - 300)), 300); })", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     try testing.expect(result.kind == .success);
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, result.json, .{});

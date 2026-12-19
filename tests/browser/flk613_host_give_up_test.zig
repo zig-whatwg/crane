@@ -28,7 +28,7 @@ const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = t
 
 fn readThread(tid: u64) ?BrowserHost.TestThreadState {
     const state = give_up.threadState(tid) orelse return null;
-    return .{ .cpu = state.cpu, .runnable = state.runnable };
+    return .{ .cpu_ns = state.cpu_ns, .runnable = state.runnable };
 }
 
 fn currentTid() u64 {
@@ -104,7 +104,7 @@ test "a host call waits while the Browser's thread works, through any number of 
     try hold.hold(host);
     const releaser = try std.Thread.spawn(.{}, Releaser.run, .{ &hold, 1_000 });
     defer releaser.join();
-    const result = try host.evaluate(allocator, tab, "6 * 7", .{}, 100);
+    const result = try host.evaluate(allocator, tab, "6 * 7", .{}, give_up.assertedTimeout(100, "the call waits past its own limit while the Browser's thread works"));
     defer result.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":42}", result.json);
     try testing.expectEqual(BrowserHost.TestGaveUp.no, host.test_gave_up.load(.acquire));
@@ -124,7 +124,7 @@ test "a host call on a Browser whose thread waits and uses nothing gives up afte
     defer hold.release();
     try hold.hold(host);
     // The call's own timeout_ms is not the give-up once a test's is set.
-    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, 1_000));
+    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, give_up.assertedTimeout(1_000, "the call's own limit is not the give-up once the test's is set")));
     try testing.expectEqual(BrowserHost.TestGaveUp.stopped, host.test_gave_up.load(.acquire));
 }
 
@@ -141,7 +141,7 @@ test "a host call on a Browser that works without ever answering gives up at the
     var hold: Hold = .{ .spin = true };
     defer hold.release();
     try hold.hold(host);
-    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, 1_000));
+    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, give_up.assertedTimeout(1_000, "the call's own limit is not the give-up once the test's is set")));
     try testing.expectEqual(BrowserHost.TestGaveUp.limit, host.test_gave_up.load(.acquire));
 }
 
@@ -185,7 +185,7 @@ test "a thread reads runnable, its CPU time moving, while it spins, and not runn
     try testing.expect(first.runnable);
     // Its CPU time moves (as fast as the host gives it a core).
     const deadline: give_up.Deadline = .default();
-    while (give_up.threadState(spinner_tid).?.cpu == first.cpu) {
+    while (give_up.threadState(spinner_tid).?.cpu_ns == first.cpu_ns) {
         deadline.check("a spinning thread's CPU time to move") catch return error.CpuTimeStill;
         sleepMs(10);
     }
@@ -206,7 +206,7 @@ test "a thread reads runnable, its CPU time moving, while it spins, and not runn
 test "a /proc task stat line reads its state and CPU time, counted past a name with spaces and parentheses" {
     const state = give_up.parseLinuxStat("4242 (crane (a) b) R 1 1 1 0 -1 4194304 10 0 0 0 7 5 0 0 20 0 1 0 100 0 0\n").?;
     try testing.expect(state.runnable);
-    try testing.expectEqual(@as(u64, 12), state.cpu);
+    try testing.expectEqual(@as(u64, 12 * 10 * std.time.ns_per_ms), state.cpu_ns);
     try testing.expect(!give_up.parseLinuxStat("4242 (x) S 1 1 1 0 -1 0 0 0 0 0 3 4 0 0 20 0 1 0 100 0 0").?.runnable);
     try testing.expect(give_up.parseLinuxStat("4242 (x) S 1") == null);
 }

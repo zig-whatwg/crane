@@ -14,6 +14,7 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const devtools = @import("devtools");
 const browser_mod = @import("browser");
@@ -194,7 +195,7 @@ test "a frame's idleness runs from its DOMContentLoaded with no session listenin
     _ = try h.call("Page.navigate", "{\"url\":\"data:text/html,<p>quiet\"}");
     _ = try h.waitEvent("Page.loadEventFired", from);
     // 200 ms on: past its quiet start, short of the 500 ms window.
-    const waited = try h.host.evaluate(h.allocator, h.tab, "new Promise((resolve) => setTimeout(() => resolve(1), 200))", .{ .await_promise = true }, 5_000);
+    const waited = try h.host.evaluate(h.allocator, h.tab, "new Promise((resolve) => setTimeout(() => resolve(1), 200))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer waited.deinit(h.allocator);
     const before = h.seen.items.len;
     _ = try h.call("Page.setLifecycleEventsEnabled", "{\"enabled\":true}");
@@ -299,14 +300,14 @@ test "an iframe's initial about:blank: frameAttached and lifecycle init, no fram
     _ = try h.call("Runtime.enable", "{}");
     _ = try h.call("Page.setLifecycleEventsEnabled", "{\"enabled\":true}");
     const from = h.seen.items.len;
-    const made = try h.host.evaluate(h.allocator, h.tab, "document.body.append(document.createElement('iframe')); 1", .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, "document.body.append(document.createElement('iframe')); 1", .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     const attached = try h.waitEvent("Page.frameAttached", from);
     const frame_id = h.seen.items[attached].value.object.get("params").?.object.get("frameId").?.string;
     const init_index = try h.waitEvent("Page.lifecycleEvent", attached);
     try testing.expectEqualStrings(frame_id, h.seen.items[init_index].value.object.get("params").?.object.get("frameId").?.string);
     // Two frames of the page later, nothing else was said of the frame.
-    const settled = try h.host.evaluate(h.allocator, h.tab, "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))", .{ .await_promise = true }, 5_000);
+    const settled = try h.host.evaluate(h.allocator, h.tab, "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer settled.deinit(h.allocator);
     h.drain();
     for (h.seen.items[attached..]) |parsed| {
@@ -326,7 +327,7 @@ test "addScriptToEvaluateOnNewDocument runs before the document's own scripts, i
     _ = try h.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":\"globalThis.inWorld = 1\",\"worldName\":\"utility\"}");
     _ = try h.call("Page.navigate", "{\"url\":\"data:text/html,<script>document.title = typeof early + ':' + (typeof inWorld)</script>\"}");
     _ = try h.waitEvent("Page.frameStoppedLoading", 0);
-    const title = try h.host.evaluate(h.allocator, h.tab, "document.title", .{}, 5_000);
+    const title = try h.host.evaluate(h.allocator, h.tab, "document.title", .{}, give_up.hostCall(give_up.default_ms));
     defer title.deinit(h.allocator);
     // The main-world script ran first; the world's global is not the page's.
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"string:undefined\"}", title.json);
@@ -341,7 +342,7 @@ test "setDocumentContent replaces the document's content through open, write and
     var params_buffer: [256]u8 = undefined;
     const params = try std.fmt.bufPrint(&params_buffer, "{{\"frameId\":\"{s}\",\"html\":\"<title>set</title><p id=p>content\"}}", .{frame_id.slice()});
     _ = try h.call("Page.setDocumentContent", params);
-    const title = try h.host.evaluate(h.allocator, h.tab, "document.title + '|' + document.getElementById('p').textContent", .{}, 5_000);
+    const title = try h.host.evaluate(h.allocator, h.tab, "document.title + '|' + document.getElementById('p').textContent", .{}, give_up.hostCall(give_up.default_ms));
     defer title.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"set|content\"}", title.json);
 }
@@ -355,7 +356,7 @@ test "Emulation overrides reach the page and a detaching session takes its own a
     _ = try h.call("Emulation.setEmulatedMedia", "{\"media\":\"\",\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}");
     _ = try h.call("Emulation.setUserAgentOverride", "{\"userAgent\":\"CraneTest/1\",\"acceptLanguage\":\"de-DE,de\",\"platform\":\"TestOS\"}");
     _ = try h.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":3}");
-    const seen = try h.host.evaluate(h.allocator, h.tab, "[innerWidth, innerHeight, matchMedia('(prefers-color-scheme: dark)').matches, navigator.userAgent, navigator.language, navigator.platform, navigator.maxTouchPoints].join('|')", .{}, 5_000);
+    const seen = try h.host.evaluate(h.allocator, h.tab, "[innerWidth, innerHeight, matchMedia('(prefers-color-scheme: dark)').matches, navigator.userAgent, navigator.language, navigator.platform, navigator.maxTouchPoints].join('|')", .{}, give_up.hostCall(give_up.default_ms));
     defer seen.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"800|600|true|CraneTest/1|de-DE|TestOS|3\"}", seen.json);
     // A locale other than the default is refused (design R13).
@@ -369,21 +370,21 @@ test "setDeviceMetricsOverride emulates the device's screen, scale and orientati
 
     // Playwright's phone: a screen, a scale, an orientation.
     _ = try h.call("Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":664,\"deviceScaleFactor\":3,\"mobile\":true,\"screenWidth\":390,\"screenHeight\":844,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":0}}");
-    const phone = try h.host.evaluate(h.allocator, h.tab, "[innerWidth, screen.width, screen.height, screen.availHeight, devicePixelRatio, screen.orientation.type, screen.orientation.angle, matchMedia('(resolution: 3dppx)').matches].join('|')", .{}, 5_000);
+    const phone = try h.host.evaluate(h.allocator, h.tab, "[innerWidth, screen.width, screen.height, screen.availHeight, devicePixelRatio, screen.orientation.type, screen.orientation.angle, matchMedia('(resolution: 3dppx)').matches].join('|')", .{}, give_up.hostCall(give_up.default_ms));
     defer phone.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"390|390|844|844|3|portrait-primary|0|true\"}", phone.json);
     // Puppeteer's: no screen size on a desktop device keeps the real screen.
     _ = try h.call("Emulation.setDeviceMetricsOverride", "{\"width\":800,\"height\":600,\"deviceScaleFactor\":2,\"mobile\":false}");
     // (screen.orientation's [[type]] follows in a task of its own: the
     // change steps queue it, html.screen_orientation.)
-    const desktop = try h.host.evaluate(h.allocator, h.tab, "[screen.width, devicePixelRatio].join('|')", .{}, 5_000);
+    const desktop = try h.host.evaluate(h.allocator, h.tab, "[screen.width, devicePixelRatio].join('|')", .{}, give_up.hostCall(give_up.default_ms));
     defer desktop.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"1920|2\"}", desktop.json);
     // Chrome's checks.
     try testing.expectError(error.CommandFailed, h.call("Emulation.setDeviceMetricsOverride", "{\"width\":800,\"height\":600,\"deviceScaleFactor\":-1,\"mobile\":false}"));
     try testing.expectError(error.CommandFailed, h.call("Emulation.setDeviceMetricsOverride", "{\"width\":800,\"height\":600,\"deviceScaleFactor\":1,\"mobile\":false,\"screenOrientation\":{\"type\":\"portraitPrimary\",\"angle\":360}}"));
     _ = try h.call("Emulation.clearDeviceMetricsOverride", "{}");
-    const cleared = try h.host.evaluate(h.allocator, h.tab, "[screen.width, devicePixelRatio].join('|')", .{}, 5_000);
+    const cleared = try h.host.evaluate(h.allocator, h.tab, "[screen.width, devicePixelRatio].join('|')", .{}, give_up.hostCall(give_up.default_ms));
     defer cleared.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"1920|1\"}", cleared.json);
 }
@@ -398,15 +399,15 @@ test "a dedicated worker made after Emulation.setUserAgentOverride reports the o
         \\globalThis.makeWorker = () => new Worker(URL.createObjectURL(new Blob(['onmessage = () => postMessage(navigator.userAgent + "|" + navigator.platform)'], { type: 'text/javascript' })));
         \\globalThis.before = makeWorker(); 1
     ;
-    const made = try h.host.evaluate(h.allocator, h.tab, ask, .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, ask, .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     _ = try h.call("Emulation.setUserAgentOverride", "{\"userAgent\":\"CraneWorker/1\",\"platform\":\"WorkerOS\"}");
-    const after = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, 5_000);
+    const after = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer after.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"CraneWorker/1|WorkerOS\"}", after.json);
     // Chrome's copy is taken at creation: a worker made before keeps the
     // Browser's user agent.
-    const earlier = try h.host.evaluate(h.allocator, h.tab, "askWorker(before).then((v) => v.startsWith('CraneWorker/1'))", .{ .await_promise = true }, 5_000);
+    const earlier = try h.host.evaluate(h.allocator, h.tab, "askWorker(before).then((v) => v.startsWith('CraneWorker/1'))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer earlier.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"boolean\",\"value\":false}", earlier.json);
 }
@@ -422,14 +423,14 @@ test "navigator.languages is the whole list - the platform's en-US, en with no o
         \\globalThis.inPage = () => navigator.language + "|" + navigator.languages.join(",");
         \\1
     ;
-    const made = try h.host.evaluate(h.allocator, h.tab, ask, .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, ask, .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     // No override: the platform's list - Chrome's and Firefox's for an en-US
     // user (Safari's is en-US alone).
-    const page_default = try h.host.evaluate(h.allocator, h.tab, "inPage()", .{}, 5_000);
+    const page_default = try h.host.evaluate(h.allocator, h.tab, "inPage()", .{}, give_up.hostCall(give_up.default_ms));
     defer page_default.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"en-US|en-US,en\"}", page_default.json);
-    const worker_default = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, 5_000);
+    const worker_default = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer worker_default.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"en-US|en-US,en\"}", worker_default.json);
 
@@ -437,7 +438,7 @@ test "navigator.languages is the whole list - the platform's en-US, en with no o
     // alone. Blink's ParseAndSanitize of the override as given: split at
     // ',', trimmed, xx_ made xx-, q-values kept.
     _ = try h.call("Emulation.setUserAgentOverride", "{\"userAgent\":\"\",\"acceptLanguage\":\"de_DE, de;q=0.9\"}");
-    const page_override = try h.host.evaluate(h.allocator, h.tab, "inPage()", .{}, 5_000);
+    const page_override = try h.host.evaluate(h.allocator, h.tab, "inPage()", .{}, give_up.hostCall(give_up.default_ms));
     defer page_override.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"de-DE|de-DE,de;q=0.9\"}", page_override.json);
     // A worker made under the page session's override keeps the platform's
@@ -455,12 +456,12 @@ test "navigator.languages is the whole list - the platform's en-US, en with no o
     // another mechanism: HTML's navigator.language step 1 ("WebDriver BiDi
     // emulated language", through the worker's related navigables) reaches
     // workers, as Firefox 161 does, once src/webdriver gains emulation.
-    const worker_override = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, 5_000);
+    const worker_override = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer worker_override.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"en-US|en-US,en\"}", worker_override.json);
     // The page's array changed with the list ("until the user agent needs
     // to return different values"), and stays the same object after.
-    const same = try h.host.evaluate(h.allocator, h.tab, "Object.isFrozen(navigator.languages) && navigator.languages === navigator.languages", .{}, 5_000);
+    const same = try h.host.evaluate(h.allocator, h.tab, "Object.isFrozen(navigator.languages) && navigator.languages === navigator.languages", .{}, give_up.hostCall(give_up.default_ms));
     defer same.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"boolean\",\"value\":true}", same.json);
 }
@@ -473,7 +474,7 @@ test "document.open() is Page.documentOpened, then lifecycle init, as Chrome's D
     _ = try h.call("Page.enable", "{}");
     _ = try h.call("Page.setLifecycleEventsEnabled", "{\"enabled\":true}");
     const from = h.seen.items.len;
-    const opened = try h.host.evaluate(h.allocator, h.tab, "document.open(); document.write('<p>x</p>'); document.close(); 1", .{}, 5_000);
+    const opened = try h.host.evaluate(h.allocator, h.tab, "document.open(); document.write('<p>x</p>'); document.close(); 1", .{}, give_up.hostCall(give_up.default_ms));
     defer opened.deinit(h.allocator);
     const index = try h.waitEvent("Page.documentOpened", from);
     const init_index = try h.waitEvent("Page.lifecycleEvent", index);
@@ -490,7 +491,7 @@ test "setUserAgentOverride with an empty userAgent overrides the languages alone
     defer h.deinit();
 
     _ = try h.call("Emulation.setUserAgentOverride", "{\"userAgent\":\"\",\"acceptLanguage\":\"fr-FR\"}");
-    const seen = try h.host.evaluate(h.allocator, h.tab, "[navigator.userAgent.length > 0, navigator.language].join('|')", .{}, 5_000);
+    const seen = try h.host.evaluate(h.allocator, h.tab, "[navigator.userAgent.length > 0, navigator.language].join('|')", .{}, give_up.hostCall(give_up.default_ms));
     defer seen.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"true|fr-FR\"}", seen.json);
 }
@@ -510,7 +511,7 @@ test "Log violations: document.write and a slow listener and timer are reported 
         \\document.body.click();
         \\setTimeout(() => { const t = performance.now(); while (performance.now() - t < 5); }, 0);
         \\document.write('<p>w</p>'); 1
-    , .{}, 5_000);
+    , .{}, give_up.hostCall(give_up.default_ms));
     defer ran.deinit(h.allocator);
     var texts: std.ArrayList(u8) = .empty;
     defer texts.deinit(h.allocator);
@@ -582,7 +583,7 @@ test "Log.enable replays the tab's entries from before it, kept whether or not a
     // A 404 while no session has Log on: nothing is sent, the entry is kept
     // (Blink's ConsoleMessageStorage keeps every message of the page).
     const fetch_404 = "fetch('/missing.json').then((r) => r.status)";
-    const first = try h.host.evaluate(h.allocator, h.tab, fetch_404, .{ .await_promise = true }, 5_000);
+    const first = try h.host.evaluate(h.allocator, h.tab, fetch_404, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer first.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":404}", first.json);
 
@@ -604,11 +605,11 @@ test "Log.enable replays the tab's entries from before it, kept whether or not a
 
     // A frame's commit is not the main frame's: the entry stays.
     const live_from = h.seen.items.len;
-    const second = try h.host.evaluate(h.allocator, h.tab, fetch_404, .{ .await_promise = true }, 5_000);
+    const second = try h.host.evaluate(h.allocator, h.tab, fetch_404, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer second.deinit(h.allocator);
     // Log on: sent as it happens, and kept.
     _ = try h.waitEvent("Log.entryAdded", live_from);
-    const framed = try h.host.evaluate(h.allocator, h.tab, "new Promise((resolve) => { const f = document.createElement('iframe'); f.src = '/frame.html'; f.onload = () => resolve(1); document.body.append(f); })", .{ .await_promise = true }, 5_000);
+    const framed = try h.host.evaluate(h.allocator, h.tab, "new Promise((resolve) => { const f = document.createElement('iframe'); f.src = '/frame.html'; f.onload = () => resolve(1); document.body.append(f); })", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer framed.deinit(h.allocator);
     try testing.expectEqual(@as(usize, 1), try reenableLog(&h));
     // The main frame commits a new document: Page::DidCommitLoad clears the
@@ -628,7 +629,7 @@ test "a javascript: URL's document keeps the page's Log entries: only a regular 
 
     _ = try h.call("Page.enable", "{}");
     try navigateAndLoad(&h, page_url);
-    const fetched = try h.host.evaluate(h.allocator, h.tab, "fetch('/missing.json').then((r) => r.status)", .{ .await_promise = true }, 5_000);
+    const fetched = try h.host.evaluate(h.allocator, h.tab, "fetch('/missing.json').then((r) => r.status)", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer fetched.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":404}", fetched.json);
     // The page's document replaced by a javascript: URL's String ("navigate
@@ -636,10 +637,10 @@ test "a javascript: URL's document keeps the page's Log entries: only a regular 
     // CommitReason::kJavascriptUrl, and DidCommitNavigation returns before
     // Page::DidCommitLoad - the page's storage stays.
     const from = h.seen.items.len;
-    const replaced = try h.host.evaluate(h.allocator, h.tab, "location.href = \"javascript:'<b>replaced</b>'\"; 1", .{}, 5_000);
+    const replaced = try h.host.evaluate(h.allocator, h.tab, "location.href = \"javascript:'<b>replaced</b>'\"; 1", .{}, give_up.hostCall(give_up.default_ms));
     defer replaced.deinit(h.allocator);
     _ = try h.waitEvent("Page.frameNavigated", from);
-    const text = try h.host.evaluate(h.allocator, h.tab, "document.body.textContent", .{}, 5_000);
+    const text = try h.host.evaluate(h.allocator, h.tab, "document.body.textContent", .{}, give_up.hostCall(give_up.default_ms));
     defer text.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"replaced\"}", text.json);
     const before_enable = h.seen.items.len;
@@ -659,7 +660,7 @@ fn expectContextOnTouch(h: *Harness, name: []const u8, touch: []const u8) !void 
     // would be a redeclaration, a SyntaxError).
     const make = try std.fmt.allocPrint(h.allocator, "{{ const f = document.createElement('iframe'); f.name = '{s}'; f.id = '{s}'; document.body.append(f); }} 1", .{ name, name });
     defer h.allocator.free(make);
-    const made = try h.host.evaluate(h.allocator, h.tab, make, .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, make, .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     const attached = try h.waitEvent("Page.frameAttached", from);
     const frame_id = h.seen.items[attached].value.object.get("params").?.object.get("frameId").?.string;
@@ -671,7 +672,7 @@ fn expectContextOnTouch(h: *Harness, name: []const u8, touch: []const u8) !void 
             if (std.mem.eql(u8, aux.get("frameId").?.string, frame_id)) return error.AnnouncedBeforeTouch;
         }
     }
-    const touched = try h.host.evaluate(h.allocator, h.tab, touch, .{}, 5_000);
+    const touched = try h.host.evaluate(h.allocator, h.tab, touch, .{}, give_up.hostCall(give_up.default_ms));
     defer touched.deinit(h.allocator);
     var at = before_touch;
     while (true) {
@@ -705,7 +706,7 @@ test "a session targeting a fresh iframe (Page.createIsolatedWorld) announces it
     _ = try h.call("Page.enable", "{}");
     _ = try h.call("Runtime.enable", "{}");
     const from = h.seen.items.len;
-    const made = try h.host.evaluate(h.allocator, h.tab, "document.body.append(document.createElement('iframe')); 1", .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, "document.body.append(document.createElement('iframe')); 1", .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     const attached = try h.waitEvent("Page.frameAttached", from);
     const frame_id = h.seen.items[attached].value.object.get("params").?.object.get("frameId").?.string;
@@ -726,7 +727,7 @@ test "Page.windowOpen tells the opener's session of window.open before the windo
 
     _ = try h.call("Page.enable", "{}");
     const from = h.seen.items.len;
-    const opened = try h.host.evaluate(h.allocator, h.tab, "void window.open('about:blank#p', 'named', 'width=300,height=200')", .{ .user_activation = true }, 5_000);
+    const opened = try h.host.evaluate(h.allocator, h.tab, "void window.open('about:blank#p', 'named', 'width=300,height=200')", .{ .user_activation = true }, give_up.hostCall(give_up.default_ms));
     defer opened.deinit(h.allocator);
     const index = try h.waitEvent("Page.windowOpen", from);
     const params = h.seen.items[index].value.object.get("params").?.object;
@@ -951,7 +952,7 @@ test "a frame's first navigation is requested as initialFrameNavigation" {
 
     _ = try h.call("Page.enable", "{}");
     const from = h.seen.items.len;
-    const made = try h.host.evaluate(h.allocator, h.tab, "const f = document.createElement('iframe'); f.src = 'data:text/html,<p>child'; document.body.append(f); 1", .{}, 5_000);
+    const made = try h.host.evaluate(h.allocator, h.tab, "const f = document.createElement('iframe'); f.src = 'data:text/html,<p>child'; document.body.append(f); 1", .{}, give_up.hostCall(give_up.default_ms));
     defer made.deinit(h.allocator);
     const index = try h.waitEvent("Page.frameRequestedNavigation", from);
     try testing.expectEqualStrings("initialFrameNavigation", h.seen.items[index].value.object.get("params").?.object.get("reason").?.string);

@@ -25,7 +25,7 @@ fn crashedHost(allocator: std.mem.Allocator) !*BrowserHost {
     errdefer host.stop();
     const tabs = try host.listTabs(allocator);
     defer Browser.freeTabs(allocator, tabs);
-    if (host.navigate(allocator, tabs[0].id, runaway_page, .{ .wait = .none, .timeout_ms = 1_000 })) |url| allocator.free(url) else |_| {}
+    if (host.navigate(allocator, tabs[0].id, runaway_page, .{ .wait = .none })) |url| allocator.free(url) else |_| {}
     host.waitEnded();
     try testing.expect(host.crashReason() != null);
     return host;

@@ -61,7 +61,7 @@ const Command = struct {
 
     fn run(self: *Command) void {
         defer self.done.store(true, .release);
-        const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = guard_ms };
+        const options: BrowserHost.NavigateOptions = .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) };
         self.result = switch (self.kind) {
             .navigate => if (self.host.navigate(self.allocator, self.tab, self.url, options)) |u| self.keep(u) else |err| err,
             .reload => if (self.host.reload(self.allocator, self.tab, options)) |u| self.keep(u) else |err| err,
@@ -119,8 +119,8 @@ fn browserCommandEnds(kind: @FieldType(Command, "kind"), hang_path: []const u8, 
     const tab = fx.tab;
 
     var url_buffer: [128]u8 = undefined;
-    if (kind == .back) allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, hang_path), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    if (kind == .back) allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, hang_path), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
     // The script loops from 50 ms after the load: its task has started.
     var stream: Stream = .init(fx.client.?, allocator);
     try stream.untilChainZero(1);
@@ -179,19 +179,19 @@ test "hung page 4: the address bar of one tab never stops another tab's script t
     const busy = fx.tab;
     const tab = try host.createTab(.{});
     var url_buffer: [128]u8 = undefined;
-    allocator.free(try host.navigate(allocator, busy, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try host.navigate(allocator, busy, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
     var stream: Stream = .init(fx.client.?, allocator);
     stream.dropInHand();
     // The busy tab's task runs 3 s, then says it finished: past the watch's
     // second, but it is not the navigated tab's script. Its start is logged,
     // so the navigation starts while it runs.
     const source = std.fmt.comptimePrint("setTimeout(() => {{ console.log('{s}', 0); const end = performance.now() + 3000; while (performance.now() < end) {{}} window.finished = true; }}, 0), 'armed'", .{site_mod.task_log});
-    const started = try host.evaluate(allocator, busy, source, .{}, guard_ms);
+    const started = try host.evaluate(allocator, busy, source, .{}, give_up.hostCall(guard_ms));
     started.deinit(allocator);
     try stream.untilChainZero(1);
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html?again"), .{ .wait = .complete, .timeout_ms = guard_ms }));
-    const finished = try host.evaluate(allocator, busy, "String(window.finished)", .{}, guard_ms);
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html?again"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
+    const finished = try host.evaluate(allocator, busy, "String(window.finished)", .{}, give_up.hostCall(guard_ms));
     defer finished.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"true\"}", finished.json);
 }

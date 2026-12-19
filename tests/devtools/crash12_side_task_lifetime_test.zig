@@ -683,7 +683,7 @@ const HeldFetch = struct {
 
     /// `window.answer`, settled: the RemoteValue's JSON, OWNED.
     fn answer(self: *HeldFetch) ![]u8 {
-        const result = try self.host.evaluate(self.allocator, self.tab, "window.answer", .{ .await_promise = true }, 10_000);
+        const result = try self.host.evaluate(self.allocator, self.tab, "window.answer", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         return result.json;
     }
 

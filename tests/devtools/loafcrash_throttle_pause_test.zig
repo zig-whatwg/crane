@@ -18,6 +18,7 @@
 //! have found it instead. A session message run as its own task gets the
 //! task's checkpoint; one run inside the pause must get the same.
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const replay = @import("cdpr_replay.zig");
 const cdp = @import("cdp_client.zig");
@@ -52,7 +53,7 @@ test "an evaluate run inside the CPU throttle's pause fires a 60 ms listener: th
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    const loaded = try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = 10_000 });
+    const loaded = try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(loaded);
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();

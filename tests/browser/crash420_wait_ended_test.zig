@@ -30,7 +30,7 @@ test "waitEnded returns once a crashed Browser has ended whole: its profile dire
     defer host.stop();
     const tab = try firstTab(host);
     // The runaway page; its navigation never completes.
-    if (host.navigate(testing.allocator, tab, "data:text/html,<script>function step() { return Promise.resolve().then(step) } step()</script>", .{ .wait = .none, .timeout_ms = 1_000 })) |url| testing.allocator.free(url) else |_| {}
+    if (host.navigate(testing.allocator, tab, "data:text/html,<script>function step() { return Promise.resolve().then(step) } step()</script>", .{ .wait = .none })) |url| testing.allocator.free(url) else |_| {}
     host.waitEnded();
     try testing.expectEqual(@as(?Browser.CrashReason, .out_of_memory), host.crashReason());
     // Its directory is free: no error.ProfileInUse.

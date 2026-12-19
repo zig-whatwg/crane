@@ -36,7 +36,7 @@ const start_workers =
 ;
 
 fn evaluate(host: *BrowserHost, allocator: std.mem.Allocator, tab: browser_mod.Browser.TabId, source: []const u8) ![]u8 {
-    const result = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, 20_000);
+    const result = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     return allocator.dupe(u8, result.json);
 }
@@ -51,7 +51,7 @@ test "#114: DevTools servers start and stop while a page's workers fetch - no ra
     defer host.stop();
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
 
     allocator.free(try evaluate(host, allocator, tab, start_workers));
     // Every worker has had an answer: all four are fetching.
@@ -86,7 +86,7 @@ test "#114: a page's fetch in flight when the server stops finishes after it - e
     defer host.stop();
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
 
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     // Held by the site until `release`, then redirected: the rest of the

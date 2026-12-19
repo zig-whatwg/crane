@@ -4,6 +4,7 @@
 //! Fast 4G, and clearing back to unthrottled online).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const Harness = @import("mcp1_harness.zig").Harness;
 const replay = @import("cdpr_replay.zig");
@@ -28,7 +29,7 @@ const CdpPage = struct {
         const host = try BrowserHost.start(allocator, .{});
         errdefer host.stop();
         const tab = try host.createTab(.{});
-        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();

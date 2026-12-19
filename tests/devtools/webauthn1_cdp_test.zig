@@ -10,6 +10,7 @@
 //! domain is a valid domain (an IP address is not, WebAuthn 5.1.3 step 7).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const replay = @import("cdpr_replay.zig");
 const cdp = @import("cdp_client.zig");
@@ -37,7 +38,7 @@ const Page = struct {
         const tab = try host.createTab(.{});
         var url_buf: [96]u8 = undefined;
         const url = try std.fmt.bufPrint(&url_buf, "http://localhost:{d}/echo", .{site.listener.port()});
-        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();

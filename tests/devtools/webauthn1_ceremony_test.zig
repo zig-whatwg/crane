@@ -9,6 +9,7 @@
 //! its lifetimeTimer, its signal or its environment ends it.
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const replay = @import("cdpr_replay.zig");
 const cdp = @import("cdp_client.zig");
@@ -50,7 +51,7 @@ const Fixture = struct {
     fn navigate(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabId, site: *site_mod.Site) !void {
         var url_buf: [96]u8 = undefined;
         const url = try std.fmt.bufPrint(&url_buf, "http://localhost:{d}/echo", .{site.listener.port()});
-        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
     }
 

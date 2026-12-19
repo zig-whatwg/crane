@@ -11,6 +11,7 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
@@ -103,7 +104,7 @@ test "a claimed prompt pauses the Browser's thread until a host answers it from 
     const tab = try host.createTab(.{});
     // The script opens a prompt: the evaluation ends with the dialog open
     // (the Browser's thread is paused on it).
-    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "globalThis.answer = prompt('Your name?', 'nobody')", .{}, 5_000));
+    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "globalThis.answer = prompt('Your name?', 'nobody')", .{}, give_up.hostCall(give_up.default_ms)));
     const info = try waitForPrompt(host, &claimer, allocator);
     defer info.deinit(allocator);
     try testing.expectEqual(tab, info.tab);
@@ -113,7 +114,7 @@ test "a claimed prompt pauses the Browser's thread until a host answers it from 
     // Answered once: a second answer finds nothing open.
     try testing.expect(!host.answerUserPrompt(tab, false, ""));
 
-    const answer = try host.evaluate(allocator, tab, "answer", .{}, 5_000);
+    const answer = try host.evaluate(allocator, tab, "answer", .{}, give_up.hostCall(give_up.default_ms));
     defer answer.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"Crane\"}", answer.json);
     try testing.expectEqual(@as(u32, 1), claimer.opened.load(.acquire));
@@ -132,12 +133,12 @@ test "a claimed confirm answered cancel is false; newlines in its message are no
     defer host.call(&claimer, Claimer.remove) catch {};
     const tab = try host.createTab(.{});
 
-    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "globalThis.ok = confirm('one\\r\\ntwo')", .{}, 5_000));
+    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "globalThis.ok = confirm('one\\r\\ntwo')", .{}, give_up.hostCall(give_up.default_ms)));
     const info = try waitForPrompt(host, &claimer, allocator);
     defer info.deinit(allocator);
     try testing.expectEqualStrings("one\ntwo", info.message);
     try testing.expect(host.answerUserPrompt(tab, false, ""));
-    const ok = try host.evaluate(allocator, tab, "ok", .{}, 5_000);
+    const ok = try host.evaluate(allocator, tab, "ok", .{}, give_up.hostCall(give_up.default_ms));
     defer ok.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"boolean\",\"value\":false}", ok.json);
 }
@@ -240,13 +241,13 @@ test "a frame's navigation prompts to unload once for its document and its child
         \\  globalThis.navigated = new Promise((resolve) => { outer.onload = () => resolve(outer.contentDocument.body.textContent); });
         \\  return outer.contentWindow.frames.length;
         \\})
-    , .{ .await_promise = true }, 5_000);
+    , .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer built.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":1}", built.json);
     // A user's activation reaches the page and its same-origin frames (HTML
     // "activation notification" step 4): both documents have sticky
     // activation, so both handlers' asks may be shown.
-    const activated = try host.evaluate(allocator, tab, "1", .{ .user_activation = true }, 5_000);
+    const activated = try host.evaluate(allocator, tab, "1", .{ .user_activation = true }, give_up.hostCall(give_up.default_ms));
     defer activated.deinit(allocator);
 
     // Navigate the outer frame: navigate step 24.1 checks if unloading is
@@ -254,8 +255,8 @@ test "a frame's navigation prompts to unload once for its document and its child
     // the prompt (answered "leave"); the inner's is told one was shown
     // (steps to fire beforeunload step 6: unloadPromptShown is false) and
     // shows none. The prompt ends the evaluation waiting on the tab.
-    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "outer.srcdoc = '<p>next</p>'; navigated", .{ .await_promise = true }, 5_000));
-    const next = try host.evaluate(allocator, tab, "navigated", .{ .await_promise = true }, 5_000);
+    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "outer.srcdoc = '<p>next</p>'; navigated", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms)));
+    const next = try host.evaluate(allocator, tab, "navigated", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer next.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"next\"}", next.json);
     try testing.expectEqual(@as(u32, 1), answerer.beforeunload.load(.acquire));
@@ -292,18 +293,18 @@ test "a traversal that takes two frames to other documents prompts to unload onc
         \\  globalThis.restored = () => new Promise((resolve) => { const check = () => (A.contentDocument !== a2 && B.contentDocument !== b2) ? resolve('restored') : setTimeout(check, 10); check(); });
         \\  return history.length;
         \\})()
-    , .{ .await_promise = true }, 5_000);
+    , .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer built.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":3}", built.json);
-    const activated = try host.evaluate(allocator, tab, "1", .{ .user_activation = true }, 5_000);
+    const activated = try host.evaluate(allocator, tab, "1", .{ .user_activation = true }, give_up.hostCall(give_up.default_ms));
     defer activated.deinit(allocator);
 
     // Back two steps: both frames cross documents ("apply the history step"
     // step 4's navigablesCrossingDocuments), the page does not, so "check if
     // unloading is canceled" fires beforeunload at both in step 7 with one
     // unloadPromptShown: A's prompt ("leave"), none for B.
-    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "history.go(-2); restored()", .{ .await_promise = true }, 5_000));
-    const back = try host.evaluate(allocator, tab, "restored()", .{ .await_promise = true }, 5_000);
+    try testing.expectError(error.UserPromptOpen, host.evaluate(allocator, tab, "history.go(-2); restored()", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms)));
+    const back = try host.evaluate(allocator, tab, "restored()", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer back.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"restored\"}", back.json);
     try testing.expectEqual(@as(u32, 1), answerer.beforeunload.load(.acquire));
@@ -320,7 +321,7 @@ test "a beforeunload handler with sticky activation asks the user; a claimed pro
     defer host.call(&claimer, Claimer.remove) catch {};
     const tab = try host.createTab(.{});
     // A user's activation (BiDi userActivation), then a handler that asks.
-    const armed = try host.evaluate(allocator, tab, "addEventListener('beforeunload', (e) => e.preventDefault()); 1", .{ .user_activation = true }, 5_000);
+    const armed = try host.evaluate(allocator, tab, "addEventListener('beforeunload', (e) => e.preventDefault()); 1", .{ .user_activation = true }, give_up.hostCall(give_up.default_ms));
     defer armed.deinit(allocator);
 
     const Closer = struct {
