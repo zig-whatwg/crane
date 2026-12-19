@@ -248,6 +248,11 @@ pub const Environment = struct {
     /// (`setEnvironmentCached`): it is using no registration until it is
     /// shown again.
     cached: bool = false,
+    /// A dedicated worker client's owner: the environment of the Window or
+    /// worker whose Worker object made it (0: unknown).
+    owner: u64 = 0,
+    /// Its realm made a ServiceWorkerContainer.
+    has_container: bool = false,
     /// Its active service worker (a counted reference): it is controlled.
     active_worker: ?*Worker = null,
     /// A window client's frame type and document state, as last reported.
@@ -698,6 +703,8 @@ pub const Registry = struct {
         frame_type: FrameType = .none,
         service_worker_id: u64 = 0,
         navigable: usize = 0,
+        /// A dedicated worker's owner (`Environment.owner`).
+        owner: u64 = 0,
         endpoint: ?*anyopaque,
     };
 
@@ -722,6 +729,7 @@ pub const Registry = struct {
             .frame_type = init_values.frame_type,
             .service_worker_id = init_values.service_worker_id,
             .navigable = init_values.navigable,
+            .owner = init_values.owner,
             .endpoint = init_values.endpoint,
         };
         self.makeUuid(&environment.client_id);
@@ -2282,6 +2290,13 @@ pub const Registry = struct {
         if (isUnregistered(registration)) self.tryClearRegistration(registration);
         // 6. Try Activate.
         self.tryActivate(registration) catch {};
+    }
+
+    /// TODO(bfw1, GitHub #626): a dedicated worker made while its page is
+    /// kept starts kept. Stub for the red tests; the fix fills it.
+    pub fn inheritCached(self: *Registry, environment: *Environment) void {
+        _ = self;
+        _ = environment;
     }
 
     /// `environment`'s page entered the back/forward cache (`cached`), or is
