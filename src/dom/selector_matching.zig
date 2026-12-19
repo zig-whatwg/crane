@@ -226,22 +226,23 @@ const Selectors = struct {
 /// QueryAll, QueryFirst and Closest (core/css/selector_query.cc), WebKit's
 /// SelectorDataList a SelectorMatchingState per execution and closest,
 /// Stylo's dom_apis SelectorCaches per call - when the list has a :has()
-/// that is evaluated on other elements than the candidates (`asksOthers`):
+/// that is evaluated on other elements than the candidates
+/// (SelectorList.has_outside_subject):
 /// `.section:has(.flag) .title` asks the same section for every title. A
 /// candidate's own :has() is asked once per candidate, so a list with only
-/// those, or with none, makes no cache. The list's parsed selectors decide
-/// it, not its text: a search of the text for `(` (std.mem.indexOfScalar)
-/// cost closest('article.card') 63 instructions a call, more than reading
-/// its two simple selectors (tests/perf's query.closest-hit rows read 1.031;
+/// those, or with none, makes no cache. The parser decides it once per
+/// parse ([ruling has1-12]): deciding on every call - a search of the text
+/// for `(`, then a walk of the list - read 136 and then 93 instructions on
+/// closest('article.card') (tests/perf's query.closest-hit rows read 1.031;
 /// branch stacks on linux-1). The cache is allocated when the list needs
 /// one, not kept on the query's stack: a HasCache in every query's frame
 /// would cost every query its 600 bytes' initialization ([ruling has1-3],
 /// this reading accepted).
 const QueryHas = struct {
     /// Give `matcher` a cache for the query when its list needs one
-    /// (`asksOthers`); `end` ends it.
+    /// (SelectorList.has_outside_subject); `end` ends it.
     fn begin(matcher: *Matcher, allocator: std.mem.Allocator, list: *const SelectorList) void {
-        if (!asksOthers(list, true)) return;
+        if (!list.has_outside_subject) return;
         // No memory: the query walks every argument, as before.
         const cache = allocator.create(HasCache) catch return;
         cache.* = .{};
@@ -265,36 +266,6 @@ const QueryHas = struct {
         const rare = engine.rare orelse return;
         rare.has_cache.evaluations += cache.evaluations;
         rare.has_cache.hits += cache.hits;
-    }
-
-    /// Whether a :has() in `list` is evaluated on another element than the
-    /// one `list` is matched against - `subject` false when `list` itself is
-    /// matched against other elements: in a compound left of a combinator,
-    /// or in an argument matched against siblings or the host
-    /// (:nth-child(of S), :host(S)). The positions StateReads.non_subject
-    /// counts in style matching.
-    fn asksOthers(list: *const SelectorList, subject: bool) bool {
-        for (list.selectors) |*complex| {
-            if (compoundAsksOthers(&complex.compound, subject)) return true;
-            for (complex.combinators) |*pair| {
-                if (compoundAsksOthers(&pair.compound, false)) return true;
-            }
-        }
-        return false;
-    }
-
-    fn compoundAsksOthers(compound: *const CompoundSelector, subject: bool) bool {
-        for (compound.simple_selectors) |*simple| switch (simple.*) {
-            .PseudoClass => |*pseudo| switch (pseudo.kind) {
-                .Has => if (!subject) return true,
-                .Is, .Where, .Not => |argument| if (asksOthers(argument, subject)) return true,
-                .NthChild, .NthLastChild => |pattern| if (pattern.of) |of| if (asksOthers(of, false)) return true,
-                .Host => |argument| if (argument) |host| if (asksOthers(host, false)) return true,
-                else => {},
-            },
-            else => {},
-        };
-        return false;
     }
 };
 
@@ -3061,4 +3032,38 @@ test "HasCache.Value: a kept result gives later matches the states its walk read
     value.giveTo(&later);
     try testing.expect(later.any_focus and later.any_target and later.any_hover);
     try testing.expect(!later.any_active and !later.@"volatile");
+}
+
+test "SelectorList.has_outside_subject: a :has() a query asks of other elements than its candidates, decided at parse" {
+    const cases = [_]struct { text: []const u8, outside: bool }{
+        // No :has() at all.
+        .{ .text = ".a .b", .outside = false },
+        .{ .text = "#x, li:not(.y):nth-child(2n of .z)", .outside = false },
+        // Only in the subject compound: asked of each candidate itself.
+        .{ .text = ".card:has(.badge)", .outside = false },
+        .{ .text = ":is(.card:has(.x))", .outside = false },
+        .{ .text = ":not(:has(.x))", .outside = false },
+        .{ .text = ":where(.a:has(+ .x), .b:has(~ .y))", .outside = false },
+        // Left of a combinator.
+        .{ .text = ".section:has(.flag) .title", .outside = true },
+        .{ .text = ".a:has(> .b) + .c", .outside = true },
+        .{ .text = ".x, .section:has(.flag) .title", .outside = true },
+        // Inside :is(), :where() or :not(), left of a combinator in or around it.
+        .{ .text = ":is(.section:has(.flag) .title)", .outside = true },
+        .{ .text = ":is(.section:has(.flag)) .title", .outside = true },
+        .{ .text = ":where(.a:has(.x)) .b", .outside = true },
+        .{ .text = ".p:not(:has(.x)) .c", .outside = true },
+        // In :nth-child(of S) and :nth-last-child(of S): matched against the
+        // candidate's siblings.
+        .{ .text = "li:nth-child(2 of :has(.x))", .outside = true },
+        .{ .text = "li:nth-last-child(1 of .a:has(.x))", .outside = true },
+    };
+    for (cases) |case| {
+        var list = try parse(testing.allocator, case.text);
+        defer list.deinit();
+        testing.expectEqual(case.outside, list.has_outside_subject) catch |err| {
+            std.debug.print("{s}: has_outside_subject {}\n", .{ case.text, list.has_outside_subject });
+            return err;
+        };
+    }
 }

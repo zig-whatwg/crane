@@ -45,6 +45,45 @@ pub const SelectorList = struct {
     /// Null for parsed/unique roots. Both immutable parent views point
     /// to their sole shared owner; the view is never separately destroyed.
     shared_owner: ?*@import("nesting.zig").SharedList = null,
+    /// A :has() of the list is evaluated on another element than the one the
+    /// list is matched against - in a compound left of a combinator, or in an
+    /// argument matched against other elements (:nth-child(of S), :host(S)):
+    /// a DOM query keeps that :has()'s results for the call
+    /// (dom.selector_matching QueryHas; GitHub #622). Set by `Parser.parse`
+    /// on the outermost list, once per parse, so a query reads one field
+    /// instead of walking its list every call (a walk per call read 136
+    /// instructions on closest('article.card'), [ruling has1-12]); false on
+    /// nested lists and on lists made otherwise, which then keep no results.
+    has_outside_subject: bool = false,
+
+    /// Whether a :has() in this list is evaluated on another element than
+    /// the one the list is matched against (`has_outside_subject`), with
+    /// `subject` false when the list itself is matched against other
+    /// elements. The positions dom.selector_matching's StateReads.non_subject
+    /// counts in style matching.
+    pub fn hasOutsideSubject(self: *const SelectorList, subject: bool) bool {
+        for (self.selectors) |*complex| {
+            if (compoundHasOutsideSubject(&complex.compound, subject)) return true;
+            for (complex.combinators) |*pair| {
+                if (compoundHasOutsideSubject(&pair.compound, false)) return true;
+            }
+        }
+        return false;
+    }
+
+    fn compoundHasOutsideSubject(compound: *const CompoundSelector, subject: bool) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .PseudoClass => |*pseudo| switch (pseudo.kind) {
+                .Has => if (!subject) return true,
+                .Is, .Where, .Not => |argument| if (argument.hasOutsideSubject(subject)) return true,
+                .NthChild, .NthLastChild => |pattern| if (pattern.of) |of| if (of.hasOutsideSubject(false)) return true,
+                .Host => |argument| if (argument) |host| if (host.hasOutsideSubject(false)) return true,
+                else => {},
+            },
+            else => {},
+        };
+        return false;
+    }
 
     pub fn deinit(self: *SelectorList) void {
         invariant.assert(self.shared_owner == null, @src());
@@ -1059,6 +1098,7 @@ pub const Parser = struct {
         errdefer list.deinit();
         self.current_token = self.tokens[self.tokens.len - 1];
         list.strings = try self.strings.toOwnedSlice(self.allocator);
+        list.has_outside_subject = list.hasOutsideSubject(true);
         return list;
     }
 
