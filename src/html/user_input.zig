@@ -684,26 +684,23 @@ fn imageSize(img: *Instance, map: *Instance) [2]f64 {
 }
 
 /// The image map `img`'s usemap attribute names: HTML "rules for parsing a
-/// hash-name reference" - the first map element in tree order whose id or
-/// name is the part after the "#".
+/// hash-name reference" (dom.image_maps.hashName, the one parser) - the
+/// first map element in tree order whose id or name is the part after the
+/// first "#". A document's from its image maps at this tree version
+/// (dom.image_maps, GitHub #624); a shadow tree's or a detached tree's by
+/// a walk of it.
 fn imageMapOf(img: *Instance) ?*Instance {
-    const allocator = img.ctx.allocator;
-    const usemap = (form_associated.attributeValue(allocator, img, "usemap") catch null) orelse return null;
-    defer allocator.free(usemap);
-    const hash = std.mem.indexOfScalar(u8, usemap, '#') orelse return null;
-    const name = usemap[hash + 1 ..];
-    if (name.len == 0) return null;
+    const name = dom.image_maps.hashName(dom.image_maps.attribute(img, "usemap") orelse return null) orelse return null;
     const root = form_associated.rootOf(img);
+    if (root.stateAs(interfaces.Document.State) != null) {
+        if (dom.tree_ordered_map.imageMaps(root)) |index| return index.mapNamed(name);
+        dom.tree_ordered_map.noteImageMapWalk(root);
+    }
     var node: ?*Instance = root;
     while (node) |n| : (node = form_associated.nextInTree(n, root, false)) {
         if (!form_associated.isElementNamed(n, "map")) continue;
-        if (form_associated.attributeValue(allocator, n, "id") catch null) |id| {
-            defer allocator.free(id);
-            if (std.mem.eql(u8, id, name)) return n;
-        }
-        if (form_associated.attributeValue(allocator, n, "name") catch null) |map_name| {
-            defer allocator.free(map_name);
-            if (std.mem.eql(u8, map_name, name)) return n;
+        for ([_][]const u8{ "id", "name" }) |attribute| {
+            if (std.mem.eql(u8, dom.image_maps.attribute(n, attribute) orelse continue, name)) return n;
         }
     }
     return null;
