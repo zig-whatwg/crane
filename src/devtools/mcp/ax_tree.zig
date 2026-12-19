@@ -8,6 +8,15 @@
 //! numbering's walk; Copyright 2025 Google LLC, Apache-2.0).
 //! THIRD_PARTY_NOTICES.md.
 //!
+//! The answer is read from its text in one pass (`readAnswer`, GitHub #618)
+//! into the fields Puppeteer's AXNode and AXNode.serialize read (`Payload`),
+//! the rest skipped: projection pushdown, the method of Mison (Li et al.,
+//! "Mison: A Fast JSON Parser for Data Analytics", VLDB 2017), with
+//! std.json's own scanner. Puppeteer JSON.parses the whole message; building
+//! JSON values of it here (an object map per object, every string copied)
+//! was 72-76% of the snapshot's cost over the tree. Strings point into the
+//! text, which the caller keeps for as long as the tree.
+//!
 //! std only, so the MCP server (snapshot.zig, which serializes and prints
 //! the kept nodes) and the differential suite's harness (tools/mcp_diff,
 //! which replays Google's numbering on Chrome's tree) share one copy of the
@@ -15,10 +24,54 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const Scanner = std.json.Scanner;
+
+/// What Puppeteer reads of one CDP AXNode: `nodeId`, `ignored`, `role`,
+/// `name`, `value` and `description` (an AXValue's `value`), each
+/// property's `name` and `value.value`, `childIds` and `backendDOMNodeId`.
+/// A key that is missing, or not of its type, reads as JavaScript's
+/// undefined does in those reads.
+pub const Payload = struct {
+    /// `nodeId` ("" when not a string).
+    node_id: []const u8 = "",
+    /// `!!ignored`.
+    ignored: bool = false,
+    /// `role.value`, when a string.
+    role: ?[]const u8 = null,
+    name: AXValue = .{},
+    value: AXValue = .{},
+    description: AXValue = .{},
+    /// The object items of `properties`, in order.
+    properties: []const Property = &.{},
+    /// The string items of `childIds`, in order.
+    child_ids: []const []const u8 = &.{},
+    /// `backendDOMNodeId`, when a nonzero integer.
+    backend_node_id: ?i64 = null,
+};
+
+/// An AXValue field of an AXNode: whether it is an object, and its `value`
+/// (null: undefined).
+pub const AXValue = struct {
+    object: bool = false,
+    value: ?std.json.Value = null,
+
+    /// `value` when a string.
+    pub fn string(self: AXValue) ?[]const u8 {
+        const v = self.value orelse return null;
+        return if (v == .string) v.string else null;
+    }
+};
+
+/// An AXProperty: its `name` ("" when not a string) and `value.value`
+/// (null: undefined).
+pub const Property = struct {
+    name: []const u8 = "",
+    value: ?std.json.Value = null,
+};
 
 /// One AXNode of a frame's tree, as Puppeteer's AXNode keeps it.
 pub const AX = struct {
-    payload: std.json.ObjectMap,
+    payload: *const Payload,
     children: std.ArrayList(*AX) = .empty,
     /// An Iframe's own frame's tree (populateIframes: its content frame),
     /// and what a snapshot keeps of it.
@@ -44,20 +97,19 @@ pub const AX = struct {
     loader_id: []const u8,
     frame_id: []const u8,
 
-    fn init(payload: std.json.ObjectMap, loader_id: []const u8, frame_id: []const u8) AX {
+    fn init(payload: *const Payload, loader_id: []const u8, frame_id: []const u8) AX {
         var self: AX = .{
             .payload = payload,
-            .role = innerString(payload.get("role")) orelse "Unknown",
-            .name = innerString(payload.get("name")) orelse "",
-            .description = innerString(payload.get("description")) orelse "",
-            .ignored = truthy(payload.get("ignored")),
+            .role = payload.role orelse "Unknown",
+            .name = payload.name.string() orelse "",
+            .description = payload.description.string() orelse "",
+            .ignored = payload.ignored,
             .loader_id = loader_id,
             .frame_id = frame_id,
         };
-        for (properties(payload)) |property| {
-            if (property != .object) continue;
-            const name = str(property.object.get("name"));
-            const value = propertyValue(property);
+        for (payload.properties) |property| {
+            const name = property.name;
+            const value = property.value;
             if (eql(name, "editable")) {
                 self.richly_editable = value != null and value.? == .string and eql(value.?.string, "richtext");
                 self.editable = true;
@@ -129,8 +181,7 @@ pub const AX = struct {
 
     /// `payload.backendDOMNodeId`, when it names a node.
     pub fn backendNodeId(self: *const AX) ?i64 {
-        const b = self.payload.get("backendDOMNodeId") orelse return null;
-        return if (b == .integer and b.integer != 0) b.integer else null;
+        return self.payload.backend_node_id;
     }
 };
 
@@ -156,26 +207,6 @@ pub fn str(value: ?std.json.Value) []const u8 {
     return if (v == .string) v.string else "";
 }
 
-/// An AXValue's `value`, when it is a string.
-pub fn innerString(value: ?std.json.Value) ?[]const u8 {
-    const v = value orelse return null;
-    if (v != .object) return null;
-    const inner = v.object.get("value") orelse return null;
-    return if (inner == .string) inner.string else null;
-}
-
-pub fn properties(payload: std.json.ObjectMap) []const std.json.Value {
-    const p = payload.get("properties") orelse return &.{};
-    return if (p == .array) p.array.items else &.{};
-}
-
-/// A property's `value.value` (null: undefined).
-pub fn propertyValue(property: std.json.Value) ?std.json.Value {
-    const value = property.object.get("value") orelse return null;
-    if (value != .object) return null;
-    return value.object.get("value");
-}
-
 /// JavaScript truthiness (`!!value`; null is undefined).
 pub fn truthy(value: ?std.json.Value) bool {
     const v = value orelse return false;
@@ -190,22 +221,241 @@ pub fn truthy(value: ?std.json.Value) bool {
     };
 }
 
+// ----------------------------------------------------------------------
+// The answer's text, read in one pass
+// ----------------------------------------------------------------------
+
+/// What an Accessibility.getFullAXTree answer says.
+pub const Answer = union(enum) {
+    /// `result.nodes`; null when the answer has no such array.
+    nodes: ?[]const Payload,
+    /// An error answer: `error.message` ("error" when it is not a string,
+    /// or the error not an object).
+    failed: []const u8,
+};
+
+/// std.json's own errors for a scanner (UnexpectedToken: text of another
+/// shape).
+pub const ReadError = std.json.ParseError(Scanner);
+
+/// Read a CDP answer's whole message, `text`, for its `error` or its
+/// `result.nodes`, keys in any order (a repeated key: the last), every other
+/// key skipped. Strings point into `text`, unless they had escapes to decode
+/// (those, and everything else, are in `arena`); decoded as std.json decodes
+/// them - it is std.json's scanner. Text that is not one JSON object is an
+/// error.
+pub fn readAnswer(arena: Allocator, text: []const u8) ReadError!Answer {
+    var scanner = Scanner.initCompleteInput(arena, text);
+    defer scanner.deinit();
+    if (try scanner.next() != .object_begin) return error.UnexpectedToken;
+    var nodes: ?[]const Payload = null;
+    var failed: ?[]const u8 = null;
+    while (try key(arena, &scanner)) |k| {
+        if (eql(k, "error")) {
+            failed = try readError(arena, &scanner);
+        } else if (eql(k, "result")) {
+            nodes = try readResult(arena, &scanner);
+        } else try scanner.skipValue();
+    }
+    if (try scanner.next() != .end_of_document) return error.UnexpectedToken;
+    if (failed) |message| return .{ .failed = message };
+    return .{ .nodes = nodes };
+}
+
+/// Read a JSON array of AXNodes (`text`, as an answer's `result.nodes`):
+/// its object items, in order.
+pub fn readNodes(arena: Allocator, text: []const u8) ReadError![]const Payload {
+    var scanner = Scanner.initCompleteInput(arena, text);
+    defer scanner.deinit();
+    const nodes = (try readNodeArray(arena, &scanner)) orelse return error.UnexpectedToken;
+    if (try scanner.next() != .end_of_document) return error.UnexpectedToken;
+    return nodes;
+}
+
+/// The next key of the object being read, or null at its end.
+fn key(arena: Allocator, scanner: *Scanner) ReadError!?[]const u8 {
+    return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
+        .object_end => null,
+        .string, .allocated_string => |s| s,
+        else => error.UnexpectedToken,
+    };
+}
+
+/// Whether the next value is an object; if not, it is skipped.
+fn enterObject(scanner: *Scanner) ReadError!bool {
+    if (try scanner.peekNextTokenType() != .object_begin) {
+        try scanner.skipValue();
+        return false;
+    }
+    _ = try scanner.next();
+    return true;
+}
+
+/// Whether the next value is an array; if not, it is skipped.
+fn enterArray(scanner: *Scanner) ReadError!bool {
+    if (try scanner.peekNextTokenType() != .array_begin) {
+        try scanner.skipValue();
+        return false;
+    }
+    _ = try scanner.next();
+    return true;
+}
+
+/// Whether the array being read has another item (false: its end, taken).
+fn more(scanner: *Scanner) ReadError!bool {
+    if (try scanner.peekNextTokenType() != .array_end) return true;
+    _ = try scanner.next();
+    return false;
+}
+
+/// The next value as std.json reads it into a Value (`.alloc_if_needed`:
+/// a string with no escape points into the text).
+fn readValue(arena: Allocator, scanner: *Scanner) ReadError!std.json.Value {
+    switch (try scanner.peekNextTokenType()) {
+        .string => return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
+            .string, .allocated_string => |s| .{ .string = s },
+            else => error.UnexpectedToken,
+        },
+        .number => return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
+            .number, .allocated_number => |n| std.json.Value.parseFromNumberSlice(n),
+            else => error.UnexpectedToken,
+        },
+        // An object, an array, true, false or null: as std.json reads it.
+        else => return std.json.Value.jsonParse(arena, scanner, .{ .max_value_len = scanner.input.len }),
+    }
+}
+
+/// The next value when a string, else skipped.
+fn readString(arena: Allocator, scanner: *Scanner) ReadError!?[]const u8 {
+    if (try scanner.peekNextTokenType() != .string) {
+        try scanner.skipValue();
+        return null;
+    }
+    return switch (try scanner.nextAllocMax(arena, .alloc_if_needed, scanner.input.len)) {
+        .string, .allocated_string => |s| s,
+        else => error.UnexpectedToken,
+    };
+}
+
+fn readError(arena: Allocator, scanner: *Scanner) ReadError![]const u8 {
+    var message: []const u8 = "error";
+    if (!try enterObject(scanner)) return message;
+    while (try key(arena, scanner)) |k| {
+        if (eql(k, "message")) {
+            message = (try readString(arena, scanner)) orelse "error";
+        } else try scanner.skipValue();
+    }
+    return message;
+}
+
+fn readResult(arena: Allocator, scanner: *Scanner) ReadError!?[]const Payload {
+    var nodes: ?[]const Payload = null;
+    if (!try enterObject(scanner)) return null;
+    while (try key(arena, scanner)) |k| {
+        if (eql(k, "nodes")) {
+            nodes = try readNodeArray(arena, scanner);
+        } else try scanner.skipValue();
+    }
+    return nodes;
+}
+
+/// The next value's object items as AXNodes, or null (skipped) when it is
+/// not an array.
+fn readNodeArray(arena: Allocator, scanner: *Scanner) ReadError!?[]const Payload {
+    if (!try enterArray(scanner)) return null;
+    var nodes: std.ArrayList(Payload) = .empty;
+    while (try more(scanner)) {
+        if (!try enterObject(scanner)) continue;
+        try nodes.append(arena, try readNode(arena, scanner));
+    }
+    return nodes.items;
+}
+
+/// An AXNode's fields; its object_begin is read.
+fn readNode(arena: Allocator, scanner: *Scanner) ReadError!Payload {
+    var node: Payload = .{};
+    while (try key(arena, scanner)) |k| {
+        if (eql(k, "nodeId")) {
+            node.node_id = (try readString(arena, scanner)) orelse "";
+        } else if (eql(k, "ignored")) {
+            node.ignored = truthy(try readValue(arena, scanner));
+        } else if (eql(k, "role")) {
+            node.role = (try readAXValue(arena, scanner)).string();
+        } else if (eql(k, "name")) {
+            node.name = try readAXValue(arena, scanner);
+        } else if (eql(k, "value")) {
+            node.value = try readAXValue(arena, scanner);
+        } else if (eql(k, "description")) {
+            node.description = try readAXValue(arena, scanner);
+        } else if (eql(k, "properties")) {
+            node.properties = try readProperties(arena, scanner);
+        } else if (eql(k, "childIds")) {
+            node.child_ids = try readChildIds(arena, scanner);
+        } else if (eql(k, "backendDOMNodeId")) {
+            const id = try readValue(arena, scanner);
+            node.backend_node_id = if (id == .integer and id.integer != 0) id.integer else null;
+        } else try scanner.skipValue();
+    }
+    return node;
+}
+
+/// An AXValue: its `value` (its `type`, `sources` and `relatedNodes`
+/// skipped).
+fn readAXValue(arena: Allocator, scanner: *Scanner) ReadError!AXValue {
+    var out: AXValue = .{};
+    if (!try enterObject(scanner)) return out;
+    out.object = true;
+    while (try key(arena, scanner)) |k| {
+        if (eql(k, "value")) {
+            out.value = try readValue(arena, scanner);
+        } else try scanner.skipValue();
+    }
+    return out;
+}
+
+fn readProperties(arena: Allocator, scanner: *Scanner) ReadError![]const Property {
+    if (!try enterArray(scanner)) return &.{};
+    var list: std.ArrayList(Property) = .empty;
+    while (try more(scanner)) {
+        if (!try enterObject(scanner)) continue;
+        var property: Property = .{};
+        while (try key(arena, scanner)) |k| {
+            if (eql(k, "name")) {
+                property.name = (try readString(arena, scanner)) orelse "";
+            } else if (eql(k, "value")) {
+                // The AXValue's own value; undefined when it is not an
+                // object.
+                const v = try readAXValue(arena, scanner);
+                property.value = if (v.object) v.value else null;
+            } else try scanner.skipValue();
+        }
+        try list.append(arena, property);
+    }
+    return list.items;
+}
+
+fn readChildIds(arena: Allocator, scanner: *Scanner) ReadError![]const []const u8 {
+    if (!try enterArray(scanner)) return &.{};
+    var ids: std.ArrayList([]const u8) = .empty;
+    while (try more(scanner)) {
+        if (try readString(arena, scanner)) |id| try ids.append(arena, id);
+    }
+    return ids.items;
+}
+
 /// AXNode.createTree: the nodes by id, children from childIds; the root is
 /// the first node.
-pub fn createTree(arena: Allocator, nodes: []const std.json.Value, loader_id: []const u8, frame_id: []const u8) !?*AX {
+pub fn createTree(arena: Allocator, nodes: []const Payload, loader_id: []const u8, frame_id: []const u8) !?*AX {
     var by_id: std.StringArrayHashMapUnmanaged(*AX) = .empty;
-    for (nodes) |payload| {
-        if (payload != .object) continue;
+    try by_id.ensureTotalCapacity(arena, nodes.len);
+    for (nodes) |*payload| {
         const ax = try arena.create(AX);
-        ax.* = AX.init(payload.object, loader_id, frame_id);
-        try by_id.put(arena, str(payload.object.get("nodeId")), ax);
+        ax.* = AX.init(payload, loader_id, frame_id);
+        try by_id.put(arena, payload.node_id, ax);
     }
     for (by_id.values()) |ax| {
-        const ids = ax.payload.get("childIds") orelse continue;
-        if (ids != .array) continue;
-        for (ids.array.items) |child_id| {
-            if (child_id != .string) continue;
-            if (by_id.get(child_id.string)) |child| try ax.children.append(arena, child);
+        for (ax.payload.child_ids) |child_id| {
+            if (by_id.get(child_id)) |child| try ax.children.append(arena, child);
         }
     }
     if (by_id.count() == 0) return null;
@@ -215,8 +465,7 @@ pub fn createTree(arena: Allocator, nodes: []const std.json.Value, loader_id: []
 /// The tree's Iframe nodes that have a DOM node, depth first
 /// (populateIframes' walk): the caller gives each its frame's tree.
 pub fn iframes(arena: Allocator, root: *AX, out: *std.ArrayList(*AX)) !void {
-    const role = innerString(root.payload.get("role")) orelse "";
-    if (eql(role, "Iframe") and root.backendNodeId() != null) try out.append(arena, root);
+    if (eql(root.payload.role orelse "", "Iframe") and root.backendNodeId() != null) try out.append(arena, root);
     for (root.children.items) |child| try iframes(arena, child, out);
 }
 
@@ -287,16 +536,11 @@ test "keptTree: interesting nodes, a control's text left out, an iframe's snapsh
         \\ {"nodeId":"2","role":{"type":"role","value":"StaticText"},"name":{"type":"computedString","value":"hi"},"childIds":["3"],"backendDOMNodeId":11},
         \\ {"nodeId":"3","role":{"type":"role","value":"InlineTextBox"},"name":{"type":"computedString","value":"hi"},"childIds":[]}]
     ;
-    const parse = struct {
-        fn nodes(a: Allocator, text: []const u8) ![]const std.json.Value {
-            return (try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{})).array.items;
-        }
-    };
-    const root = (try createTree(arena, try parse.nodes(arena, main), "L", "F")).?;
+    const root = (try createTree(arena, try readNodes(arena, main), "L", "F")).?;
     var frames: std.ArrayList(*AX) = .empty;
     try iframes(arena, root, &frames);
     try std.testing.expectEqual(@as(usize, 1), frames.items.len);
-    frames.items[0].frame_tree = (try createTree(arena, try parse.nodes(arena, inner), "M", "G")).?;
+    frames.items[0].frame_tree = (try createTree(arena, try readNodes(arena, inner), "M", "G")).?;
 
     const kept = (try keptTree(arena, root, false)).?;
     var order: std.ArrayList(*Kept) = .empty;
@@ -315,4 +559,101 @@ test "keptTree: interesting nodes, a control's text left out, an iframe's snapsh
     ids.clearRetainingCapacity();
     for (order.items) |k| try ids.append(arena, k.ax.backendNodeId() orelse 0);
     try std.testing.expectEqualSlices(i64, &.{ 1, 2, 3, 4, 10, 11 }, ids.items);
+}
+
+test "readAnswer: an answer's nodes, keys in any order, the fields Puppeteer reads and nothing else; an error answer's message" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text =
+        \\{"id":4,"result":{"other":[1,{"a":[]}],"nodes":[
+        \\ {"childIds":["2","x",3],"backendDOMNodeId":7,"chromeRole":{"type":"internalRole","value":144},
+        \\  "name":{"type":"computedString","value":"Title","sources":[{"type":"attribute","attribute":"aria-label","superseded":true,"value":{"type":"string","value":"no"}}]},
+        \\  "properties":[{"value":{"type":"booleanOrUndefined","value":true},"name":"focusable"},7,{"name":"level","value":{"type":"integer","value":2}},
+        \\   {"name":"valuemin","value":{"type":"number","value":0.5}},{"name":"live","value":"polite"},{"value":{"type":"token"}}],
+        \\  "role":{"type":"role","value":"heading"},"ignored":false,"nodeId":"1","frameId":"F1","parentId":"0"},
+        \\ "not a node",
+        \\ {"nodeId":"2","ignored":true,"ignoredReasons":[{"name":"uninteresting","value":{"type":"boolean","value":true}}],"role":{"type":"role","value":7},"description":"plain","value":{"type":"string"},"backendDOMNodeId":0},
+        \\ {"nodeId":3,"ignored":1,"role":"button","backendDOMNodeId":1.5,"properties":{},"childIds":"2"}]},"sessionId":"S"}
+    ;
+    const answer = try readAnswer(arena, text);
+    const nodes = answer.nodes.?;
+    try std.testing.expectEqual(@as(usize, 3), nodes.len);
+    const first = nodes[0];
+    try std.testing.expectEqualStrings("1", first.node_id);
+    try std.testing.expect(!first.ignored);
+    try std.testing.expectEqualStrings("heading", first.role.?);
+    try std.testing.expectEqualStrings("Title", first.name.string().?);
+    try std.testing.expect(!first.value.object and !first.description.object);
+    // The object properties, in order; a property whose value is no object
+    // reads undefined, as one with no value.
+    try std.testing.expectEqual(@as(usize, 5), first.properties.len);
+    try std.testing.expectEqualStrings("focusable", first.properties[0].name);
+    try std.testing.expect(first.properties[0].value.?.bool);
+    try std.testing.expectEqual(@as(i64, 2), first.properties[1].value.?.integer);
+    try std.testing.expectEqual(@as(f64, 0.5), first.properties[2].value.?.float);
+    try std.testing.expectEqualStrings("live", first.properties[3].name);
+    try std.testing.expect(first.properties[3].value == null);
+    try std.testing.expectEqualStrings("", first.properties[4].name);
+    try std.testing.expect(first.properties[4].value == null);
+    try std.testing.expectEqual(@as(usize, 2), first.child_ids.len);
+    try std.testing.expectEqualStrings("x", first.child_ids[1]);
+    try std.testing.expectEqual(@as(?i64, 7), first.backend_node_id);
+    // A role whose value is no string; an AXValue with no value; a zero
+    // backendDOMNodeId names no node.
+    try std.testing.expect(nodes[1].ignored and nodes[1].role == null);
+    try std.testing.expect(!nodes[1].description.object);
+    try std.testing.expect(nodes[1].value.object and nodes[1].value.value == null);
+    try std.testing.expect(nodes[1].backend_node_id == null);
+    // Wrong types read as undefined (`!!1` is true).
+    try std.testing.expectEqualStrings("", nodes[2].node_id);
+    try std.testing.expect(nodes[2].ignored and nodes[2].role == null and nodes[2].backend_node_id == null);
+    try std.testing.expect(nodes[2].properties.len == 0 and nodes[2].child_ids.len == 0);
+
+    // The error answer: its message, or "error".
+    try std.testing.expectEqualStrings("Frame not found", (try readAnswer(arena, "{\"id\":1,\"error\":{\"code\":-32000,\"message\":\"Frame not found\"}}")).failed);
+    try std.testing.expectEqualStrings("error", (try readAnswer(arena, "{\"error\":{\"message\":5},\"id\":1}")).failed);
+    try std.testing.expectEqualStrings("error", (try readAnswer(arena, "{\"error\":\"x\",\"result\":{\"nodes\":[]}}")).failed);
+    // No nodes array: no tree.
+    try std.testing.expect((try readAnswer(arena, "{\"id\":1,\"result\":{}}")).nodes == null);
+    try std.testing.expect((try readAnswer(arena, "{\"id\":1,\"result\":{\"nodes\":{}}}")).nodes == null);
+    try std.testing.expect((try readAnswer(arena, "{\"id\":1,\"result\":[]}")).nodes == null);
+    // Not one JSON object: an error.
+    try std.testing.expectError(error.UnexpectedToken, readAnswer(arena, "[]"));
+    try std.testing.expectError(error.UnexpectedEndOfInput, readAnswer(arena, "{\"id\":1,"));
+}
+
+test "readAnswer decodes every string escape exactly as std.json does, case by case" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Each a JSON string's text: \uXXXX in both cases, a surrogate pair, \/,
+    // the short escapes, NUL, raw UTF-8, and plain letters escaped.
+    const cases = [_][]const u8{
+        "\"plain\"",
+        "\"caf\\u00e9\"",
+        "\"\\u00E9\\u4e2D\"",
+        "\"\\ud83d\\ude00 smile\"",
+        "\"a\\/b\"",
+        "\"\\\"q\\\\ \\b\\f\\n\\r\\t\"",
+        "\"nul\\u0000end\"",
+        "\"raw caf\xc3\xa9 \xf0\x9f\x98\x80\"",
+        "\"\\u0041\\u0062c\"",
+    };
+    for (cases) |case| {
+        const want = try std.json.parseFromSliceLeaky(std.json.Value, arena, case, .{});
+        const text = try std.fmt.allocPrint(arena, "{{\"result\":{{\"nodes\":[{{\"nodeId\":{s},\"name\":{{\"value\":{s}}},\"properties\":[{{\"name\":{s},\"value\":{{\"value\":{s}}}}}],\"childIds\":[{s}]}}]}}}}", .{ case, case, case, case, case });
+        const node = (try readAnswer(arena, text)).nodes.?[0];
+        try std.testing.expectEqualStrings(want.string, node.node_id);
+        try std.testing.expectEqualStrings(want.string, node.name.string().?);
+        try std.testing.expectEqualStrings(want.string, node.properties[0].name);
+        try std.testing.expectEqualStrings(want.string, node.properties[0].value.?.string);
+        try std.testing.expectEqualStrings(want.string, node.child_ids[0]);
+    }
+    // A key spelled with an escape is that key.
+    const keyed = (try readAnswer(arena, "{\"result\":{\"nod\\u0065s\":[{\"node\\u0049d\":\"7\"}]}}")).nodes.?;
+    try std.testing.expectEqualStrings("7", keyed[0].node_id);
+    // A lone surrogate is an error for std.json and the reader alike.
+    try std.testing.expectError(error.SyntaxError, std.json.parseFromSliceLeaky(std.json.Value, arena, "\"\\ud83d\"", .{}));
+    try std.testing.expectError(error.SyntaxError, readAnswer(arena, "{\"result\":{\"nodes\":[{\"nodeId\":\"\\ud83d\"}]}}"));
 }

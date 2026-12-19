@@ -89,6 +89,17 @@
 //! key whose responses became cacheable) costs one request more than a
 //! collapse, never a wrong answer.
 //!
+//! A response that needs validation but carries a validator (an ETag, a
+//! Last-Modified) is not waited for in vain (GitHub #588): its waiters wait
+//! for its write to end, then revalidate what was stored - a conditional
+//! request a 304 answers, the body not sent twice - as Firefox 161 does;
+//! Chrome 159 sends the conditional request at the headers and joins the
+//! writer (transaction.zig `Transaction.store` says why Crane does not).
+//! The key is remembered all the same: the next pair of requests for it
+//! both find the stored response and revalidate side by side, where Chrome
+//! and Firefox hold the second behind the first one's 304 and then
+//! revalidate again (Safari 27.3 sends both at once).
+//!
 //! Every GET write that may be stored is registered, whether requests may
 //! wait for it or not (`InFlight.waitable`): the records of one key form a
 //! list, newest first, and an unsafe request's invalidation (RFC 9111 4.4)

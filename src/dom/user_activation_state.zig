@@ -67,6 +67,11 @@ pub const Implementation = struct {
     /// Now on `window`'s Browser's monotonic clock, in milliseconds; null
     /// when `window` is not a Window.
     now: *const fn (window: *runtime.Instance) ?f64,
+    /// How many trusted user-input dispatches `window` is inside
+    /// (`handlingUserInput`), or null when it is not a Window.
+    input_depth: ?*const fn (window: *runtime.Instance) ?u32 = null,
+    /// Set that count; nothing when `window` is not a Window.
+    set_input_depth: ?*const fn (window: *runtime.Instance, depth: u32) void = null,
 };
 
 /// Process-wide, written once at start-up (process_start.zig).
@@ -88,6 +93,38 @@ pub fn get(window: *runtime.Instance) Timestamps {
 pub fn set(window: *runtime.Instance, timestamps: Timestamps) void {
     const impl = implementation.get() orelse return;
     impl.set(window, timestamps);
+}
+
+/// Whether `window` is handling user input (GitHub #560, [ruling net10-3]):
+/// it is dispatching a trusted user-input event - its listeners, their
+/// microtasks and its default action (src/html/user_activation.zig
+/// `beginHandlingUserInput`). Not HTML's transient activation, which lasts
+/// five seconds past the input: Gecko's UserActivation::IsHandlingUserInput
+/// (dom/base/UserActivation.cpp, sUserInputEventDepth > 0), whose
+/// requests take the urgent connection class. Not a Window, or none
+/// installed: false.
+pub fn handlingUserInput(window: *runtime.Instance) bool {
+    const impl = implementation.get() orelse return false;
+    const depth_of = impl.input_depth orelse return false;
+    return (depth_of(window) orelse 0) != 0;
+}
+
+/// `window` begins handling a trusted user-input event.
+pub fn raiseInputDepth(window: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    const depth_of = impl.input_depth orelse return;
+    const set_depth = impl.set_input_depth orelse return;
+    const depth = depth_of(window) orelse return;
+    set_depth(window, depth +| 1);
+}
+
+/// `window` is done handling one (`raiseInputDepth`).
+pub fn lowerInputDepth(window: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    const depth_of = impl.input_depth orelse return;
+    const set_depth = impl.set_input_depth orelse return;
+    const depth = depth_of(window) orelse return;
+    set_depth(window, depth -| 1);
 }
 
 test "without an installed implementation every window reads as never activated" {
@@ -127,4 +164,40 @@ test "get and set forward to the installed implementation" {
     try std.testing.expectEqual(@as(f64, 3), get(&window).last_history_action_activation);
     // A window's time is its implementation's clock, not the process's.
     try std.testing.expectEqual(@as(f64, 42.5), currentTime(&window));
+}
+
+test "the user-input depth: handling while raised, nested raises counted, never below zero, false with no implementation" {
+    const override = implementation.overrideForTest(implementation.get());
+    defer override.restore();
+    const Fake = struct {
+        var depth: u32 = 0;
+        fn get(_: *runtime.Instance) ?Timestamps {
+            return .{};
+        }
+        fn set(_: *runtime.Instance, _: Timestamps) void {}
+        fn now(_: *runtime.Instance) ?f64 {
+            return 0;
+        }
+        fn inputDepth(_: *runtime.Instance) ?u32 {
+            return depth;
+        }
+        fn setInputDepth(_: *runtime.Instance, d: u32) void {
+            depth = d;
+        }
+    };
+    install(.{ .get = &Fake.get, .set = &Fake.set, .now = &Fake.now, .input_depth = &Fake.inputDepth, .set_input_depth = &Fake.setInputDepth });
+    var window: runtime.Instance = undefined;
+    try std.testing.expect(!handlingUserInput(&window));
+    raiseInputDepth(&window);
+    raiseInputDepth(&window);
+    try std.testing.expect(handlingUserInput(&window));
+    lowerInputDepth(&window);
+    try std.testing.expect(handlingUserInput(&window));
+    lowerInputDepth(&window);
+    try std.testing.expect(!handlingUserInput(&window));
+    lowerInputDepth(&window);
+    try std.testing.expectEqual(@as(u32, 0), Fake.depth);
+    const none = implementation.overrideForTest(null);
+    defer none.restore();
+    try std.testing.expect(!handlingUserInput(&window));
 }

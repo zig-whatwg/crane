@@ -270,7 +270,7 @@ pub const SessionLink = struct {
 
     /// The id of the response `message` is - Crane's encoders and V8's
     /// inspector both write a response's "id" first - or null for an event.
-    fn responseId(message: []const u8) ?i64 {
+    pub fn responseId(message: []const u8) ?i64 {
         const prefix = "{\"id\":";
         if (!std.mem.startsWith(u8, message, prefix)) return null;
         var stop: usize = prefix.len;
