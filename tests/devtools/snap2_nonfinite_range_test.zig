@@ -39,20 +39,20 @@ const page = "data:text/html,<!doctype html><title>ranges</title><body>" ++
 
 /// Each slider's value, minimum and maximum as the snapshot prints them.
 const expected = [_]struct { name: []const u8, line: []const u8 }{
-    .{ .name = "A", .line = "slider \"A\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "B", .line = "slider \"B\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "C", .line = "slider \"C\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "D", .line = "slider \"D\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "E", .line = "slider \"E\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "F", .line = "slider \"F\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "G", .line = "slider \"G\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "H", .line = "slider \"H\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "I", .line = "slider \"I\" value=\"8\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "J", .line = "slider \"J\" value=\"0.5\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "K", .line = "slider \"K\" value=\"9\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "L", .line = "slider \"L\" value=\"10\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "M", .line = "slider \"M\" value=\"7\" valuemax=\"100\" valuemin=\"0\"" },
-    .{ .name = "N", .line = "slider \"N\" value=\"50\" valuemax=\"100\" valuemin=\"0\"" },
+    .{ .name = "A", .line = "slider \"A\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "B", .line = "slider \"B\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "C", .line = "slider \"C\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "D", .line = "slider \"D\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "E", .line = "slider \"E\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "F", .line = "slider \"F\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "G", .line = "slider \"G\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "H", .line = "slider \"H\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "I", .line = "slider \"I\" orientation=\"horizontal\" value=\"8\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "J", .line = "slider \"J\" orientation=\"horizontal\" value=\"0.5\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "K", .line = "slider \"K\" orientation=\"horizontal\" value=\"9\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "L", .line = "slider \"L\" orientation=\"horizontal\" value=\"10\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "M", .line = "slider \"M\" orientation=\"horizontal\" value=\"7\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
+    .{ .name = "N", .line = "slider \"N\" orientation=\"horizontal\" value=\"50\" valuemax=\"100\" valuemin=\"0\" valuetext=\"\"" },
 };
 
 /// A JSON number as the snapshot prints it (an integer, or a decimal).
