@@ -96,7 +96,36 @@ fn writeSessionTail(w: *std.Io.Writer, session_id: []const u8) std.Io.Writer.Err
 }
 
 /// `{"id":<id>,"result":<result>,"sessionId":...}`. OWNED by the caller.
+///
+/// Written by `Compiled` (GitHub #618): exactly what std.json.Stringify
+/// writes with `stringify_options`, specialized per type at compile time.
+/// Debug builds also write the answer with std.json.Stringify and assert
+/// the two are byte-identical, so every command a test sends checks it.
 pub fn encodeResult(allocator: Allocator, id: i64, result: anytype, session_id: []const u8) Allocator.Error![]u8 {
+    var c: Compiled = .{ .allocator = allocator };
+    errdefer c.out.deinit(allocator);
+    try c.bytes("{\"id\":");
+    try c.write(id);
+    try c.bytes(",\"result\":");
+    try c.write(result);
+    if (session_id.len != 0) {
+        try c.bytes(",\"sessionId\":");
+        try c.escaped(session_id);
+    }
+    try c.byte('}');
+    const message = try c.out.toOwnedSlice(allocator);
+    if (builtin.mode == .debug) {
+        errdefer allocator.free(message);
+        const reference = try encodeResultStringify(allocator, id, result, session_id);
+        defer allocator.free(reference);
+        crossCheck(message, reference);
+    }
+    return message;
+}
+
+/// encodeResult as std.json.Stringify writes it: the Debug cross-check's
+/// reference.
+fn encodeResultStringify(allocator: Allocator, id: i64, result: anytype, session_id: []const u8) Allocator.Error![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
     const w = &out.writer;
@@ -106,17 +135,148 @@ pub fn encodeResult(allocator: Allocator, id: i64, result: anytype, session_id: 
     return out.toOwnedSlice();
 }
 
-/// A JSON writer for CDP answers (GitHub #618). Debug builds count the
-/// values it hands to std.json.Stringify (`handoffs`). For now it hands
-/// every value to it.
+/// Debug: `compiled` must be `reference`, byte for byte; a difference is a
+/// bug in `Compiled`, reported with the first differing offset and the 64
+/// bytes before it in each.
+fn crossCheck(compiled: []const u8, reference: []const u8) void {
+    if (std.mem.eql(u8, compiled, reference)) return;
+    const at = std.mem.indexOfDiff(u8, compiled, reference) orelse 0;
+    const from = at -| 64;
+    std.debug.panic("json_rpc.Compiled wrote {d} bytes where std.json.Stringify wrote {d}; first difference at byte {d}\n compiled:  ...{s}[{s}]\n reference: ...{s}[{s}]", .{
+        compiled.len,                                                     reference.len,                                                 at,
+        compiled[from..@min(at, compiled.len)],                           compiled[@min(at, compiled.len)..@min(at + 64, compiled.len)], reference[from..@min(at, reference.len)],
+        reference[@min(at, reference.len)..@min(at + 64, reference.len)],
+    });
+}
+
+/// A JSON writer compiled per type (GitHub #618): it writes exactly what
+/// std.json.Stringify writes with `stringify_options` (minified; a null
+/// optional field left out), into one growing byte list. Stringify pays, on
+/// every value, its punctuation state machine and a writer call per token,
+/// and escapes every field name at run time: 114 M, 102 M and 58 M
+/// instructions of the 309 M a getFullAXTree answer of the documentation
+/// page cost. Here a struct field's `"name":` is one literal made at compile
+/// time, punctuation is written as it is known, and a string is copied in
+/// runs between the bytes Stringify escapes, with Stringify's own escapes.
+/// What it does not specialize goes to Stringify for that value, so its
+/// rules are std's: a type with its own jsonStringify, a union (but
+/// std.json.Value, whose rules are reproduced below), a tuple, a vector, a float
+/// that is not f32 or f64, a value of a non-exhaustive enum with no name.
+/// Like Stringify, a []const u8 that is not valid UTF-8 is an array of
+/// numbers.
 pub const Compiled = struct {
     allocator: Allocator,
     out: std.ArrayList(u8) = .empty,
+    /// Debug builds: the values handed to std.json.Stringify (`delegate`).
     handoffs: if (builtin.mode == .debug) usize else void = if (builtin.mode == .debug) 0 else {},
+
+    pub fn bytes(self: *Compiled, text: []const u8) Allocator.Error!void {
+        try self.out.appendSlice(self.allocator, text);
+    }
+
+    pub fn byte(self: *Compiled, c: u8) Allocator.Error!void {
+        try self.out.append(self.allocator, c);
+    }
+
+    fn print(self: *Compiled, comptime format: []const u8, args: anytype) Allocator.Error!void {
+        var buffer: [64]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, format, args) catch unreachable;
+        try self.bytes(text);
+    }
 
     /// `value` as Stringify.write writes it.
     pub fn write(self: *Compiled, value: anytype) Allocator.Error!void {
-        return self.delegate(value);
+        const T = @TypeOf(value);
+        switch (@typeInfo(T)) {
+            .int => try self.print("{}", .{value}),
+            .comptime_int => try self.write(@as(std.math.IntFittingRange(value, value), value)),
+            .float => |info| {
+                if (info.bits != 32 and info.bits != 64) return self.delegate(value);
+                // Stringify: a value an f64 holds exactly prints as one.
+                try self.print("{}", .{@as(f64, @floatCast(value))});
+            },
+            .bool => try self.bytes(if (value) "true" else "false"),
+            .null => try self.bytes("null"),
+            .optional => if (value) |payload| try self.write(payload) else try self.bytes("null"),
+            .@"enum" => |info| {
+                if (comptime std.meta.hasFn(T, "jsonStringify")) return self.delegate(value);
+                if (info.mode == .nonexhaustive) return self.delegate(value);
+                switch (value) {
+                    inline else => |tag| try self.bytes(comptime quoted(@tagName(tag))),
+                }
+            },
+            .enum_literal => try self.bytes(comptime quoted(@tagName(value))),
+            .@"union" => {
+                if (T == json.Value) return self.jsonValue(value);
+                return self.delegate(value);
+            },
+            .@"struct" => |info| {
+                if (comptime std.meta.hasFn(T, "jsonStringify")) return self.delegate(value);
+                if (info.is_tuple) return self.delegate(value);
+                try self.byte('{');
+                var first = true;
+                inline for (info.field_names, info.field_types) |name, F| {
+                    if (F == void) continue;
+                    const key = comptime quoted(name) ++ ":";
+                    const field = @field(value, name);
+                    const present = if (@typeInfo(F) == .optional) field != null else true;
+                    if (present) {
+                        if (!first) try self.byte(',');
+                        first = false;
+                        try self.bytes(key);
+                        try self.write(field);
+                    }
+                }
+                try self.byte('}');
+            },
+            .error_set => try self.escaped(@errorName(value)),
+            .pointer => |info| switch (info.size) {
+                .one => switch (@typeInfo(info.child)) {
+                    .array => try self.write(@as([]const std.meta.Elem(info.child), value)),
+                    else => try self.write(value.*),
+                },
+                .many, .slice => {
+                    const slice = if (info.size == .many) std.mem.span(value) else value;
+                    if (info.child == u8 and std.unicode.utf8ValidateSlice(slice)) return self.escaped(slice);
+                    try self.byte('[');
+                    for (slice, 0..) |item, i| {
+                        if (i != 0) try self.byte(',');
+                        try self.write(item);
+                    }
+                    try self.byte(']');
+                },
+                else => return self.delegate(value),
+            },
+            .array => try self.write(&value),
+            else => return self.delegate(value),
+        }
+    }
+
+    /// std.json.Value.jsonStringify's rules: an object's keys are escaped
+    /// with no UTF-8 check (Stringify.objectField), its strings checked.
+    fn jsonValue(self: *Compiled, value: json.Value) Allocator.Error!void {
+        switch (value) {
+            .null => try self.bytes("null"),
+            .bool => |b| try self.write(b),
+            .integer => |i| try self.write(i),
+            .float => |f| try self.write(f),
+            .number_string => |text| try self.bytes(text),
+            .string => |text| try self.write(text),
+            .array => |array| try self.write(array.items),
+            .object => |object| {
+                try self.byte('{');
+                var it = object.iterator();
+                var first = true;
+                while (it.next()) |entry| {
+                    if (!first) try self.byte(',');
+                    first = false;
+                    try self.escaped(entry.key_ptr.*);
+                    try self.byte(':');
+                    try self.jsonValue(entry.value_ptr.*);
+                }
+                try self.byte('}');
+            },
+        }
     }
 
     /// `value` written by std.json.Stringify itself.
@@ -126,7 +286,73 @@ pub const Compiled = struct {
         defer self.out = w.toArrayList();
         json.Stringify.value(value, stringify_options, &w.writer) catch return error.OutOfMemory;
     }
+
+    /// `text` as Stringify.encodeJsonString writes it (no \u escape past
+    /// ASCII: `escape_unicode` is off): its bytes copied in runs between the
+    /// ones it escapes - below 0x20, '"' and '\' - found 16 at a time.
+    pub fn escaped(self: *Compiled, text: []const u8) Allocator.Error!void {
+        try self.out.ensureUnusedCapacity(self.allocator, text.len + 2);
+        self.out.appendAssumeCapacity('"');
+        var start: usize = 0;
+        var i: usize = 0;
+        while (i < text.len) {
+            if (i + 16 <= text.len) {
+                const V = @Vector(16, u8);
+                const chunk: V = text[i..][0..16].*;
+                const control = chunk < @as(V, @splat(0x20));
+                const quote = chunk == @as(V, @splat('"'));
+                const backslash = chunk == @as(V, @splat('\\'));
+                if (!@reduce(.Or, control) and !@reduce(.Or, quote) and !@reduce(.Or, backslash)) {
+                    i += 16;
+                    continue;
+                }
+            }
+            const c = text[i];
+            if (c >= 0x20 and c != '"' and c != '\\') {
+                i += 1;
+                continue;
+            }
+            try self.bytes(text[start..i]);
+            try self.bytes(escapeOf(c));
+            i += 1;
+            start = i;
+        }
+        try self.bytes(text[start..]);
+        try self.byte('"');
+    }
 };
+
+/// Stringify's escape of byte `c` (outputSpecialEscape): its short forms,
+/// else \u00XX in lower case.
+fn escapeOf(c: u8) []const u8 {
+    const table = comptime blk: {
+        var t: [0x20][]const u8 = undefined;
+        for (0..0x20) |b| t[b] = std.fmt.comptimePrint("\\u{x:0>4}", .{b});
+        t[0x08] = "\\b";
+        t[0x0C] = "\\f";
+        t['\n'] = "\\n";
+        t['\r'] = "\\r";
+        t['\t'] = "\\t";
+        break :blk t;
+    };
+    return switch (c) {
+        '"' => "\\\"",
+        '\\' => "\\\\",
+        else => table[c],
+    };
+}
+
+/// `text` quoted and escaped as Stringify.encodeJsonString writes it, at
+/// compile time (a field name, an enum's tag).
+fn quoted(comptime text: []const u8) []const u8 {
+    comptime {
+        var out: []const u8 = "\"";
+        for (text) |c| {
+            out = out ++ if (c >= 0x20 and c != '"' and c != '\\') &[_]u8{c} else escapeOf(c);
+        }
+        return out ++ "\"";
+    }
+}
 
 /// `{"id":<id>,"result":<json text>,...}` for a result already serialized.
 pub fn encodeRawResult(allocator: Allocator, id: i64, result_json: []const u8, session_id: []const u8) Allocator.Error![]u8 {
@@ -269,6 +495,119 @@ test "encode: result, error and an event, sessionId last" {
     const v8 = try appendSessionId(a, "{\"id\":4,\"result\":{}}", "S");
     defer a.free(v8);
     try std.testing.expectEqualStrings("{\"id\":4,\"result\":{},\"sessionId\":\"S\"}", v8);
+}
+
+/// `value` written by `Compiled` and by std.json.Stringify: the same bytes.
+fn expectSameEncoding(value: anytype) !void {
+    const allocator = std.testing.allocator;
+    var c: Compiled = .{ .allocator = allocator };
+    defer c.out.deinit(allocator);
+    try c.write(value);
+    const reference = try json.Stringify.valueAlloc(allocator, value, stringify_options);
+    defer allocator.free(reference);
+    try std.testing.expectEqualStrings(reference, c.out.items);
+}
+
+const CompiledTest = struct {
+    const Kind = enum { alpha, @"two words", @"a \"quoted\" tag\n" };
+    const Open = enum(u8) { a, b, _ };
+    const Inner = struct {
+        name: []const u8,
+        count: ?i64 = null,
+        kind: Kind = .alpha,
+    };
+    const Outer = struct {
+        id: []const u8,
+        ignored: bool,
+        nothing: void = {},
+        nested: ?Inner = null,
+        list: ?[]const Inner = null,
+        ratio: ?f64 = null,
+        small: ?f32 = null,
+        value: ?json.Value = null,
+        bytes: []const u8 = "",
+        open: ?Open = null,
+        ids: []const u32 = &.{},
+        pair: [2]u8 = .{ 1, 2 },
+        @"we\"ird\\key": u8 = 0,
+    };
+};
+
+test "Compiled writes what std.json.Stringify writes: structs, optionals, enums, floats, integers, arrays and std.json.Value" {
+    const T = CompiledTest;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var object: json.ObjectMap = .empty;
+    try object.put(arena, "plain", .{ .string = "v" });
+    try object.put(arena, "bad \xff key", .{ .integer = -7 });
+    try object.put(arena, "f", .{ .float = 0.1 });
+    try object.put(arena, "n", .{ .number_string = "12345678901234567890123" });
+    try object.put(arena, "bad value", .{ .string = "\xc3(" });
+    var array: json.Array = .init(arena);
+    try array.append(.null);
+    try array.append(.{ .bool = true });
+    try array.append(.{ .object = object });
+    const cases = [_]T.Outer{
+        .{ .id = "1", .ignored = false },
+        .{ .id = "", .ignored = true, .nested = .{ .name = "x", .count = 3, .kind = .@"two words" } },
+        .{ .id = "q\"b\\s\n", .ignored = false, .list = &.{ .{ .name = "a" }, .{ .name = "b", .kind = .@"a \"quoted\" tag\n" } } },
+        .{ .id = "empty list", .ignored = false, .list = &.{} },
+        .{ .id = "f", .ignored = false, .ratio = 0.5, .small = 1.25, .bytes = "\xff\xfe" },
+        .{ .id = "big", .ignored = false, .ratio = 1e300, .small = -0.0 },
+        .{ .id = "tiny", .ignored = false, .ratio = 5e-324 },
+        .{ .id = "open", .ignored = false, .open = .b, .ids = &.{ 0, 4294967295 } },
+        .{ .id = "unnamed", .ignored = false, .open = @as(T.Open, @fromBackingInt(@intCast(7))) },
+        .{ .id = "value", .ignored = false, .value = .{ .array = array } },
+        .{ .id = "string value", .ignored = false, .value = .{ .string = "s\u{1F600}" } },
+        .{ .id = "null value", .ignored = false, .value = .null },
+    };
+    for (cases) |case| try expectSameEncoding(case);
+    try expectSameEncoding(@as(i64, std.math.minInt(i64)));
+    try expectSameEncoding(@as(u64, std.math.maxInt(u64)));
+    try expectSameEncoding(@as(?bool, null));
+    try expectSameEncoding(T.Kind.alpha);
+    try expectSameEncoding(error.SomeError);
+    try expectSameEncoding(@as([]const []const u8, &.{ "a", "\x00" }));
+}
+
+test "Compiled writes what std.json.Stringify writes: random strings of control bytes, quotes, backslashes, invalid UTF-8 and astral characters (seed 0x5eed0618)" {
+    var prng = std.Random.DefaultPrng.init(0x5eed0618);
+    const random = prng.random();
+    const pieces = [_][]const u8{
+        "a",        "Z",         " ",    "\"",   "\\",           "/",        "\x00",             "\x01", "\x1f", "\x7f", "\n", "\t", "\x08", "\x0c", "\r",
+        "\xc3\xa9", "\u{1F600}", "\xff", "\xc3", "\xed\xa0\x80", "\xf0\x9f", "0123456789abcdef",
+    };
+    const allocator = std.testing.allocator;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (0..4000) |_| {
+        text.clearRetainingCapacity();
+        const count = random.uintLessThan(usize, 48);
+        for (0..count) |_| try text.appendSlice(allocator, pieces[random.uintLessThan(usize, pieces.len)]);
+        // As a string (or, invalid UTF-8, an array of numbers), as a struct's
+        // field, and as an object key and value of a std.json.Value.
+        try expectSameEncoding(text.items);
+        try expectSameEncoding(CompiledTest.Inner{ .name = text.items });
+        var object: json.ObjectMap = .empty;
+        defer object.deinit(allocator);
+        try object.put(allocator, text.items, .{ .string = text.items });
+        try expectSameEncoding(json.Value{ .object = object });
+    }
+}
+
+test "encodeResult: the whole message as std.json.Stringify writes it, sessionId last" {
+    const allocator = std.testing.allocator;
+    const result: CompiledTest.Outer = .{ .id = "r", .ignored = true, .nested = .{ .name = "n\"" } };
+    const compiled = try encodeResult(allocator, 42, result, "S\"1");
+    defer allocator.free(compiled);
+    const reference = try encodeResultStringify(allocator, 42, result, "S\"1");
+    defer allocator.free(reference);
+    try std.testing.expectEqualStrings(reference, compiled);
+    const Empty = struct {};
+    const bare = try encodeResult(allocator, -1, Empty{}, "");
+    defer allocator.free(bare);
+    try std.testing.expectEqualStrings("{\"id\":-1,\"result\":{}}", bare);
 }
 
 test "a getFullAXTree answer is written with no value handed to std.json.Stringify, byte for byte as Stringify writes it" {
