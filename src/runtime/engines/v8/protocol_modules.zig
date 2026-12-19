@@ -445,7 +445,10 @@ pub fn evaluateModule(realm: Context, record: *engine.ModuleRecord) Error!engine
         0 => .completed,
         1 => .{ .rejected = support.owned(call.value orelse return error.OperationFailed) },
         2 => .{ .pending = support.owned(call.value orelse return error.OperationFailed) },
-        else => error.OperationFailed,
+        // Nothing: the host's abort ended the evaluation (HTML 8.1.4.5,
+        // "without an exception") - no rejection for the host to report
+        // (engine.Error.ScriptAborted; GitHub #612).
+        else => error.ScriptAborted,
     };
 }
 

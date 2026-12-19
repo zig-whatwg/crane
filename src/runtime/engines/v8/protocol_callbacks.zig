@@ -75,6 +75,21 @@ const CallbackRealm = struct {
         return .{ .scope = scope, .context = context, .realm = support.associatedRealm(object) };
     }
 
+    /// Why the callback is not run, or null when it is - nothing is called,
+    /// thrown or reported either way:
+    /// - ScriptAborted: its agent is killed (`engine.killAgent`, or its
+    ///   script reached its memory limit: memory_limit.zig, GH #418), and
+    ///   "every later entry into the agent's script fails as an aborted one
+    ///   does" - the host's abort, not a failure (engine.Error.ScriptAborted;
+    ///   GitHub #612);
+    /// - OperationFailed: its realm's Document is not fully active
+    ///   (`runnable`).
+    fn refusal(self: CallbackRealm) ?Error {
+        if (protocol_agents.memoryLimitExceeded(self.scope.isolate)) return error.ScriptAborted;
+        if (!self.runnable()) return error.OperationFailed;
+        return null;
+    }
+
     /// Whether the callback may run: not when its associated realm's global
     /// is a Window whose associated Document is not fully active - a frame
     /// realm `destroyWindowRealm` detached, because a navigation replaced its
@@ -107,10 +122,6 @@ const CallbackRealm = struct {
     /// back/forward cache keeps (`.inactive`) is the cached-realm lesson's,
     /// for its phase C.
     fn runnable(self: CallbackRealm) bool {
-        // [memory_limit] Nor in a killed agent - its script reached its
-        // memory limit (memory_limit.zig; GH #418): nothing is called,
-        // thrown or reported, as for a realm whose Document is gone.
-        if (protocol_agents.memoryLimitExceeded(self.scope.isolate)) return false;
         const realm = self.realm orelse return true;
         if (protocol_realms.isDetached(realm)) return false;
         // Only a frame's realm stays attached after its document is
@@ -140,7 +151,7 @@ const CallbackRealm = struct {
     /// Long Animation Frames 4.1 - "record timing info for user callback"
     /// given `function` (BORROWED: about to run) and relevant settings, the
     /// realm's (HostHooks.recordTimingInfoForUserCallback). After
-    /// `runnable`: a callback that does not run records nothing.
+    /// `refusal`: a callback that does not run records nothing.
     fn recordUserCallback(self: CallbackRealm, isolate: *ffi.Isolate, identifier: []const u8, function: *ffi.Value) void {
         protocol_agents.recordTimingInfoForUserCallback(isolate, self.realm, identifier, function);
     }
@@ -517,6 +528,30 @@ fn finish(raw: Raw, context: *ffi.Context, realm: ?Context, behavior: engine.Exc
     };
 }
 
+/// The answer for a call the host's abort ended (engine.Error.ScriptAborted;
+/// GitHub #612): HTML 8.1.4.5 "abort a running script" - abortRunningScript,
+/// abortInterruptedScript, killAgent, the memory limit - ends it "without an
+/// exception", and V8 hands the catching call no value: its TryCatch caught
+/// the termination, which cannot continue (TryCatch::CanContinue false;
+/// v8_Function_CallCatchingWithSite and its siblings return null then, and
+/// only then once the caller has checked that the function is callable).
+/// The caller cannot ask afterwards - the TryCatch at call depth zero
+/// clears the termination (V8 api.cc TryCatch::~TryCatch and Reset), and
+/// the call's clean up withdraws an interrupt's abort
+/// (`cleanUpAfterCallbackCall`) - so the call says so: Gecko's CallSetup
+/// marks such a call NS_ERROR_UNCATCHABLE_EXCEPTION, apart from a thrown
+/// one (dom/bindings/BindingUtils.cpp ErrorResult::NoteJSContextException,
+/// dom/bindings/CallbackObject.cpp CallSetup::~CallSetup; firefox
+/// 2161b67e58b2; MPL - the design, not the code). Blink's callers ask
+/// isolate->IsExecutionTerminating() inside the call's TryCatch instead
+/// (bindings/core/v8/js_based_event_listener.cc JSBasedEventListener::Invoke;
+/// chromium 28518395e752), where no protocol caller is. Never
+/// OperationFailed, which callers log as the engine failing: IntersectionObserver
+/// and MutationObserver warned for every abort that ended their callbacks.
+fn terminated() Error {
+    return error.ScriptAborted;
+}
+
 /// Call(`function`, `receiver`, `args`) in `context`, its completion caught
 /// - with where it was thrown, for "report an exception" - then the clean up
 /// after running script's checkpoint (`cleanUpAfterCallbackCall`).
@@ -525,10 +560,10 @@ fn callRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Value, r
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_CallCatchingWithSite(context, function, receiver, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
     cleanUpAfterCallbackCall(isolate, context);
-    // A terminating isolate has no value to hand back.
+    // No value: the host's abort ended the call (`terminated`).
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
-        return error.OperationFailed;
+        return terminated();
     };
     return if (threw) .{ .thrown = .{ .value = value, .site = site } } else .{ .normal = value };
 }
@@ -653,9 +688,10 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
     const callback_realm = try CallbackRealm.enter(function, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    // A Window realm whose Document is not fully active runs nothing:
-    // nothing is called, thrown or reported (`CallbackRealm.runnable`).
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    // A Window realm whose Document is not fully active runs nothing, nor
+    // does a killed agent: nothing is called, thrown or reported
+    // (`CallbackRealm.refusal`).
+    if (callback_realm.refusal()) |refused| return refused;
     // LoAF 4.1, record timing info for user callback: just before the call
     // (`body.run`), once everything that can fail before it has succeeded -
     // only the call's clean-up (callRaw's checkpoint) finishes the script
@@ -726,8 +762,8 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
     const callback_realm = try CallbackRealm.enter(function, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    // As for invokeCallbackFunction (`CallbackRealm.runnable`).
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    // As for invokeCallbackFunction (`CallbackRealm.refusal`).
+    if (callback_realm.refusal()) |refused| return refused;
     // LoAF 4.1, record timing info for user callback: just before the call
     // (`body.run`), once everything that can fail before it has succeeded -
     // only the call's clean-up (callRaw's checkpoint) finishes the script
@@ -789,10 +825,10 @@ fn constructRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Val
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_ConstructCatchingWithSite(context, function, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
     cleanUpAfterCallbackCall(isolate, context);
-    // A terminating isolate has no value to hand back.
+    // No value: the host's abort ended the construction (`terminated`).
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
-        return error.OperationFailed;
+        return terminated();
     };
     return if (threw) .{ .thrown = .{ .value = value, .site = site } } else .{ .normal = value };
 }
@@ -819,9 +855,9 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
     const callback_realm = try CallbackRealm.enter(object, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    // As for invokeCallbackFunction (`CallbackRealm.runnable`): a listener
+    // As for invokeCallbackFunction (`CallbackRealm.refusal`): a listener
     // of a frame a navigation replaced does not run (DOM inner invoke step 8).
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    if (callback_realm.refusal()) |refused| return refused;
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -857,9 +893,10 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
                 // 2. If getResult is an abrupt completion, set completion to
                 //    getResult and jump to the step labeled return.
                 if (threw) {
+                    // No value: the host's abort ended the Get (`terminated`).
                     const value = get_result orelse {
                         ffi.v8_FreeErrorInfo(site);
-                        return error.OperationFailed;
+                        return terminated();
                     };
                     return .{ .thrown = .{ .value = value, .site = site } };
                 }
@@ -1043,17 +1080,18 @@ fn convertRawAs(
     };
     var caught_exc: ?*ffi.Value = null;
     var caught_site: ?*ffi.V8ErrorInfo = null;
-    var terminated = false;
-    const caught = ffi.v8_RunCatchingWithSite(isolate, context, Body.run, &body, &caught_exc, &caught_site, &terminated);
+    var aborted = false;
+    const caught = ffi.v8_RunCatchingWithSite(isolate, context, Body.run, &body, &caught_exc, &caught_site, &aborted);
 
-    if (terminated) {
+    if (aborted) {
         if (body.result) |val| {
             if (comptime copied) interface.freeConvertedArg(R, allocator, val) else interface.freeArgument(R, allocator, val);
         } else |_| {}
         ffi.v8_FreeErrorInfo(caught_site);
         if (caught_exc) |exc| ffi.v8_Global_Dispose(exc);
         ffi.v8_Global_Dispose(raw_value);
-        return error.OperationFailed;
+        // The host's abort ended the conversion's script (`terminated`).
+        return terminated();
     }
 
     // Check `caught` FIRST: a V8 helper can leave an exception pending even if
@@ -1129,7 +1167,7 @@ pub fn invokeCallbackFunctionAs(
     const callback_realm = try CallbackRealm.enter(function.?, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    if (callback_realm.refusal()) |refused| return refused;
     // LoAF 4.1, record timing info for user callback: just before the call
     // (`body.run`), once everything that can fail before it has succeeded -
     // only the call's clean-up (callRaw's checkpoint) finishes the script
@@ -1222,7 +1260,7 @@ pub fn invokeCallbackFunctionToPromise(
     var scope_active = true;
     defer if (scope_active) callback_realm.scope.deinit();
     defer ffi.v8_Context_Dispose(callback_realm.context);
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    if (callback_realm.refusal()) |refused| return refused;
     // LoAF 4.1, record timing info for user callback: just before the call
     // (`body.run`), once everything that can fail before it has succeeded -
     // only the call's clean-up (callRaw's checkpoint) finishes the script
@@ -1361,7 +1399,7 @@ pub fn constructCallbackFunctionAs(
     const callback_realm = try CallbackRealm.enter(function, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    if (callback_realm.refusal()) |refused| return refused;
     // LoAF 4.1, record timing info for user callback: just before the call
     // (`body.run`), once everything that can fail before it has succeeded -
     // only the call's clean-up (callRaw's checkpoint) finishes the script
@@ -1449,7 +1487,7 @@ pub fn callUserObjectOperationAs(
     const callback_realm = try CallbackRealm.enter(object, entered);
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
-    if (!callback_realm.runnable()) return error.OperationFailed;
+    if (callback_realm.refusal()) |refused| return refused;
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -1485,9 +1523,10 @@ pub fn callUserObjectOperationAs(
                 const get_result = ffi.v8_Object_GetCatchingWithSite(self.context, self.object, self.operation.ptr, @intCast(self.operation.len), &threw, &site);
                 cleanUpAfterCallbackCall(self.isolate, self.context);
                 if (threw) {
+                    // No value: the host's abort ended the Get (`terminated`).
                     const value = get_result orelse {
                         ffi.v8_FreeErrorInfo(site);
-                        return error.OperationFailed;
+                        return terminated();
                     };
                     return .{ .thrown = .{ .value = value, .site = site } };
                 }

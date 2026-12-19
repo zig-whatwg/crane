@@ -1908,6 +1908,14 @@ fn ArgView(comptime mask: u32) type {
 /// throws nothing, so script catches its own object. Thrown over, it became
 /// `Error("ExceptionPending")` - an attribute setter's catch called this
 /// where an operation's caught it first (review-codex-aria D7).
+///
+/// ScriptAborted is not one either: the host aborted the script the steps
+/// ran (a callback's - a NodeFilter's, a stream source's start; engine.Error)
+/// and the termination is in flight, ending the script that called this
+/// member. Thrown over, it became `Error("OperationFailed")`, which V8's
+/// Isolate::ThrowException puts in the termination's place (api.cc: it
+/// clears the pending exception first) - the calling script's `catch` ran
+/// and the abort was lost (GitHub #612).
 pub fn throwMemberError(isolate: *v8.Isolate, member_context: *v8.Context, err: anyerror) void {
     throwMemberErrorFor(isolate, member_context, err, null);
 }
@@ -1915,7 +1923,7 @@ pub fn throwMemberError(isolate: *v8.Isolate, member_context: *v8.Context, err: 
 /// `throwMemberError` naming the member that failed, for the exception's
 /// message (conv.throwWebIDLErrorFromContextFor; runtime.exception_text).
 pub fn throwMemberErrorFor(isolate: *v8.Isolate, member_context: *v8.Context, err: anyerror, member: ?runtime.exception_text.Member) void {
-    if (err == error.ExceptionPending) return;
+    if (err == error.ExceptionPending or err == error.ScriptAborted) return;
     if (comptime engine_capabilities.cross_origin_objects == .unsupported) {
         if (err == error.SecurityError) {
             if (v8.v8_Isolate_GetEnteredOrMicrotaskContext(isolate)) |entered| {
@@ -1944,9 +1952,10 @@ pub fn throwMemberErrorFor(isolate: *v8.Isolate, member_context: *v8.Context, er
 /// make_named_property_setter_callback, chromium 23520b2ec9fc).
 ///
 /// ExceptionPending throws nothing: the steps ran script that threw, and
-/// script catches its own object (`throwMemberError`).
+/// script catches its own object; nor does ScriptAborted, whose termination
+/// is in flight (`throwMemberError`).
 fn throwSpecialOperationError(isolate: *v8.Isolate, err: anyerror) void {
-    if (err == error.ExceptionPending) return;
+    if (err == error.ExceptionPending or err == error.ScriptAborted) return;
     conv.throwWebIDLError(isolate, @errorName(err));
 }
 
