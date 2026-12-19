@@ -103,7 +103,7 @@ test "a new read started from load or loadend replaces the operation that is end
 }
 
 test "readers script lets go of finish their reads, and an empty blob's read ends at once" {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     try loadPage(browser);
     _ = try browser.evaluateScript(

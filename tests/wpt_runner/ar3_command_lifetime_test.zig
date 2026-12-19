@@ -49,7 +49,7 @@ const Setup = struct {
     fn start(markup: []const u8, url: []const u8) !Setup {
         const resume_js = std.Io.Dir.cwd().readFileAlloc(std.testing.io, resume_rel, testing.allocator, .limited(1 << 20)) catch return error.SkipZigTest;
         errdefer testing.allocator.free(resume_js);
-        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+        const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.NoPage;

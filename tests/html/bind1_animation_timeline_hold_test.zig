@@ -29,7 +29,7 @@ const Page = struct {
     browser: *Browser,
 
     fn open(allocator: std.mem.Allocator) !Page {
-        const browser = try Browser.init(allocator, .{ .snapshot_path = "" });
+        const browser = try Browser.init(allocator, .{ .snapshot_path = "", .enable_test_utils = true });
         errdefer browser.deinit();
         try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
         const page = browser.current_context orelse return error.NoPage;

@@ -32,7 +32,7 @@ pub const Harness = struct {
     const session_names = [2][]const u8{ "SESSION1", "SESSION2" };
 
     pub fn init(self: *Harness, allocator: std.mem.Allocator) !void {
-        return self.initWith(allocator, .{});
+        return self.initWith(allocator, .{ .enable_test_utils = true });
     }
 
     /// `init` with the Browser's configuration `config` (lane bfh1: a test

@@ -32,7 +32,7 @@ fn reset() void {
 }
 
 fn realm() !runtime.Context {
-    const i = try test_agent.open(.{ .hooks = &window_agent_hooks });
+    const i = try test_agent.open(.{ .hooks = &window_agent_hooks, .test_utils = true });
     if (test_realm == null) {
         const context = test_agent.context.?;
         const r = try v8.context_manager.getOrCreate(context, std.heap.page_allocator);
