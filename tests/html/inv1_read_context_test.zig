@@ -32,6 +32,8 @@ const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
+const html = @import("html");
+const platform = @import("platform");
 const helpers = @import("edges_node_holders_helpers.zig");
 
 fn documentOf(page: helpers.Page) *runtime.Instance {
@@ -264,6 +266,54 @@ fn cleanReadOpensNoScope() !void {
 
 test "a geometry read with nothing changed opens no reader scope and reads no style" {
     try helpers.onFreshThread(cleanReadOpensNoScope);
+}
+
+fn browserPlatformOf(page: helpers.Page) !*platform.BrowserPlatform {
+    const realm = page.browser.getRealm() orelse return error.NoRealm;
+    return html.platform_state.of(realm) orelse error.NoBrowserPlatform;
+}
+
+/// A layout pass that reads no style - a card's class set to the value it
+/// has (an attribute no box reads: kit html_layout's `.attribute` report),
+/// then a geometry read - opens no reader scope: a pass's scope opens at its
+/// first style read (dom.layout_source `openPassScope`). The first cut
+/// opened one at every pass, and tests/perf's
+/// style.geometry-read-same-class-3000 paid it on every read (Linux
+/// instructions 1.044). The Debug verification's whole-document layout
+/// reads every style inside the pass, so it is off for those reads, and on
+/// again for the pass that does read: one scope, its reads through it.
+fn passReadingNoStyleOpensNoScope() !void {
+    const page = try openCards(50, row_rules);
+    defer page.close();
+    const bp = try browserPlatformOf(page);
+    try page.run("$('section').classList.toggle('zone'); cards[3].clientHeight;");
+    {
+        const was = platform.adapter.setLayoutVerification(bp, false);
+        defer _ = platform.adapter.setLayoutVerification(bp, was);
+        const passes = platform.adapter.layoutPasses(bp);
+        const before = try Counts.of(page);
+        try page.run("for (let i = 0; i < 5; i++) { cards[5].className = cards[5].className; cards[7 + i].clientHeight; }");
+        const d = (try Counts.of(page)).since(before);
+        const laid_out = platform.adapter.layoutPasses(bp) - passes;
+        if (laid_out != 5 or d.reader_opens != 0 or d.style_reads != 0) {
+            d.print("five passes that read no style");
+            std.debug.print("layout passes: {d}\n", .{laid_out});
+        }
+        try std.testing.expectEqual(@as(u64, 5), laid_out);
+        try std.testing.expectEqual(@as(u64, 0), d.style_reads);
+        try std.testing.expectEqual(@as(u64, 0), d.reader_opens);
+    }
+    // With the verification on: the row's toggle reads styles in its pass.
+    const before = try Counts.of(page);
+    try page.run("$('section').classList.toggle('zone'); cards[9].clientHeight;");
+    const d = (try Counts.of(page)).since(before);
+    if (d.reader_opens != 1) d.print("a pass that reads");
+    try std.testing.expectEqual(@as(u64, 1), d.reader_opens);
+    try std.testing.expect(d.lineage_entries <= 2 * d.style_reads);
+}
+
+test "a layout pass that reads no style opens no reader scope" {
+    try helpers.onFreshThread(passReadingNoStyleOpensNoScope);
 }
 
 /// A read outside any walk - getComputedStyle of an element whose cached
