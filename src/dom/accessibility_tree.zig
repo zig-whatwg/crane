@@ -45,6 +45,7 @@ const shadows = @import("shadow_hosts.zig");
 const slots = @import("slot_helpers.zig");
 const style = @import("style/engine.zig");
 const focused_area = @import("focused_area.zig");
+const tree_maps = @import("tree_ordered_map.zig");
 const NodeBase = @import("node_base.zig").NodeBase;
 const Instance = runtime.Instance;
 const Allocator = std.mem.Allocator;
@@ -3119,6 +3120,7 @@ fn isFrame(n: *Instance) bool {
 /// The first <map> in `root`'s subtree whose name (or, with none, id) is
 /// `name` (HTML 4.8.14 "rules for parsing a hash-name reference").
 fn findMap(root: *NodeBase, name: []const u8) ?*Instance {
+    if (a11y.instance(root)) |r| if (r.stateAs(interfaces.Document.State) != null) tree_maps.noteImageMapWalk(r);
     var at = nextInSubtree(root, root);
     while (at) |current| : (at = nextInSubtree(current, root)) {
         const element = a11y.instance(current) orelse continue;

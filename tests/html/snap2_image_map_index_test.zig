@@ -5,9 +5,8 @@
 //! once for the images and once more per image for its map: on a page whose
 //! image map comes late, the tree's cost grew with areas times nodes. A
 //! document's image maps are now one index at the document's tree version
-//! (dom.image_maps), made by one walk. These tests hold:
-//! - one accessibility tree of a page with 50 areas walks the document at
-//!   most once for its image maps, and asks the index for each area;
+//! (dom.image_maps), made by one walk (counted through the Accessibility
+//! domain: tests/devtools/snap2_image_map_walks_test.zig). These tests hold:
 //! - the answers: the first image (tree order) whose usemap names the area's
 //!   nearest map, by its id or name, the first map with that key winning;
 //! - a change between two questions is seen (the index is the version's);
@@ -15,7 +14,6 @@
 //! - a removed <img> or <map> is neither kept alive nor read.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const testing = std.testing;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -39,46 +37,6 @@ fn setBody(page: helpers.Page, markup: []const u8) !void {
     const source = try std.fmt.allocPrint(testing.allocator, "document.body.innerHTML = `{s}`", .{markup});
     defer testing.allocator.free(source);
     try page.run(source);
-}
-
-/// 2,000 paragraphs, then the image and its map of 50 areas: the image map
-/// comes last, where a walk from the root to the image is longest. OWNED by
-/// std.testing.allocator.
-fn lateMap() ![]u8 {
-    var body: std.Io.Writer.Allocating = .init(testing.allocator);
-    errdefer body.deinit();
-    for (0..2000) |i| try body.writer.print("<p>text {d}</p>", .{i});
-    try body.writer.writeAll("<img usemap='#m' alt=m><map name=m>");
-    for (0..50) |i| try body.writer.print("<area href='#a{d}' alt='area {d}' shape=rect coords='0,0,1,1'>", .{ i, i });
-    try body.writer.writeAll("</map>");
-    return body.toOwnedSlice();
-}
-
-fn treeWalksOnce() !void {
-    if (builtin.mode != .debug) return error.SkipZigTest;
-    const page = try helpers.Page.open();
-    defer page.close();
-    const markup = try lateMap();
-    defer testing.allocator.free(markup);
-    try setBody(page, markup);
-    const document = documentOf(page);
-    const before = dom.tree_ordered_map.imageMapCounts(document);
-    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena_state.deinit();
-    var tree = try dom.accessibility_tree.Tree.build(arena_state.allocator(), document, html.accessibility_host.options);
-    tree.deinit();
-    const after = dom.tree_ordered_map.imageMapCounts(document);
-    const walks = after.walks - before.walks;
-    const lookups = after.lookups - before.lookups;
-    if (walks > 1 or lookups < 50) std.debug.print("one accessibility tree, 50 areas: {d} walks of the document, {d} image-map lookups\n", .{ walks, lookups });
-    // The index answered every area (it engaged) ...
-    try testing.expect(lookups >= 50);
-    // ... from one walk of the document.
-    try testing.expect(walks <= 1);
-}
-
-test "one accessibility tree of a page with 50 areas walks the document at most once for its image maps" {
-    try helpers.onFreshThread(treeWalksOnce);
 }
 
 /// imageForArea's answer for area `#area`: the id of the image, or "".
