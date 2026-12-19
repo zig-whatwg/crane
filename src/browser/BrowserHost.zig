@@ -1117,10 +1117,13 @@ pub const BrowserHost = struct {
         while (true) {
             if (signal.waitTimeout(slice_ns)) break;
             const verdict = watch.look(false);
-            if (verdict == .working or verdict == .quiet) continue;
-            if (signal.isSet()) break;
+            switch (verdict) {
+                .working, .quiet => continue,
+                .stopped, .limit => if (signal.isSet()) break,
+            }
             const last = watch.last;
             switch (verdict) {
+                .working, .quiet => {},
                 .stopped => {
                     self.test_gave_up.store(.stopped, .release);
                     if (give_up.note) |note| note(.{ .outcome = .stopped, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
@@ -1131,7 +1134,6 @@ pub const BrowserHost = struct {
                     if (give_up.note) |note| note(.{ .outcome = .limit, .waited_ms = watch.waitedMs(), .longest_quiet_ms = watch.longestQuietMs(), .state = last });
                     log.warn("a host call gave up after {d} ms, the whole limit: the Browser's thread worked without answering (runnable {?}, its CPU time {?d} ns)", .{ watch.waitedMs(), if (last) |l| l.runnable else null, if (last) |l| l.cpu_ns else null });
                 },
-                .working, .quiet => unreachable,
             }
             return false;
         }
