@@ -138,6 +138,16 @@ pub const Multi = struct {
 /// more from its socket, so TCP flow control holds the peer back; or go on
 /// (`receiving` true). On the thread that drives it; curl may run the
 /// transfer's callbacks inside a resume.
+///
+/// Paused, the transfer adds no socket to the multi handle's poll set, so
+/// `poll` sleeps through the peer's bytes until the resume, as a browser
+/// leaves a socket unwatched while its consumer is full (Chromium's
+/// SocketPosix watches one only while a read is pending; Firefox's
+/// nsSocketTransport drops PR_POLL_READ until an AsyncWait asks again).
+/// libcurl 8.18.0's TLS filter still asked POLLIN for it whenever its last
+/// read wanted more, so every poll returned at once while nothing read the
+/// socket - the network thread at a whole core (GitHub #203, curl#21671);
+/// Crane's curl fork backports curl 8.21.0's fix (5e4e62962c0f).
 pub fn setReceiving(easy: *anyopaque, receiving: bool) void {
     _ = curl_easy_pause(easy, if (receiving) CURLPAUSE_CONT else CURLPAUSE_RECV);
 }

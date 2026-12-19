@@ -33,7 +33,7 @@ fn runSteps(steps: []const []const u8) !void {
         }
 
         fn body(self: *@This()) !void {
-            var browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            var browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
             defer browser.deinit();
             try browser.navigate("about:blank", .window);
             const page = browser.current_context orelse return error.TestUnexpectedResult;
@@ -243,7 +243,7 @@ const Page = struct {
     page: *@import("browser").Context,
 
     fn open() !Page {
-        var browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+        var browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
         errdefer browser.deinit();
         try browser.navigate("about:blank", .window);
         const page = browser.current_context orelse return error.TestUnexpectedResult;

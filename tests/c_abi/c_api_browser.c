@@ -3,8 +3,9 @@
  * init and shutdown, crane_version, and crane_browser_create with each
  * field of crane_browser_options_t - profile_dir, user_agent, each proxy
  * kind, accept_insecure_certs, focus_mode, color_scheme, js_memory_limit,
- * the back/forward cache's switch, size and time to live (GitHub #591) -
- * and an older embedder's shorter struct.
+ * the back/forward cache's switch, size and time to live (GitHub #591),
+ * the TestUtils switch (GitHub #601) - and an older embedder's shorter
+ * struct.
  *
  * Copyright (c) Crane contributors. MIT License.
  */
@@ -489,5 +490,32 @@ CRANE_C_CASE(browser_back_forward_cache_older_options_struct) {
     bool restored = false;
     if (traverse_to(t, events, b, tab, -1, "/a", &restored) != 0) return 1;
     CHECK_MSG(restored, "an older options struct turned the back/forward cache off");
+    return 0;
+}
+
+CRANE_C_CASE(browser_enable_test_utils) {
+    /* The TestUtils Standard's testing API (GitHub #601): not exposed in the
+     * default configuration (section 3, "Availability"), exposed with the
+     * embedder's switch - and an older embedder's struct, which ends before
+     * the field, keeps the default whatever the byte past it holds. */
+    crane_browser_options_t options = crane_c_options();
+    crane_browser_t *b = NULL;
+    crane_tab_id tab = 0;
+    CHECK_OK(crane_c_browser(t, &options, &b));
+    CHECK_OK(crane_c_open(b, NULL, &tab));
+    CHECK_EVAL(b, tab, "typeof TestUtils", "{\"type\":\"string\",\"value\":\"undefined\"}");
+
+    crane_browser_options_t on = crane_c_options();
+    on.enable_test_utils = true;
+    CHECK_OK(crane_c_browser(t, &on, &b));
+    CHECK_OK(crane_c_open(b, NULL, &tab));
+    CHECK_EVAL(b, tab, "typeof TestUtils.gc", "{\"type\":\"string\",\"value\":\"function\"}");
+
+    crane_browser_options_t older = crane_c_options();
+    older.struct_size = (uint32_t)offsetof(crane_browser_options_t, enable_test_utils);
+    older.enable_test_utils = true;
+    CHECK_OK(crane_c_browser(t, &older, &b));
+    CHECK_OK(crane_c_open(b, NULL, &tab));
+    CHECK_EVAL(b, tab, "typeof TestUtils", "{\"type\":\"string\",\"value\":\"undefined\"}");
     return 0;
 }

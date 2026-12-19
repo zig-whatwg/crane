@@ -20,6 +20,7 @@ extern fn crane_c_case_browser_disable_back_forward_cache(why: [*]u8, len: usize
 extern fn crane_c_case_browser_back_forward_cache_size(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_browser_back_forward_cache_ttl(why: [*]u8, len: usize) c_int;
 extern fn crane_c_case_browser_back_forward_cache_older_options_struct(why: [*]u8, len: usize) c_int;
+extern fn crane_c_case_browser_enable_test_utils(why: [*]u8, len: usize) c_int;
 extern fn crane_c_version() [*:0]const u8;
 
 test "crane_process_init, crane_version and crane_process_shutdown, from C" {
@@ -84,4 +85,8 @@ test "back_forward_cache_ttl_seconds 1: a page left two seconds ago loads again;
 
 test "an older options struct, before the back/forward cache's fields: the cache keeps its defaults (GitHub #591)" {
     try run(&crane_c_case_browser_back_forward_cache_older_options_struct);
+}
+
+test "enable_test_utils: TestUtils is exposed only with the switch, and an older options struct keeps it off (GitHub #601)" {
+    try run(&crane_c_case_browser_enable_test_utils);
 }

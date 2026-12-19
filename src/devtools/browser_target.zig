@@ -581,7 +581,9 @@ pub const TargetDomain = struct {
         // context's state in its BrowserContext, never in a renderer. The
         // server's reference, let go with the context.
         const limit = host_bridge.RendererPool.limitOf(server.options.renderer_limit);
-        const profile: ?*host_bridge.Profile = try host_bridge.Profile.create(server.allocator, .{});
+        // Its testing APIs are the console's (GitHub #601): the Profile's
+        // workers serve the context's Browsers, made from the same config.
+        const profile: ?*host_bridge.Profile = try host_bridge.Profile.create(server.allocator, .{ .enable_test_utils = config.enable_test_utils });
         var profile_kept = false;
         defer if (!profile_kept) if (profile) |p| p.release();
         config.profile = profile;

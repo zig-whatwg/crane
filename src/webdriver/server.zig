@@ -24,6 +24,80 @@ pub const Config = struct {
     port: u16 = 9515,
     /// Host to bind to (default: 127.0.0.1)
     host: []const u8 = "127.0.0.1",
+    /// `--enable-test-utils` (GitHub #601): each session's Browser exposes
+    /// the testing APIs - the TestUtils Standard's TestUtils namespace,
+    /// TestUtils.gc() - which a shipping configuration must not (the
+    /// Standard's section 3), so they are off without it
+    /// (BrowserConfig.enable_test_utils). For a WPT run through wptrunner,
+    /// which passes its product's webdriver_args on this command line, as
+    /// Chromium's passes --js-flags=--expose-gc to Chrome.
+    enable_test_utils: bool = false,
+
+    /// What `parse` makes of a command line.
+    pub const Parsed = union(enum) {
+        /// Start the server with this configuration.
+        run: Config,
+        /// --help: print `usage`.
+        help,
+        /// An option that takes a value was given none.
+        missing_value: []const u8,
+        /// --port's value is no port number.
+        bad_port: []const u8,
+        /// An argument this server does not know.
+        unknown: []const u8,
+    };
+
+    /// The configuration `args` (without the program name) ask for. Every
+    /// slice is borrowed from `args`.
+    pub fn parse(args: []const []const u8) Parsed {
+        var config: Config = .{};
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = args[i];
+            if (std.mem.eql(u8, arg, "--port") or std.mem.eql(u8, arg, "-p")) {
+                i += 1;
+                if (i >= args.len) return .{ .missing_value = arg };
+                config.port = std.fmt.parseInt(u16, args[i], 10) catch return .{ .bad_port = args[i] };
+            } else if (std.mem.eql(u8, arg, "--host") or std.mem.eql(u8, arg, "-h")) {
+                i += 1;
+                if (i >= args.len) return .{ .missing_value = arg };
+                config.host = args[i];
+            } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
+                // Verbose mode: would need build-time configuration in Zig 0.15+
+            } else if (std.mem.eql(u8, arg, "--enable-test-utils")) {
+                config.enable_test_utils = true;
+            } else if (std.mem.eql(u8, arg, "--help")) {
+                return .help;
+            } else return .{ .unknown = arg };
+        }
+        return .{ .run = config };
+    }
+
+    pub const usage =
+        \\Usage: crane [OPTIONS]
+        \\
+        \\Crane WebDriver Browser - W3C WebDriver compatible browser for testing
+        \\
+        \\Options:
+        \\  -p, --port PORT        Port to listen on (default: 9515)
+        \\  -h, --host HOST        Host to bind to (default: 127.0.0.1)
+        \\  -v, --verbose          Enable verbose logging
+        \\      --enable-test-utils
+        \\                         Expose the TestUtils namespace (TestUtils.gc()) in
+        \\                         every session's windows and workers, for running
+        \\                         tests; off by default
+        \\      --help             Show this help message
+        \\
+        \\Examples:
+        \\  crane                    Start with defaults
+        \\  crane --port 4444        Start on port 4444
+        \\  crane --verbose          Start with debug logging
+        \\
+        \\WPT Usage:
+        \\  cd tests/wpt
+        \\  ./wpt run crane /url/url-constructor.html
+        \\
+    ;
 };
 
 /// WebDriver HTTP Server
@@ -36,10 +110,13 @@ pub const Server = struct {
 
     /// Initialize the WebDriver server
     pub fn init(allocator: Allocator, config: Config) Server {
+        var sessions = SessionManager.init(allocator);
+        // Every session's Browser takes the command line's TestUtils switch.
+        sessions.enable_test_utils = config.enable_test_utils;
         return .{
             .allocator = allocator,
             .config = config,
-            .sessions = SessionManager.init(allocator),
+            .sessions = sessions,
             .running = false,
             .server = null,
         };

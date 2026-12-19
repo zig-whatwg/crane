@@ -124,7 +124,7 @@ const Page = struct {
 /// (fetch: "If init["signal"] exists, then set signal to it"; step 30 makes
 /// the request's signal a dependent of it, aborted with its reason).
 fn dictionaryMember(collection: Collection) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     var page: Page = .{ .browser = browser };
     defer browser.deinit();
     try page.open();
@@ -151,7 +151,7 @@ test "a dictionary's platform object member survives a later member's getter tha
 /// the part's last reference, and collects. "Process blob parts" then reads
 /// the part (File API, Blob constructor step 2).
 fn sequenceThenArgument(collection: Collection) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     var page: Page = .{ .browser = browser };
     defer browser.deinit();
     try page.open();
@@ -175,7 +175,7 @@ test "a sequence argument's platform object element survives a later argument's 
 /// 3.3, item by item); its toString drops the Blob's last reference and
 /// collects. "Process blob parts" then reads both.
 fn sequenceThenElement(collection: Collection) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     var page: Page = .{ .browser = browser };
     defer browser.deinit();
     try page.open();
@@ -199,7 +199,7 @@ test "a sequence's platform object element survives a later element's conversion
 /// it ends the iteration. "Create a dependent abort signal" then reads it
 /// (DOM, AbortSignal.any step 1: aborted, with its reason).
 fn iterableItem(collection: Collection) !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     var page: Page = .{ .browser = browser };
     defer browser.deinit();
     try page.open();

@@ -51,6 +51,8 @@ var browser = try crane.Browser.create(allocator, .{
 
 From C, `crane_browser_options_t` has `disable_back_forward_cache`, `back_forward_cache_size` and `back_forward_cache_ttl_seconds` (0: the defaults), as Android WebView's `setBackForwardCacheEnabled` and `BackForwardCacheSettings`.
 
+A Browser exposes the [TestUtils Standard](https://testutils.spec.whatwg.org/)'s `TestUtils` namespace (`TestUtils.gc()`) only when it is created with `.enable_test_utils = true` (C: `enable_test_utils` in `crane_browser_options_t`; crane: `--enable-test-utils`). It is off by default, as the Standard asks of a shipping configuration; an embedder that runs tests which use it, such as web-platform-tests, turns it on. Every window and worker of the Browser follows the setting.
+
 ## Embedding Crane from C
 
 The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane compiles in - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](../include/crane.h)):

@@ -549,6 +549,20 @@ to 9,432.3 on the article (whose maps gain too). take_snapshot: 821.9 to 786.0, 
 13,171.4 to 11,310.6. Every answer the same bytes on the local pages, base against tip. What is left
 over the tree on the documentation page, 625 M, is std.json's scanner for 268 M of it.
 
+**Passing over what take_snapshot never reads** (lane snap2 batch 3, GitHub #618). The answer's reader
+now walks its structure (`ax_tree.Reader`): a value Puppeteer's AXNode never reads - the name's sources,
+chromeRole, ignoredReasons, parentId, frameId, each AXValue's type - is passed 16 bytes at a time to the
+next quote, bracket or backslash, its depth counted and its brackets paired, never tokenized; what is
+read is decoded by std.json as before. It is On-demand JSON's skip (Keiser and Lemire, SPE 2024) over
+simdjson's structural characters (Langdale and Lemire, VLDB J. 2019), with no index: the answer is read
+once. Its contract is On-demand's, written at the reader: a skipped value's structure is checked, its
+grammar is not. take_snapshot, warm M instructions (5 launches a point; base 5084c4eef): 787.0 to 750.9
+on the 40-deep page, 2,000.9 to 1,794.8 on the documentation page (-10.3%), 11,326.2 to 10,691.4 on the
+article; what it pays over getFullAXTree went 112.6 to 76.5, 625.0 to 419.1 and 1,878.0 to 1,243.3. By
+branch stacks on the documentation page the scanner's 277 M (next, peekNextTokenType, nextAllocMax,
+skipWhitespace) became the reader's 139 M (passValue, passString, key, readAnswer). Every snapshot and
+every getFullAXTree answer the same bytes, base against tip, on the local pages.
+
 ## Memory per element
 
 What one kept node costs each engine (the user, 2026-11-07: "can we get our nodes even
@@ -564,7 +578,9 @@ tables, so they are not a comparison; this measures the whole engine, the same w
 - **A case** (`perf.retain(name, { setup(n), create(n) })`, harness.js): `setup` makes everything
   but the nodes - a slot for each in an array, a host element, the markup to parse - and the
   harness holds it to the end, so both readings hold it; then the page asks for a full collection
-  where the engine lets it (`TestUtils.gc()` twice in Crane's console; `gc()` twice in Chrome,
+  where the engine lets it (`TestUtils.gc()` twice in Crane's console, launched with
+  `--enable-test-utils` where it takes the switch - GitHub #601; a console from before it has
+  TestUtils in every page; `gc()` twice in Chrome,
   launched with `--js-flags=--expose-gc`; Firefox, Safari, Lightpanda and Ladybird let a page ask
   for none),
   idles `settle_ms`, and posts `before`; makes and keeps `count` nodes; collects and idles again,
@@ -1374,7 +1390,7 @@ bytes on each.
   today is the row that reads 1.033 on the next pair.
 - **The collected figure** (`--collected`, `memory.footprint_collected`). After a workload's
   `settled` mark the page asks for a full collection (`TestUtils.gc()` twice, as the retained
-  pages do), stays idle for the settle time again and posts a `collected` mark. The footprint
+  pages do; the console launched with `--enable-test-utils` for it), stays idle for the settle time again and posts a `collected` mark. The footprint
   there is what the workload keeps once its garbage is gone, so the collector's schedule cannot
   choose it. A collected pass's page runs at another pace (each row starts from a collected heap),
   so its steady and peak figures are a pair's, compared only within the pass, and its times are not

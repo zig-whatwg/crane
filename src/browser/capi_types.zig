@@ -219,6 +219,12 @@ pub const BrowserOptions = extern struct {
     /// Android WebView's BackForwardCacheSettings timeoutInSeconds (Chrome's
     /// SetEmbedderSuppliedTimeToLive). Read when struct_size covers it.
     back_forward_cache_ttl_seconds: u32 = 0,
+    /// The testing APIs - the TestUtils Standard's TestUtils namespace,
+    /// TestUtils.gc() (BrowserConfig.enable_test_utils, GitHub #601): off,
+    /// the default, as the Standard asks of a shipping configuration; an
+    /// embedder that runs tests (web-platform-tests) turns them on. Read when
+    /// struct_size covers it.
+    enable_test_utils: bool = false,
 };
 
 pub const FocusMode = enum(u32) { every_tab = 0, active_tab = 1 };

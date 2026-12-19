@@ -98,10 +98,23 @@ pub fn endSnapshot() void {
 pub const OwnRuntime = struct {
     previous: ?*runtime.BrowserScope,
 
+    /// What a test's standalone runtime is launched with.
+    pub const Options = struct {
+        /// The testing APIs (TestUtils, GitHub #601) in the realms that
+        /// name no Browser - the standalone scope's switch, off as a
+        /// Browser's is unless it was launched with it.
+        test_utils: bool = false,
+    };
+
     pub fn begin(allocator: std.mem.Allocator) OwnRuntime {
+        return beginWith(allocator, .{});
+    }
+
+    pub fn beginWith(allocator: std.mem.Allocator, options: Options) OwnRuntime {
         start();
         const previous = runtime.BrowserScope.standalone();
         runtime.initializeRuntime(allocator);
+        runtime.BrowserScope.standalone().?.test_utils = options.test_utils;
         return .{ .previous = previous };
     }
 
@@ -171,6 +184,10 @@ pub const TestAgent = struct {
         /// (docs/lessons/architecture-a-nodes-creation-allocator-is-its-browsers-only-inside-a-browser.md).
         /// The C allocator by default, as the process's standalone scope's.
         realm_allocator: std.mem.Allocator = std.heap.c_allocator,
+        /// The testing APIs (TestUtils, GitHub #601) in the agent's realms
+        /// that name no Browser: its own scope's switch, off as a Browser's
+        /// is unless it was launched with it.
+        test_utils: bool = false,
     };
 
     /// What ends before the agent does.
@@ -212,6 +229,7 @@ pub const TestAgent = struct {
         if (self.own_scope == null) {
             const own = try options.realm_allocator.create(runtime.BrowserScope);
             own.* = runtime.BrowserScope.init(options.realm_allocator);
+            own.test_utils = options.test_utils;
             self.previous_scope = runtime.BrowserScope.standalone();
             runtime.BrowserScope.setStandalone(own);
             self.own_scope = own;
