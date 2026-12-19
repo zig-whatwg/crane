@@ -27,6 +27,7 @@
 //! in `Source.scratch` (or in the node) until the next read.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const runtime = @import("runtime");
 const platform = @import("platform");
 const interfaces = @import("interfaces");
@@ -526,23 +527,72 @@ const ElementState = struct {
 };
 
 /// What an element's box takes from HTML's state rather than its style: an
-/// editing host keeps a line when empty (it matches :read-write and its
-/// parent does not - an input's or a textarea's box is replaced anyway);
-/// a customizable select (appearance: base-select) lays out its children,
-/// its picker's while it matches :open.
+/// editing host's line (`lineIfEmpty`); a customizable select (appearance:
+/// base-select) lays out its children, its picker's while it matches :open.
 fn elementState(source: *Source, element: *runtime.Instance, computed: *const ComputedStyle) ElementState {
-    var out: ElementState = .{};
-    source.read_write_tests += 1;
-    if (html_pseudo_classes.matches(element, .read_write)) {
-        const parent = a11y.parent(element);
-        out.line_if_empty = if (parent) |p| !html_pseudo_classes.matches(p, .read_write) else true;
-    }
+    var out: ElementState = .{ .line_if_empty = lineIfEmpty(source, element) };
     const data = element_data.of(element) orelse return out;
     if (std.mem.eql(u8, data.localName(), "select") and (Read{ .style = computed }).keyword(.appearance) == .base_select) {
         out.base_select = true;
         out.picker_open = html_pseudo_classes.matches(element, .open);
     }
     return out;
+}
+
+/// Whether `element`'s box keeps a line when it has none: an empty editing
+/// host keeps the strut's (Blink's LayoutBlock::HasLineIfEmpty, asked of
+/// the root editable element; Gecko and WebKit give an empty editable block
+/// a line too, for the caret). HTML 6.8.4: "An editing host is either an
+/// HTML element with its contenteditable attribute in the true state or
+/// plaintext-only state, or a child HTML element of a Document whose design
+/// mode enabled is true" - here, as the engines ask it, the root of an
+/// editable region: an element that matches :read-write (HTML's
+/// isContentEditable, or a text control's own rule) whose flat-tree parent
+/// does not.
+///
+/// Without the ancestor walk where the answer is no ([ruling relay1-b]): an
+/// element with no contenteditable attribute is an editing host only as a
+/// child of a Document in design mode; otherwise it is editable only through
+/// its parent element (HTML 6.8.1: the attribute missing is the inherit
+/// state), so where that parent is also its flat-tree parent the two
+/// :read-write answers are one and it is no root. A text control on either
+/// side (input and textarea have a :read-write rule of their own), a parent
+/// that is a Document or a shadow root, and a slotted element (its flat-tree
+/// parent is its slot) take the full test. Debug builds take it anyway where
+/// the shortcut answered, and panic if the two differ.
+fn lineIfEmpty(source: *Source, element: *runtime.Instance) bool {
+    if (cannotBeEditingRoot(element)) {
+        if (builtin.mode == .debug and editingRoot(element)) std.debug.panic("layout_source: an element with no contenteditable attribute is the root of an editable region", .{});
+        return false;
+    }
+    source.read_write_tests += 1;
+    return editingRoot(element);
+}
+
+/// The shortcut's conditions (`lineIfEmpty`).
+fn cannotBeEditingRoot(element: *runtime.Instance) bool {
+    if (a11y.attribute(element, "contenteditable") != null) return false;
+    if (isTextControl(element)) return false;
+    const base = bridge.getNodeBase(element) orelse return false;
+    const parent = base.parent_node orelse return false;
+    if (parent.node_type != NodeBase.ELEMENT_NODE) return false;
+    const parent_element = parent.registeredInstance() orelse return false;
+    if (a11y.parent(element) != parent_element) return false;
+    return !isTextControl(parent_element);
+}
+
+fn isTextControl(element: *runtime.Instance) bool {
+    const data = element_data.of(element) orelse return false;
+    const local = data.localName();
+    return std.mem.eql(u8, local, "input") or std.mem.eql(u8, local, "textarea");
+}
+
+/// The full test: `element` matches :read-write and its flat-tree parent
+/// does not.
+fn editingRoot(element: *runtime.Instance) bool {
+    if (!html_pseudo_classes.matches(element, .read_write)) return false;
+    const parent = a11y.parent(element) orelse return true;
+    return !html_pseudo_classes.matches(parent, .read_write);
 }
 
 /// An image's decoded size (HTML "check the usability of the image
