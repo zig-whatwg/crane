@@ -48,7 +48,7 @@ fn exercise(comptime case: Case) !void {
     test_process.start();
     // A standalone runtime of this test's own, the process's given back
     // after (test_process.OwnRuntime).
-    const own_runtime = test_process.OwnRuntime.begin(std.testing.allocator);
+    const own_runtime = test_process.OwnRuntime.beginWith(std.testing.allocator, .{ .test_utils = true });
     defer own_runtime.end();
     interfaces.process_hooks.startHooksForTest();
     const hooks: engine.HostHooks = .{};

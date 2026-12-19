@@ -574,7 +574,7 @@ pub fn main(init: std.process.Init) !void {
         // What the batch queued - timers, port messages, tasks - runs now,
         // turn after turn, until the loop has nothing left to do; bounded,
         // so a body that keeps the loop busy forever still ends.
-        if (drive_loop) try browser.runEventLoop(loop_bound_ms);
+        if (drive_loop) _ = try browser.runEventLoopUntilIdle(loop_bound_ms);
 
         if (force_gc) {
             // Twice: one pass can leave objects that only become unreachable once
@@ -591,12 +591,12 @@ pub fn main(init: std.process.Init) !void {
         if (settle) {
             var round: usize = 0;
             while (round < 2) : (round += 1) {
-                try browser.runEventLoop(loop_bound_ms);
+                _ = try browser.runEventLoopUntilIdle(loop_bound_ms);
                 engine.requestGarbageCollection(page.agent);
                 engine.performMicrotaskCheckpoint(page.agent) catch {};
                 engine.requestGarbageCollection(page.agent);
             }
-            try browser.runEventLoop(loop_bound_ms);
+            _ = try browser.runEventLoopUntilIdle(loop_bound_ms);
         }
 
         done += batch;
@@ -642,7 +642,10 @@ pub fn main(init: std.process.Init) !void {
     if (!shape_held) return error.BenchShapeNotHeld;
 }
 
-/// The longest `--loop` turns the event loop after one batch.
+/// The longest `--loop` turns the event loop after one batch: a net for a
+/// body that keeps the loop busy forever. A batch that leaves the loop idle
+/// returns at once (Browser.runEventLoopUntilIdle; GH #630: the
+/// wait-for-work entry slept this whole bound on such a batch).
 const loop_bound_ms: u64 = 600_000;
 
 fn report(samples: []const Sample, gc_was_forced: bool, was_control: bool, body: []const u8, loop_turned: bool) void {

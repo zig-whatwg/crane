@@ -75,7 +75,7 @@ fn leaveJob(browser: *browser_mod.Browser) !void {
 }
 
 fn navigatedWindowKeepsItsOwn() !void {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     const base_url = "http://127.0.0.1:65533/start";
     try browser.navigateWithOptions(base_url, .window, .{ .skip_load = true });

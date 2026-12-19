@@ -24,6 +24,7 @@ fn exercise() !void {
     if (engine.capabilities.html_constructor == .unsupported) return error.SkipZigTest;
     runtime.initializeRuntime(testing.allocator);
     defer runtime.deinitializeRuntime();
+    runtime.BrowserScope.standalone().?.test_utils = true;
     interfaces.process_hooks.startHooksForTest();
     try engine.initializeEngine(.{});
     var host = AgentHost.init(testing.allocator);

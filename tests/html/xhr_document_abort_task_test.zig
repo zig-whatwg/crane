@@ -45,7 +45,7 @@ fn check(scenario: Scenario) !void {
             var unanswered: Unanswered = undefined;
             try unanswered.open();
             defer unanswered.close();
-            var browser = try browser_mod.Browser.init(allocator, .{ .snapshot_path = "" });
+            var browser = try browser_mod.Browser.init(allocator, .{ .snapshot_path = "", .enable_test_utils = true });
             defer browser.deinit();
             try browser.navigate("about:blank", .window);
             const page = browser.current_context orelse return error.TestUnexpectedResult;

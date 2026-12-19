@@ -1,7 +1,7 @@
 //! Waiting for a page's asynchronous work in a native test: until the event
 //! loop has nothing left to do, never for a fixed short time.
 //!
-//! `Browser.runEventLoopBlocking(ms)` turns the loop until `ms` of WALL time
+//! `Browser.runEventLoopUntilIdle(ms)` turns the loop until `ms` of WALL time
 //! pass or it has no pending work - a task queued, a fetch in flight, a
 //! timer, a worker that may post (event_loop.hasPendingWork). A small `ms`
 //! before an assertion about asynchronous work (a script fetch, an
@@ -17,7 +17,9 @@
 //!
 //! `settle` waits for the work instead: the bound is only a net for a loop
 //! that never goes idle, so a starved host gets the time it needs and a
-//! quiet one returns at once.
+//! quiet one returns at once - and a loop already idle runs one turn that
+//! waits for nothing (`runEventLoopBlocking`, the wait-for-work entry, slept
+//! up to the whole bound there: GH #630).
 const browser_mod = @import("browser");
 
 /// The most a settle waits for the loop to go idle: a net for a loop that
@@ -28,5 +30,5 @@ pub const bound_ms: u64 = 120_000;
 /// Turn `browser`'s event loop until it has no pending work - every task
 /// queued, and what those tasks queued, has run - `bound_ms` at most.
 pub fn settle(browser: *browser_mod.Browser) !void {
-    _ = try browser.runEventLoopBlocking(bound_ms);
+    _ = try browser.runEventLoopUntilIdle(bound_ms);
 }

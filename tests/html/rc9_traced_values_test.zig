@@ -399,7 +399,7 @@ test "reachable NodeIterator, TreeWalker, ImageData, XSLTProcessor and CustomEle
 
 fn worldOnlyPermissionStatusSurvivesGC() !void {
     const page_url = "http://127.0.0.1:65533/rc9-perm";
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .enable_test_utils = true });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const ctx = browser.current_context orelse return error.NoPage;

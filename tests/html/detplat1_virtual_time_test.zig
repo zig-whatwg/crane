@@ -42,7 +42,7 @@ fn evaluate(browser: *Browser, script: []const u8) ![]u8 {
 /// must reach: a loop still busy after a real minute fails the test (a
 /// virtual clock that never lets an idle callback run spins exactly so).
 fn runUntilIdle(browser: *Browser) !void {
-    _ = try browser.runEventLoopBlocking(60_000);
+    _ = try browser.runEventLoopUntilIdle(60_000);
     try std.testing.expect(!browser.event_loop.?.hasPendingWork());
 }
 

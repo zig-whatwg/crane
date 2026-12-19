@@ -116,7 +116,7 @@ fn runPages(comptime browser_mod: type, allocator: std.mem.Allocator, why: *Io.W
         };
         // Until the page's timers and tasks have run out (the loop returns
         // early once nothing is pending).
-        _ = try browser.runEventLoopBlocking(2000);
+        _ = try browser.runEventLoopUntilIdle(2000);
         const got = page.evaluateScriptToString(page_spec.check, allocator) catch |err| {
             why.print("page {d}: the check script failed: {t}", .{ i, err }) catch {};
             return err;
