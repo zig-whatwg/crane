@@ -621,7 +621,14 @@ layout: Crane never keeps a reported node alive for its report, so by the read a
 freed and its id name nothing (the id's generation: never a node a reused slot holds). A renderer that
 keeps boxes finds a removed node's boxes by the id it kept for them, never through the source, and
 when it cannot tell what a removed child made (freed, with no box of its own) it reads the report as
-`.tree` on the parent. Crane's side
+`.tree` on the parent. A layout pass is one extent of reads (GitHub #586): the source's optional
+`beginPass(document)` and `endPass(document)` bracket it - a renderer calls them only when it lays out
+(never for a read its kept layout answers), before the pass's first read and after its last, once per
+pass, nested only by another document's pass; a source sets both or neither, and a renderer calls
+neither when they are null. Nothing runs script or changes the tree inside a pass, so Crane serves the
+pass's computed styles from one style reader prepared once (each read starting at its parent's entry,
+not validating its lineage from the root), as Blink and Gecko lay out from the styles their last style
+recalc left. Platforms that lay nothing out (headless) read no source and call neither. Crane's side
 (src/dom/layout_source.zig) answers what the DOM holds and CSS computed, never a size or a position: a
 SwiftUI or Compose renderer reads the same. `discardLayout` ends a document's layout at the document's
 end. The HTML headless renderer's approximate layout (src/platform/kit/html_layout, imported only by

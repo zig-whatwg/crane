@@ -133,6 +133,12 @@ pub const Source = struct {
     /// revision from (html.platform_state sets it with the source): a
     /// read's revision asks no supplement lookup for it.
     browser: ?*platform.BrowserPlatform = null,
+    /// The layout passes begun and not ended (protocol 6.9
+    /// LayoutSource.beginPass; GitHub #586), innermost last: the first
+    /// `pass_capacity` each with its slot's style reader, any past them read
+    /// unscoped. A pass nests only inside another document's.
+    passes: [pass_capacity]Pass = @splat(.{}),
+    pass_depth: u32 = 0,
 
     /// The source of `scope`'s Browser. Its heap may not exist yet - the
     /// platform state is made as the Browser starts, the heap with its first
@@ -148,6 +154,9 @@ pub const Source = struct {
     }
 
     pub fn deinit(self: *Source) void {
+        // A pass left open (a renderer that never ended it) holds a scope.
+        while (self.pass_depth > 0) endPassOf(self);
+        for (&self.passes) |*pass| if (pass.reader) |*reader| reader.deinit();
         self.scratch.deinit(self.allocator);
     }
 
@@ -167,9 +176,87 @@ pub const Source = struct {
             .quirksMode = quirksMode,
             .revision = revision,
             .parent = parentOf,
+            .beginPass = beginPass,
+            .endPass = endPass,
         };
     }
 };
+
+/// The most passes `Source` keeps a reader for at once: a document's, and
+/// the few another document's may nest (none does today).
+const pass_capacity = 4;
+
+/// One layout pass's style reads (GitHub #586): a TreeStyleReader scope
+/// open on the pass's document from its first style read to `endPass`, so
+/// every style read the pass makes - `style`, `children`'s pseudo-elements,
+/// `text`'s generated content, through style_engine.computedStyle and
+/// generatedPseudosForLayout - takes the scope's reader (#597's rule): its
+/// inputs prepared once, each read starting at the nearest lineage entry
+/// read before it - in a layout's tree-order walk, its parent - instead of
+/// preparing again and validating its lineage from the root. A layout pass
+/// runs no script and changes nothing (the LayoutSource contract), which is
+/// what a scope requires; Blink and Gecko lay out from the computed styles
+/// their last style recalc left, read off the layout objects and frames.
+/// Before it, about two thirds of a forced read's style reads after an
+/// ancestor's class change were the layout's, each with its own setup.
+///
+/// The scope opens at the pass's first style read (`openPassScope`), not at
+/// `beginPass`: a pass that reads no style - an attribute no box reads, a
+/// class set to the value it had - pays nothing for it (the first cut opened
+/// it at every pass: tests/perf's style.geometry-read-same-class-3000 read
+/// 1.044 instructions on Linux). The slot's reader is made at its first
+/// scope and kept, reset at each pass's end (`TreeStyleReader.reset`): its
+/// lineage's buffer - the deepest lineage a pass read, about 64 bytes an
+/// entry - stays with the Browser's source, so a pass grows into it rather
+/// than allocating it again.
+const Pass = struct {
+    /// Made at the slot's first scope; kept, with its lineage's buffer.
+    reader: ?style_engine.TreeStyleReader = null,
+    /// The pass's document, until its first style read opens the scope.
+    document: ?*Instance = null,
+    /// The open scope, from the pass's first style read to its end.
+    scope: ?style_engine.ReadScope = null,
+};
+
+fn beginPass(context: ?*anyopaque, document: LayoutNode) callconv(.c) void {
+    const self = sourceOf(context);
+    defer self.pass_depth += 1;
+    if (self.pass_depth >= pass_capacity) return;
+    const pass = &self.passes[self.pass_depth];
+    pass.scope = null;
+    pass.document = null;
+    const resolved = self.resolveId(document) orelse return;
+    if (resolved.pseudo != .none) return;
+    pass.document = resolved.node;
+}
+
+/// A read about to read a style: the innermost pass's scope, opened now if
+/// this is the pass's first.
+fn openPassScope(self: *Source) void {
+    if (self.pass_depth == 0 or self.pass_depth > pass_capacity) return;
+    const pass = &self.passes[self.pass_depth - 1];
+    if (pass.scope != null) return;
+    const document = pass.document orelse return;
+    if (pass.reader == null) pass.reader = .init(self.allocator);
+    pass.scope = pass.reader.?.open(document);
+}
+
+fn endPass(context: ?*anyopaque, document: LayoutNode) callconv(.c) void {
+    _ = document;
+    endPassOf(sourceOf(context));
+}
+
+fn endPassOf(self: *Source) void {
+    if (self.pass_depth == 0) return;
+    self.pass_depth -= 1;
+    if (self.pass_depth >= pass_capacity) return;
+    const pass = &self.passes[self.pass_depth];
+    pass.document = null;
+    const scope = pass.scope orelse return;
+    scope.close();
+    pass.scope = null;
+    if (pass.reader) |*reader| reader.reset();
+}
 
 // ---------------------------------------------------------------------------
 // Reporting changes (protocol 6.9 invalidateLayout; GitHub #547)
@@ -235,12 +322,14 @@ fn sourceOf(context: ?*anyopaque) *Source {
 /// ::after last - Blink's LayoutTreeBuilderTraversal order, as
 /// accessibility_tree's flatChildren walks it.
 fn children(context: ?*anyopaque, id: LayoutNode, out: [*]LayoutNode, capacity: u32) callconv(.c) u32 {
-    const resolved = sourceOf(context).resolveId(id) orelse return 0;
+    const source = sourceOf(context);
+    const resolved = source.resolveId(id) orelse return 0;
     if (resolved.pseudo != .none) return 0;
     const node = resolved.node;
     const base = bridge.getNodeBase(node) orelse return 0;
     var list: Collector = .{ .out = out, .capacity = capacity };
     if (base.node_type == NodeBase.ELEMENT_NODE) {
+        openPassScope(source);
         const pseudos = style_engine.generatedPseudosForLayout(node);
         if (pseudos.marker) list.add(idOf(node, .marker));
         if (pseudos.before) list.add(idOf(node, .before));
@@ -311,6 +400,7 @@ fn text(context: ?*anyopaque, id: LayoutNode) callconv(.c) platform.Str {
         .marker => return .empty,
         .before, .after => {},
     }
+    openPassScope(source);
     const held = (style_engine.computedStyle(resolved.node, pseudoName(resolved.pseudo)) catch return .empty) orelse return .empty;
     defer held.release();
     const value = held.style.get(.content);
@@ -353,7 +443,9 @@ fn attribute(context: ?*anyopaque, id: LayoutNode, attribute_name: platform.Str,
 }
 
 fn style(context: ?*anyopaque, id: LayoutNode, out: *LayoutStyle) callconv(.c) bool {
-    const resolved = sourceOf(context).resolveId(id) orelse return false;
+    const source = sourceOf(context);
+    const resolved = source.resolveId(id) orelse return false;
+    openPassScope(source);
     const pseudo: ?[]const u8 = if (resolved.pseudo == .none) null else pseudoName(resolved.pseudo);
     const held = (style_engine.computedStyle(resolved.node, pseudo) catch return false) orelse return false;
     defer held.release();
