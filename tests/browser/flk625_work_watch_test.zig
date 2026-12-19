@@ -20,17 +20,21 @@ const give_up = @import("give_up");
 /// A poisoning leak-checker (tests/AGENTS.md: never a bare std.heap.DebugAllocator).
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 });
 
-/// A thread as the watch reads it: each read adds `per_read_ns` of CPU time.
-/// The watch's `tid` is this reader's address.
+/// A thread as the watch reads it: each read adds `per_read_ns` of CPU time,
+/// and `runnable_in` of every `of` reads find it runnable. The watch's `tid`
+/// is this reader's address.
 const FakeThread = struct {
     cpu_ns: u64 = 0,
     per_read_ns: u64,
-    runnable: bool = false,
+    runnable_in: u32 = 0,
+    of: u32 = 1,
+    reads: u32 = 0,
 
     fn read(tid: u64) ?BrowserHost.TestThreadState {
         const self: *FakeThread = @ptrFromInt(tid);
         self.cpu_ns += self.per_read_ns;
-        return .{ .cpu_ns = self.cpu_ns, .runnable = self.runnable };
+        defer self.reads += 1;
+        return .{ .cpu_ns = self.cpu_ns, .runnable = self.reads % self.of < self.runnable_in };
     }
 };
 
@@ -70,11 +74,24 @@ test "a thread that waits but uses a working share of CPU reads working until th
 }
 
 test "a starved thread - runnable, with only a sliver of CPU - reads working until the whole limit: runnable wins over its share (GH #631)" {
-    var thread: FakeThread = .{ .per_read_ns = 20 * std.time.ns_per_us, .runnable = true };
+    var thread: FakeThread = .{ .per_read_ns = 20 * std.time.ns_per_us, .runnable_in = 1 };
     try testing.expectEqual(BrowserHost.TestWorkWatch.Verdict.limit, try watchUntilGivenUp(&thread, 300, 1_000));
 }
 
 test "a thread that is not runnable and uses no CPU reads stopped after the quiet limit (GH #616)" {
     var thread: FakeThread = .{ .per_read_ns = 0 };
     try testing.expectEqual(BrowserHost.TestWorkWatch.Verdict.stopped, try watchUntilGivenUp(&thread, 300, 5_000));
+}
+
+test "an idle thread on a starved host - seen runnable in 1 look in 50, waiting for a core to take its loop's turn - reads stopped after the quiet limit (GH #631)" {
+    // A runnable look every 50 looks (every half second or more) breaks any
+    // unbroken quiet stretch of a second; over the window it is 2% of the
+    // looks.
+    var thread: FakeThread = .{ .per_read_ns = 0, .runnable_in = 1, .of = 50 };
+    try testing.expectEqual(BrowserHost.TestWorkWatch.Verdict.stopped, try watchUntilGivenUp(&thread, 1_000, 10_000));
+}
+
+test "a starved busy thread - runnable in 4 looks of 5, with only a sliver of CPU - reads working until the whole limit (GH #631)" {
+    var thread: FakeThread = .{ .per_read_ns = 20 * std.time.ns_per_us, .runnable_in = 4, .of = 5 };
+    try testing.expectEqual(BrowserHost.TestWorkWatch.Verdict.limit, try watchUntilGivenUp(&thread, 300, 2_000));
 }
