@@ -334,13 +334,24 @@ pub const WorkerEventLoop = struct {
         if (self.suspension) |hooks| hooks.changed(hooks.context, true);
         while (true) {
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
+            // The wake word before the look, for the wait below: a port
+            // message's trip wakes the loop with a bare notify - End.post
+            // posts no task for the wait to find - so one landing after the
+            // trip was looked at, and before the wait, is seen only as the
+            // word having moved since this read (TaskSink.waitForWorkSince,
+            // the turn's own step 5: the pattern of GH #138, a bare notify
+            // between the look and the wait). Read inside the wait, it was
+            // taken as seen and slept through: the page was restored with
+            // its worker's flood still held (the A/B's bug-finding run,
+            // GitHub #633).
+            const wake_seen = self.sink.wakeWord();
             self.takePosted();
             if (self.sink.takeHoldTrip()) {
                 if (self.suspension) |hooks| hooks.hold_limit(hooks.context);
             }
             if (!self.link.isSuspended() or !self.link.runsTasks()) break;
             if (comptime builtin.is_test) if (self.probe.before_park_wait) |hold| hold.call(hold.context);
-            self.sink.waitForWork(null);
+            self.sink.waitForWorkSince(wake_seen, null);
         }
         // Resumed: its host hears it before the held tasks run. Closing: its
         // end follows, and nothing is reported.
