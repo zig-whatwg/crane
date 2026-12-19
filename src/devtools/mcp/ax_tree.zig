@@ -769,10 +769,23 @@ fn printableAscii(text: []const u8) bool {
 }
 
 /// The reference the reader is checked against (tests): std.json's
-/// scanner, every byte tokenized - batch 1's reader.
+/// scanner, every byte tokenized - batch 1's reader, with one fix the fuzz
+/// found: the scanner's peekNextTokenType names a closing bracket without
+/// checking it closes what is open, and its skipValue of a closing token is
+/// unreachable, so a value expected where `}`, `]` or the end stood panicked
+/// (in batch 1's production reader too, on such text). Here that is an
+/// error, as `Reader` makes it.
 const ScannerReader = struct {
     arena: Allocator,
     scanner: Scanner,
+
+    /// The next token's type, when it can start a value.
+    fn valueType(self: *ScannerReader) ReadError!std.json.TokenType {
+        return switch (try self.scanner.peekNextTokenType()) {
+            .object_end, .array_end, .end_of_document => error.UnexpectedToken,
+            else => |t| t,
+        };
+    }
 
     fn beginDocument(self: *ScannerReader, comptime kind: enum { object, array }) ReadError!bool {
         if (kind == .object) return try self.scanner.next() == .object_begin;
@@ -792,13 +805,18 @@ const ScannerReader = struct {
     }
 
     fn more(self: *ScannerReader, _: *Items) ReadError!bool {
-        if (try self.scanner.peekNextTokenType() != .array_end) return true;
-        _ = try self.scanner.next();
-        return false;
+        switch (try self.scanner.peekNextTokenType()) {
+            .array_end => {
+                _ = try self.scanner.next();
+                return false;
+            },
+            .object_end, .end_of_document => return error.UnexpectedToken,
+            else => return true,
+        }
     }
 
     fn enterObject(self: *ScannerReader) ReadError!bool {
-        if (try self.scanner.peekNextTokenType() != .object_begin) {
+        if (try self.valueType() != .object_begin) {
             try self.scanner.skipValue();
             return false;
         }
@@ -807,7 +825,7 @@ const ScannerReader = struct {
     }
 
     fn enterArray(self: *ScannerReader) ReadError!bool {
-        if (try self.scanner.peekNextTokenType() != .array_begin) {
+        if (try self.valueType() != .array_begin) {
             try self.scanner.skipValue();
             return false;
         }
@@ -816,11 +834,12 @@ const ScannerReader = struct {
     }
 
     fn skipValue(self: *ScannerReader) ReadError!void {
+        _ = try self.valueType();
         try self.scanner.skipValue();
     }
 
     fn readString(self: *ScannerReader) ReadError!?[]const u8 {
-        if (try self.scanner.peekNextTokenType() != .string) {
+        if (try self.valueType() != .string) {
             try self.scanner.skipValue();
             return null;
         }
@@ -831,6 +850,7 @@ const ScannerReader = struct {
     }
 
     fn readValue(self: *ScannerReader) ReadError!std.json.Value {
+        _ = try self.valueType();
         return valueOf(self.arena, &self.scanner);
     }
 };
