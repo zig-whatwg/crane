@@ -79,6 +79,9 @@ pub const Profile = struct {
         errdefer allocator.destroy(scope);
         scope.* = runtime.BrowserScope.init(allocator);
         errdefer scope.deinit();
+        // The testing APIs of the realms it hosts (GitHub #601): set before
+        // any, and its Browsers ask for the same (Browser.init).
+        scope.test_utils = options.enable_test_utils;
         // Its own heap, with no Browser's platform state (its seed the
         // OS's, a test's in a test build), and its general allocator when
         // the platform selects Crane's pools and the reservation has them -
