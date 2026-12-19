@@ -16,3 +16,11 @@
 4. Pin it with a test whose state can only reach the later elements through the cached result (focus, hover), and run the drop-one probe once.
 
 **Takeaway**: **A result cache in style matching replaces a walk AND the dependencies that walk recorded: store the reads with the result, give them to every hit, and prove it with a drop-one probe on a state only the cache carries.**
+
+**The same lane's table** ([ruling has1-9]): the cache's storage was measured on its all-miss micro case, where 250 cards each ask their own card from one querySelectorAll call. The figures are instructions a query against the base, two-point counts on linux-1 and linux-2.
+- std's HashMap: +195,000. Its growth took 122,600 and its probes 74,800 (branch stacks).
+- A 16-slot open-addressing table of its own, zeroed: +65,000.
+- A bitmap of occupancy, so that a grown table zeroes one bit a slot rather than 32 bytes: +82,000.
+- The bitmap with the slots taken raw, so that ReleaseSafe's 0xaa fill in std's alloc and free is skipped: +80,000.
+
+The bitmap's bit tests and its second allocation at each growth cost more than the zeroing they replaced, at tables of 16 to 1,024 slots. The fill was 2,000 of it. The zeroed table went back. **Measure a storage trick on the all-miss row before keeping it: at a few hundred entries a plain zeroed table beat both the bitmap and std's HashMap.**

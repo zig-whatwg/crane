@@ -745,13 +745,8 @@ pub const HasCache = struct {
     /// its own card) std's growth and probing cost 781 instructions a miss,
     /// against a walk of the card's twelve elements (lane has1's qsanth
     /// micro case, branch stacks on linux-2).
-    /// Which slots hold an entry is a bitmap beside them (`used`): a grown
-    /// table zeroes one bit a slot, not its 32 bytes (zeroing them cost the
-    /// all-miss case about 22,000 instructions of memset a query).
-    inline_slots: [inline_capacity]Slot = undefined,
-    inline_used: [1]u64 = .{0},
+    inline_slots: [inline_capacity]Slot = @splat(.{}),
     heap_slots: []Slot = &.{},
-    heap_used: []u64 = &.{},
     count: u32 = 0,
     /// The DOM tree version and style generation of the read its entries
     /// were made for (`forRead`).
@@ -819,48 +814,17 @@ pub const HasCache = struct {
         }
     };
 
-    /// One entry of the table. 32 bytes.
+    /// One entry of the table: empty while `anchor` is null. 32 bytes.
     const Slot = struct {
-        anchor: *const NodeBase,
-        list: *const SelectorList,
-        scope: *const NodeBase,
-        flags: u8,
-        value: u8,
-
-        fn of(key: Key, value: Value) Slot {
-            return .{ .anchor = key.anchor, .list = key.list, .scope = key.scope, .flags = @bitCast(key.flags), .value = @bitCast(value) };
-        }
+        anchor: ?*const NodeBase = null,
+        list: ?*const SelectorList = null,
+        scope: ?*const NodeBase = null,
+        flags: u8 = 0,
+        value: u8 = 0,
 
         fn holds(self: *const Slot, key: Key) bool {
             return self.anchor == key.anchor and self.list == key.list and self.scope == key.scope and
                 self.flags == @as(u8, @bitCast(key.flags));
-        }
-
-        fn keyOf(self: *const Slot) Key {
-            return .{ .anchor = self.anchor, .list = self.list, .scope = self.scope, .flags = @bitCast(self.flags) };
-        }
-    };
-
-    /// The slots and their occupancy bits (a power-of-two count of slots).
-    const Table = struct {
-        slots: []Slot,
-        used: []u64,
-
-        fn isUsed(self: Table, i: usize) bool {
-            return (self.used[i >> 6] >> @intCast(i & 63)) & 1 != 0;
-        }
-
-        fn mark(self: Table, i: usize) void {
-            self.used[i >> 6] |= @as(u64, 1) << @intCast(i & 63);
-        }
-
-        /// `key` into the first empty slot of its probe (`key` is not there).
-        fn place(self: Table, key: Key, value: Value) void {
-            const mask = self.slots.len - 1;
-            var i = home(key, self.slots.len);
-            while (self.isUsed(i)) i = (i + 1) & mask;
-            self.slots[i] = .of(key, value);
-            self.mark(i);
         }
     };
 
@@ -892,14 +856,10 @@ pub const HasCache = struct {
     /// Every entry gone, and the heap table's memory.
     fn drop(self: *HasCache) void {
         if (self.heap_slots.len != 0) {
-            if (self.allocator) |allocator| {
-                freeSlots(allocator, self.heap_slots);
-                allocator.free(self.heap_used);
-            }
+            if (self.allocator) |allocator| allocator.free(self.heap_slots);
             self.heap_slots = &.{};
-            self.heap_used = &.{};
         }
-        self.inline_used = .{0};
+        if (self.count != 0) @memset(&self.inline_slots, .{});
         self.count = 0;
     }
 
@@ -919,9 +879,8 @@ pub const HasCache = struct {
         return self;
     }
 
-    fn table(self: *HasCache) Table {
-        if (self.heap_slots.len != 0) return .{ .slots = self.heap_slots, .used = self.heap_used };
-        return .{ .slots = &self.inline_slots, .used = &self.inline_used };
+    fn table(self: *HasCache) []Slot {
+        return if (self.heap_slots.len != 0) self.heap_slots else &self.inline_slots;
     }
 
     /// Where `key` starts its probe in a table of `len` slots (a power of
@@ -938,12 +897,13 @@ pub const HasCache = struct {
     /// The kept result of `key`'s walk in this extent, or the slot to keep
     /// it in (`fill`).
     pub fn find(self: *HasCache, key: Key) Found {
-        const t = self.table();
-        const mask = t.slots.len - 1;
-        var i = home(key, t.slots.len);
+        const slots = self.table();
+        const mask = slots.len - 1;
+        var i = home(key, slots.len);
         while (true) : (i = (i + 1) & mask) {
-            if (!t.isUsed(i)) return .{ .free = i };
-            if (t.slots[i].holds(key)) return .{ .hit = @bitCast(t.slots[i].value) };
+            const slot = &slots[i];
+            if (slot.anchor == null) return .{ .free = i };
+            if (slot.holds(key)) return .{ .hit = @bitCast(slot.value) };
         }
     }
 
@@ -959,13 +919,11 @@ pub const HasCache = struct {
     /// Out of memory to grow, it is not kept: the next match walks the
     /// argument again.
     pub fn fill(self: *HasCache, free: usize, key: Key, value: Value) void {
-        const t = self.table();
-        if ((self.count + 1) * 2 > t.slots.len) {
+        if ((self.count + 1) * 2 > self.table().len) {
             self.grow() catch return;
-            self.table().place(key, value);
+            place(self.table(), key, value);
         } else {
-            t.slots[free] = .of(key, value);
-            t.mark(free);
+            self.table()[free] = slotOf(key, value);
         }
         self.count += 1;
     }
@@ -974,54 +932,44 @@ pub const HasCache = struct {
     pub fn put(self: *HasCache, key: Key, value: Value) void {
         switch (self.find(key)) {
             .hit => {
-                const t = self.table();
-                const mask = t.slots.len - 1;
-                var i = home(key, t.slots.len);
-                while (!t.slots[i].holds(key)) i = (i + 1) & mask;
-                t.slots[i].value = @bitCast(value);
+                const slots = self.table();
+                const mask = slots.len - 1;
+                var i = home(key, slots.len);
+                while (!slots[i].holds(key)) i = (i + 1) & mask;
+                slots[i].value = @bitCast(value);
             },
             .free => |free| self.fill(free, key, value),
         }
+    }
+
+    fn slotOf(key: Key, value: Value) Slot {
+        return .{ .anchor = key.anchor, .list = key.list, .scope = key.scope, .flags = @bitCast(key.flags), .value = @bitCast(value) };
+    }
+
+    /// `key` into the first empty slot of its probe (`key` is not there).
+    fn place(slots: []Slot, key: Key, value: Value) void {
+        const mask = slots.len - 1;
+        var i = home(key, slots.len);
+        while (slots[i].anchor != null) i = (i + 1) & mask;
+        slots[i] = slotOf(key, value);
     }
 
     /// A table four times as large, the entries moved into it.
     fn grow(self: *HasCache) error{OutOfMemory}!void {
         const allocator = self.allocator orelse return error.OutOfMemory;
         const old = self.table();
-        const len = old.slots.len * 4;
-        const slots = try allocSlots(allocator, len);
-        errdefer freeSlots(allocator, slots);
-        const used = try allocator.alloc(u64, len / 64);
-        @memset(used, 0);
-        const bigger: Table = .{ .slots = slots, .used = used };
-        for (old.slots, 0..) |*slot, i| {
-            if (old.isUsed(i)) bigger.place(slot.keyOf(), @bitCast(slot.value));
+        const bigger = try allocator.alloc(Slot, old.len * 4);
+        // Every slot empty (a null anchor is zero bytes): one fill of bytes,
+        // not a store per field.
+        @memset(std.mem.sliceAsBytes(bigger), 0);
+        for (old) |*slot| {
+            const anchor = slot.anchor orelse continue;
+            const list = slot.list orelse continue;
+            const scope = slot.scope orelse continue;
+            place(bigger, .{ .anchor = anchor, .list = list, .scope = scope, .flags = @bitCast(slot.flags) }, @bitCast(slot.value));
         }
-        if (self.heap_slots.len != 0) {
-            freeSlots(allocator, self.heap_slots);
-            allocator.free(self.heap_used);
-        }
-        self.heap_slots = slots;
-        self.heap_used = used;
-    }
-
-    /// A heap table of `len` slots, unwritten: std's `alloc` and `free`
-    /// write 0xaa over every byte in a ReleaseSafe build (Allocator.zig's
-    /// `@memset(..., undefined)`), 32 bytes a slot that the bitmap says no
-    /// read reaches - the all-miss case's tables are 43 KB a query. The
-    /// allocator's raw entry points, as attribute_values.zig's records and
-    /// ClassNames blocks take theirs (review Z5); dropping ReleaseSafe's
-    /// undefined fill is the user's 2026-11-06 approval of Z2 - Crane builds
-    /// carry no poisoning. `freeSlots` releases exactly the bytes taken here
-    /// (the unit tests grow and free through std.testing.allocator).
-    fn allocSlots(allocator: std.mem.Allocator, len: usize) error{OutOfMemory}![]Slot {
-        const memory = allocator.rawAlloc(len * @sizeOf(Slot), .of(Slot), @returnAddress()) orelse return error.OutOfMemory;
-        const slots: [*]Slot = @ptrCast(@alignCast(memory));
-        return slots[0..len];
-    }
-
-    fn freeSlots(allocator: std.mem.Allocator, slots: []Slot) void {
-        allocator.rawFree(std.mem.sliceAsBytes(slots), .of(Slot), @returnAddress());
+        if (self.heap_slots.len != 0) allocator.free(self.heap_slots);
+        self.heap_slots = bigger;
     }
 };
 
@@ -3075,7 +3023,7 @@ test "HasCache: tables grown twice free each one they replace, and the last at t
         const key: HasCache.Key = .{ .anchor = node, .list = &list, .scope = &nodes[0], .flags = .{ .scoped = false, .featureless = false } };
         try testing.expectEqual(i % 2 == 0, (read.get(key) orelse return error.NotKept).matched);
     }
-    // std.testing.allocator fails the test if a raw free misses a byte.
+    // std.testing.allocator fails the test if a free misses a byte.
     cache.close();
     try testing.expectEqual(@as(usize, 0), cache.heap_slots.len);
 }
