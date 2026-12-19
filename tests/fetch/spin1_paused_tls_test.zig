@@ -50,6 +50,7 @@ const tls = @import("spin1_tls_server.zig");
 const body_len: u64 = 16 * 1024 * 1024;
 /// Where the paused-reader cases' server holds the body until the reader
 /// has paused: under the bound, so the thread itself never stops at it.
+/// The bound cases' server holds it at the bound.
 const hold_at: u64 = 1024 * 1024;
 /// How long, at least, the thread is watched with every transfer paused.
 const paused_ms: u64 = 300;
@@ -196,11 +197,19 @@ fn expectAsleep(label: []const u8, thread: *NetworkThread) !void {
 /// The agent takes nothing: the thread stops reading at the bound, the
 /// peer's next bytes wait in the socket, and the thread waits for the
 /// agent - then taking the body wakes it, to the end.
+///
+/// The server sends the bound's worth, then the rest once the thread has
+/// stopped: the thread's last read found the socket empty, as when a page
+/// leaves a response unread while its server is between writes. (With the
+/// rest already arriving, the HTTP/2 case did not turn even before the fix
+/// - d93e7a664's red run: the busy loop needs the TLS filter's last read to
+/// have wanted more, curl's `io_need`, which a read stopped mid-stream need
+/// not leave.)
 fn heldAtTheBound(label: []const u8, protocols: tls.Protocols) !void {
     try network.globalInit();
     defer network.globalCleanup();
     var setup: Setup = undefined;
-    try setup.init(protocols, 0);
+    try setup.init(protocols, network.scheduler.max_buffered);
     defer setup.deinit();
 
     const job = try setup.start();
@@ -215,6 +224,7 @@ fn heldAtTheBound(label: []const u8, protocols: tls.Protocols) !void {
     lockedExchange(ex);
     const taken = ex.body_len;
     unlockedExchange(ex);
+    setup.server.release();
     try waitUntil("the peer's bytes past the bound", Ahead{ .server = setup.server, .taken = taken }, Ahead.reached);
     try expectAsleep(label, setup.thread());
     try setup.drain();
