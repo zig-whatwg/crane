@@ -15,6 +15,7 @@
 //! majority for uploads).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const harness = @import("cdpd1_harness.zig");
 const Harness = harness.Harness;
@@ -322,7 +323,7 @@ test "a file-backed body's 401 replay with credentials sends the file again" {
     defer host.stop();
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, tab, try server.url(&url_buffer, "/"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, try server.url(&url_buffer, "/"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const dt = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer dt.stop();
     var ws_buffer: [96]u8 = undefined;
@@ -349,7 +350,7 @@ test "a file-backed body's 401 replay with credentials sends the file again" {
 
     const enabled = try client.call("Fetch.enable", "{\"handleAuthRequests\":true,\"patterns\":[{\"urlPattern\":\"*auth\"}]}", session);
     enabled.deinit();
-    const asked = try host.evaluate(allocator, tab, "window.answer = fetch('/auth', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text()); 0", .{}, 10_000);
+    const asked = try host.evaluate(allocator, tab, "window.answer = fetch('/auth', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text()); 0", .{}, give_up.hostCall(give_up.default_ms));
     asked.deinit(allocator);
     const paused = try client.waitEvent("Fetch.requestPaused");
     defer paused.deinit();
@@ -359,7 +360,7 @@ test "a file-backed body's 401 replay with credentials sends the file again" {
     defer auth.deinit();
     const answered = try client.call("Fetch.continueWithAuth", try std.fmt.bufPrint(&params, "{{\"requestId\":\"{s}\",\"authChallengeResponse\":{{\"response\":\"ProvideCredentials\",\"username\":\"u\",\"password\":\"p\"}}}}", .{cdp.stringAt(auth.value, "params.requestId").?}), session);
     answered.deinit();
-    const result = try host.evaluate(allocator, tab, "window.answer", .{ .await_promise = true }, 10_000);
+    const result = try host.evaluate(allocator, tab, "window.answer", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     var sum: u64 = 0;
     for (small) |byte| sum += byte;

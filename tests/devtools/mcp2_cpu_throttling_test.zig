@@ -2,6 +2,7 @@
 //! `emulate { cpuThrottlingRate }` (Chrome 157 / chrome-devtools-mcp v1.13.0).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const Harness = @import("mcp1_harness.zig").Harness;
 const replay = @import("cdpr_replay.zig");
@@ -26,7 +27,7 @@ const CdpPage = struct {
         const host = try BrowserHost.start(allocator, .{});
         errdefer host.stop();
         const tab = try host.createTab(.{});
-        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();
@@ -170,7 +171,7 @@ test "CDP Emulation.setCPUThrottlingRate throttles tasks, persists across naviga
     try testing.expect(throttled.paused_ms >= throttled_pause_floor_ms);
 
     // Persists across navigation within the same session.
-    const loaded2 = try page.host.navigate(allocator, page.tab, "data:text/html,<title>CPU2</title>", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const loaded2 = try page.host.navigate(allocator, page.tab, "data:text/html,<title>CPU2</title>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     allocator.free(loaded2);
     const after_nav = try page.evalTimed(busy_tasks_expr);
     try testing.expect(after_nav.ms >= 95.0);

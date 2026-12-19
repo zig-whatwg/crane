@@ -11,6 +11,7 @@
 //! console forwarding guard (a) with Chrome's registration (b)).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const devtools = @import("devtools");
 const browser_mod = @import("browser");
@@ -56,7 +57,7 @@ const Harness = struct {
 
     /// Navigate the tab as the browser UI does, until its document loaded.
     fn load(self: *Harness, url: []const u8) !void {
-        const at = try self.host.navigate(self.allocator, self.tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const at = try self.host.navigate(self.allocator, self.tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         self.allocator.free(at);
     }
 

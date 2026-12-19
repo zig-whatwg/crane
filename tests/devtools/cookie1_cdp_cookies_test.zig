@@ -17,6 +17,7 @@
 //! 127.0.0.1 and localhost (the loopback site below).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const browser_mod = @import("browser");
@@ -978,7 +979,7 @@ test "the context's jar is its Profile's: what CDP sets reads in another Browser
     const other_tab = try other.createTab(.{});
     var url_buffer: [64]u8 = undefined;
     const page = try std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/page.html", .{site.port()});
-    allocator.free(try other.navigate(allocator, other_tab, page, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try other.navigate(allocator, other_tab, page, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = served });
     defer server.stop();
     const path = try browserPath(allocator, server.port);
@@ -987,7 +988,7 @@ test "the context's jar is its Profile's: what CDP sets reads in another Browser
     defer client.close();
 
     (try client.call("Storage.setCookies", "{\"cookies\":[{\"name\":\"from_cdp\",\"value\":\"1\",\"domain\":\"127.0.0.1\"}]}", "")).deinit();
-    const read = try other.evaluate(allocator, other_tab, "document.cookie = 'from_page=2'; document.cookie", .{}, 10_000);
+    const read = try other.evaluate(allocator, other_tab, "document.cookie = 'from_page=2'; document.cookie", .{}, give_up.hostCall(give_up.default_ms));
     defer read.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"from_cdp=1; from_page=2\"}", read.json);
     const all = try client.call("Storage.getCookies", "{}", "");
@@ -998,7 +999,7 @@ test "the context's jar is its Profile's: what CDP sets reads in another Browser
     try testing.expectEqualStrings("from_page", cdp.stringAt(list[1], "name").?);
     // A clear over CDP clears the other Browser's view too.
     (try client.call("Storage.clearCookies", "{}", "")).deinit();
-    const cleared = try other.evaluate(allocator, other_tab, "document.cookie", .{}, 10_000);
+    const cleared = try other.evaluate(allocator, other_tab, "document.cookie", .{}, give_up.hostCall(give_up.default_ms));
     defer cleared.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"\"}", cleared.json);
 }

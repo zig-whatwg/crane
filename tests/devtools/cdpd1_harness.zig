@@ -4,6 +4,7 @@
 //! text, so a test states the messages it expects in Chrome's order.
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const log = std.log.scoped(.cdpd1_harness);
 const devtools = @import("devtools");
@@ -186,13 +187,13 @@ pub const Harness = struct {
 
     /// Run `source` in the page's main world.
     pub fn run(self: *Harness, source: []const u8) !void {
-        const done = try self.host.evaluate(self.allocator, self.tab, source, .{}, 5_000);
+        const done = try self.host.evaluate(self.allocator, self.tab, source, .{}, give_up.hostCall(give_up.default_ms));
         done.deinit(self.allocator);
     }
 
     /// Wait for the page's next rendering update and the task after it.
     pub fn settle(self: *Harness) !void {
-        const done = try self.host.evaluate(self.allocator, self.tab, "new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))", .{ .await_promise = true }, 5_000);
+        const done = try self.host.evaluate(self.allocator, self.tab, "new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         done.deinit(self.allocator);
     }
 

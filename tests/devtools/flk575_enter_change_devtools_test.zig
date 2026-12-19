@@ -12,6 +12,7 @@
 //! Crane fired change only at the focus update, and typed Enter's "\r".
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -35,7 +36,7 @@ const Page = struct {
         const host = try BrowserHost.start(allocator, .{});
         errdefer host.stop();
         const tab = try host.createTab(.{});
-        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();
@@ -62,7 +63,7 @@ const Page = struct {
     }
 
     fn evaluate(self: *Page, source: []const u8) ![]u8 {
-        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, 10_000);
+        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         defer result.deinit(self.allocator);
         return self.allocator.dupe(u8, result.json);
     }

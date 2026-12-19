@@ -57,7 +57,7 @@ pub const Fixture = struct {
         host.test_give_up = options.give_up;
         const tab = try host.createTab(.{});
         var url_buffer: [96]u8 = undefined;
-        const loaded = try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();
@@ -134,7 +134,7 @@ pub const Fixture = struct {
     /// `source` evaluated in the tab, its promise awaited: the BiDi remote
     /// value's JSON. OWNED.
     pub fn evaluate(self: *Fixture, source: []const u8) ![]u8 {
-        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, 20_000);
+        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         defer result.deinit(self.allocator);
         return self.allocator.dupe(u8, result.json);
     }

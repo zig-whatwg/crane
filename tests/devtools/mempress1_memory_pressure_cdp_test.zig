@@ -28,6 +28,7 @@
 //! nothing is.
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -67,7 +68,7 @@ const Fixture = struct {
         const host = try BrowserHost.start(allocator, .{});
         errdefer host.stop();
         const tab = try host.createTab(.{});
-        const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.w = new WeakRef({ big: new Array(1000).fill(1) })</script>", .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, "data:text/html,<script>window.w = new WeakRef({ big: new Array(1000).fill(1) })</script>", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         return .{ .host = host, .tab = tab, .server = server };
@@ -81,7 +82,7 @@ const Fixture = struct {
     /// Whether the WeakRef's target is gone. Each read is a job of its own:
     /// its `deref` keeps the target only until that job ends.
     fn collected(self: Fixture, allocator: std.mem.Allocator) !bool {
-        const answer = try self.host.evaluate(allocator, self.tab, "String(w.deref() === undefined)", .{}, 10_000);
+        const answer = try self.host.evaluate(allocator, self.tab, "String(w.deref() === undefined)", .{}, give_up.hostCall(give_up.default_ms));
         defer answer.deinit(allocator);
         return std.mem.eql(u8, answer.json, "{\"type\":\"string\",\"value\":\"true\"}");
     }

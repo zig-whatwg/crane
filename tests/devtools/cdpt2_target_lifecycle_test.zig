@@ -16,6 +16,7 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
@@ -266,7 +267,7 @@ test "G3: one loaderId per document - a navigation's requestId is its loaderId a
     const blank_tree = try client.call("Page.getFrameTree", "{}", session);
     defer blank_tree.deinit();
     const blank_loader = cdp.stringAt(blank_tree.value, "result.frameTree.frame.loaderId").?;
-    const fetched = try host.evaluate(allocator, tab_id, "fetch('data:text/plain,a').then(r => r.text())", .{ .await_promise = true }, 10_000);
+    const fetched = try host.evaluate(allocator, tab_id, "fetch('data:text/plain,a').then(r => r.text())", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     fetched.deinit(allocator);
     const sub = try client.waitEvent("Network.requestWillBeSent");
     defer sub.deinit();

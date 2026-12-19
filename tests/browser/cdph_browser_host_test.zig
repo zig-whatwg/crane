@@ -10,6 +10,7 @@
 //! now, run every test in one later pass).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
@@ -29,17 +30,17 @@ test "a host starts a Browser on its own thread, opens and navigates a tab, eval
     try testing.expect(host.browser() == null);
 
     const tab = try host.createTab(.{});
-    const url = try host.navigate(allocator, tab, "data:text/html,<title>hosted</title><p>x", .{ .wait = .complete, .timeout_ms = 10_000 });
+    const url = try host.navigate(allocator, tab, "data:text/html,<title>hosted</title><p>x", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
     defer allocator.free(url);
     try testing.expectEqualStrings("data:text/html,<title>hosted</title><p>x", url);
 
-    const result = try host.evaluate(allocator, tab, "document.title", .{}, 5_000);
+    const result = try host.evaluate(allocator, tab, "document.title", .{}, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     try testing.expect(result.kind == .success);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"hosted\"}", result.json);
 
     // A promise settles on the Browser's own loop; nobody here turns it.
-    const later = try host.evaluate(allocator, tab, "new Promise((resolve) => setTimeout(() => resolve(42), 10))", .{ .await_promise = true }, 5_000);
+    const later = try host.evaluate(allocator, tab, "new Promise((resolve) => setTimeout(() => resolve(42), 10))", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer later.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":42}", later.json);
 
@@ -86,7 +87,7 @@ test "an evaluation that outlives its caller's patience times out, and its answe
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const tab = try host.createTab(.{});
-    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "new Promise(() => {})", .{ .await_promise = true }, 20));
+    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "new Promise(() => {})", .{ .await_promise = true }, give_up.assertedTimeout(20, "an awaited promise that never settles ends the call with error.Timeout at the call's own limit")));
     // The pending evaluation is told the Browser ended at stop (deferred
     // above), which frees it: the leak check holds.
 }
@@ -111,9 +112,9 @@ test "two hosts on two threads share nothing: localStorage set in one is not in 
     // Browser's. sessionStorage is per traversable; the opaque origin's
     // storage throws, so compare what each Browser's realm can see of a
     // global the other set.
-    const set = try a.evaluate(gpa_a.allocator(), tab_a[0].id, "globalThis.marker = 'a'; typeof marker", .{}, 5_000);
+    const set = try a.evaluate(gpa_a.allocator(), tab_a[0].id, "globalThis.marker = 'a'; typeof marker", .{}, give_up.hostCall(give_up.default_ms));
     defer set.deinit(gpa_a.allocator());
-    const seen = try b.evaluate(gpa_b.allocator(), tab_b[0].id, "typeof marker", .{}, 5_000);
+    const seen = try b.evaluate(gpa_b.allocator(), tab_b[0].id, "typeof marker", .{}, give_up.hostCall(give_up.default_ms));
     defer seen.deinit(gpa_b.allocator());
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"string\"}", set.json);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"undefined\"}", seen.json);

@@ -7,6 +7,7 @@
 //! and its awaited input reach the page this way (lane norepl1, GitHub
 //! #549).
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
@@ -48,13 +49,13 @@ pub const SiteHost = struct {
     pub fn open(self: *SiteHost, path: []const u8) !void {
         const target = try self.url(path);
         defer testing.allocator.free(target);
-        const now = try self.host.navigate(testing.allocator, self.tab, target, .{ .wait = .complete, .timeout_ms = give_up_ms });
+        const now = try self.host.navigate(testing.allocator, self.tab, target, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up_ms) });
         testing.allocator.free(now);
     }
 
     /// The reload button, waited for until the page has loaded again.
     pub fn reload(self: *SiteHost) !void {
-        const now = try self.host.reload(testing.allocator, self.tab, .{ .wait = .complete, .timeout_ms = give_up_ms });
+        const now = try self.host.reload(testing.allocator, self.tab, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up_ms) });
         testing.allocator.free(now);
     }
 
@@ -62,7 +63,7 @@ pub const SiteHost = struct {
     /// RemoteValue JSON, OWNED (testing.allocator). What it threw fails the
     /// test, printed.
     pub fn evaluate(self: *SiteHost, source: []const u8) ![]u8 {
-        const result = try self.host.evaluate(testing.allocator, self.tab, source, .{ .await_promise = true }, give_up_ms);
+        const result = try self.host.evaluate(testing.allocator, self.tab, source, .{ .await_promise = true }, give_up.hostCall(give_up_ms));
         if (result.kind != .success) {
             std.debug.print("{s} threw: {s}\n", .{ source, result.json });
             result.deinit(testing.allocator);

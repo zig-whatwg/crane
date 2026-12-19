@@ -104,7 +104,7 @@ test "a host call waits while the Browser's thread works, through any number of 
     try hold.hold(host);
     const releaser = try std.Thread.spawn(.{}, Releaser.run, .{ &hold, 1_000 });
     defer releaser.join();
-    const result = try host.evaluate(allocator, tab, "6 * 7", .{}, 100);
+    const result = try host.evaluate(allocator, tab, "6 * 7", .{}, give_up.assertedTimeout(100, "the call waits past its own limit while the Browser's thread works"));
     defer result.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"number\",\"value\":42}", result.json);
     try testing.expectEqual(BrowserHost.TestGaveUp.no, host.test_gave_up.load(.acquire));
@@ -124,7 +124,7 @@ test "a host call on a Browser whose thread waits and uses nothing gives up afte
     defer hold.release();
     try hold.hold(host);
     // The call's own timeout_ms is not the give-up once a test's is set.
-    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, 1_000));
+    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, give_up.assertedTimeout(1_000, "the call's own limit is not the give-up once the test's is set")));
     try testing.expectEqual(BrowserHost.TestGaveUp.stopped, host.test_gave_up.load(.acquire));
 }
 
@@ -141,7 +141,7 @@ test "a host call on a Browser that works without ever answering gives up at the
     var hold: Hold = .{ .spin = true };
     defer hold.release();
     try hold.hold(host);
-    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, 1_000));
+    try testing.expectError(error.Timeout, host.evaluate(allocator, tab, "1", .{}, give_up.assertedTimeout(1_000, "the call's own limit is not the give-up once the test's is set")));
     try testing.expectEqual(BrowserHost.TestGaveUp.limit, host.test_gave_up.load(.acquire));
 }
 

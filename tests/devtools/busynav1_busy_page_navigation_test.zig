@@ -129,7 +129,7 @@ fn untilWork(allocator: std.mem.Allocator, host: *BrowserHost, tab: Browser.TabI
     var stalled: give_up.Deadline = .start(guard_ms);
     const whole: give_up.Deadline = .start(work_limit_ms);
     while (true) {
-        const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, guard_ms);
+        const r = try host.evaluate(allocator, tab, "window.n || 0", .{}, give_up.hostCall(guard_ms));
         defer r.deinit(allocator);
         const parsed = try std.json.parseFromSlice(std.json.Value, allocator, r.json, .{});
         defer parsed.deinit();
@@ -169,11 +169,11 @@ fn navigateAwayFrom(path: []const u8, work: u32) !void {
     const tab = try host.createTab(.{});
 
     var url_buffer: [128]u8 = undefined;
-    const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, path), .{ .wait = .complete, .timeout_ms = guard_ms });
+    const busy = try host.navigate(allocator, tab, try site.url(&url_buffer, path), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) });
     allocator.free(busy);
     try untilWork(allocator, host, tab, work);
 
-    const loaded = host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms }) catch |err| {
+    const loaded = host.navigate(allocator, tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }) catch |err| {
         std.debug.print("{s}: the new page not loaded ({s})\n", .{ path, @errorName(err) });
         return err;
     };
@@ -199,7 +199,7 @@ test "busy page 2: the address bar navigates away from an infinite scroll that h
 fn openHeavy(allocator: std.mem.Allocator, site: *Site, stream: *Stream, fx: *fixture.Fixture) !void {
     try observe(fx.client.?, fx.page_session);
     var url_buffer: [128]u8 = undefined;
-    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
     stream.* = .init(fx.client.?, allocator);
     try stream.untilChainZero(2);
 }
@@ -216,7 +216,7 @@ test "busy page 3: the address bar navigates away from a page whose every task r
     try openHeavy(allocator, site, &stream, &fx);
 
     var url_buffer: [128]u8 = undefined;
-    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) });
     defer allocator.free(loaded);
     try testing.expect(std.mem.endsWith(u8, loaded, "/other.html"));
     try expectOrder("the address bar", try readLegs(&stream, "/other.html", .response_received));
@@ -254,7 +254,7 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
 
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
-    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/mixed.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/mixed.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
     try untilWork(allocator, fx.host, fx.tab, 2_000);
 
     const nav = try fx.sendOnly("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "/other.html")}), fx.page_session);
@@ -267,7 +267,7 @@ test "busy page 4: CDP Page.navigate away from a page that posts tasks, messages
     // The new page loads: the tab shows it, complete.
     const deadline: give_up.Deadline = .start(guard_ms);
     while (true) {
-        const result = try fx.host.evaluate(allocator, fx.tab, "location.pathname + ' ' + document.readyState", .{}, guard_ms);
+        const result = try fx.host.evaluate(allocator, fx.tab, "location.pathname + ' ' + document.readyState", .{}, give_up.hostCall(guard_ms));
         defer result.deinit(allocator);
         if (std.mem.indexOf(u8, result.json, "/other.html complete") != null) break;
         if (deadline.expired()) {
@@ -361,10 +361,10 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
     try observe(fx.client.?, fx.page_session);
 
     var url_buffer: [128]u8 = undefined;
-    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy-log.html"), .{ .wait = .complete, .timeout_ms = guard_ms }));
+    allocator.free(try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/heavy-log.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) }));
     var stream: Stream = .init(fx.client.?, allocator);
     try stream.untilChainZero(2);
-    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = guard_ms });
+    const loaded = try fx.host.navigate(allocator, fx.tab, try site.url(&url_buffer, "/other.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(guard_ms) });
     allocator.free(loaded);
     const legs = try readLegs(&stream, "/other.html", .response_received);
     // Tasks of the old page did run while the navigation went on: the
@@ -375,7 +375,7 @@ test "busy page 7: the old page's tasks that run while the navigation commits se
 
     // The new page reads what the old one noted (same origin, same tab:
     // the same sessionStorage).
-    const logged = try fx.host.evaluate(allocator, fx.tab, "sessionStorage.log", .{}, guard_ms);
+    const logged = try fx.host.evaluate(allocator, fx.tab, "sessionStorage.log", .{}, give_up.hostCall(guard_ms));
     defer logged.deinit(allocator);
     const remote = try std.json.parseFromSlice(std.json.Value, allocator, logged.json, .{});
     defer remote.deinit();

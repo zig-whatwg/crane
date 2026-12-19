@@ -3,6 +3,7 @@
 //! against Chrome (lanes net-nav1, netnav2).
 
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const browser_mod = @import("browser");
@@ -194,7 +195,7 @@ const Page = struct {
         errdefer host.stop();
         const tab = try host.createTab(.{});
         var url_buf: [96]u8 = undefined;
-        const loaded = try host.navigate(allocator, tab, try site.url(&url_buf, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try host.navigate(allocator, tab, try site.url(&url_buf, "/page.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         allocator.free(loaded);
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();
@@ -226,7 +227,7 @@ const Page = struct {
     }
 
     fn evaluate(self: *Page, source: []const u8) ![]u8 {
-        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, 10_000);
+        const result = try self.host.evaluate(self.allocator, self.tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
         defer result.deinit(self.allocator);
         return self.allocator.dupe(u8, result.json);
     }
@@ -281,7 +282,7 @@ test "Item 2: navigation to 401 Basic challenge raises CDP Fetch.authRequired an
     var url_buf: [96]u8 = undefined;
     const auth_url = try page.site.url(&url_buf, "/auth");
     {
-        const loaded = try page.host.navigate(gpa.allocator(), page.tab, auth_url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try page.host.navigate(gpa.allocator(), page.tab, auth_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         gpa.allocator().free(loaded);
         const title = try page.evaluate("document.title");
         defer gpa.allocator().free(title);
@@ -294,7 +295,7 @@ test "Item 2: navigation to 401 Basic challenge raises CDP Fetch.authRequired an
     {
         var cred_url_buf: [128]u8 = undefined;
         const cred_url = try std.fmt.bufPrint(&cred_url_buf, "http://u:p@127.0.0.1:{d}/auth", .{page.site.listener.port()});
-        const loaded = try page.host.navigate(gpa.allocator(), page.tab, cred_url, .{ .wait = .complete, .timeout_ms = 10_000 });
+        const loaded = try page.host.navigate(gpa.allocator(), page.tab, cred_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) });
         gpa.allocator().free(loaded);
         const title = try page.evaluate("document.title");
         defer gpa.allocator().free(title);

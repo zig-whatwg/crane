@@ -17,6 +17,7 @@
 //! Replaces lane forcedcolors1's tests/html/forcedcolors1_cdp_forced_colors_test.zig,
 //! which called HostOverrides.setMedia directly.
 const std = @import("std");
+const give_up = @import("give_up");
 const testing = std.testing;
 const replay = @import("cdpr_replay.zig");
 const cdp = @import("cdp_client.zig");
@@ -39,7 +40,7 @@ const Page = struct {
         const host = try BrowserHost.start(allocator, config);
         errdefer host.stop();
         const tab = try host.createTab(.{});
-        allocator.free(try host.navigate(allocator, tab, "about:blank", .{ .wait = .complete, .timeout_ms = 10_000 }));
+        allocator.free(try host.navigate(allocator, tab, "about:blank", .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
         const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
         errdefer server.stop();
         var path_buf: [96]u8 = undefined;

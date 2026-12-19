@@ -64,7 +64,7 @@ fn closeWithFetchesInFlight(source: []const u8, targets: []const []const u8, net
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
     const page_url = try site.url(&url_buffer, "/page.html");
-    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();
     var path_buffer: [96]u8 = undefined;
@@ -78,7 +78,7 @@ fn closeWithFetchesInFlight(source: []const u8, targets: []const []const u8, net
         enabled.deinit();
     }
 
-    const started = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, 20_000);
+    const started = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     started.deinit(allocator);
     try awaitRequests(site, targets);
 
@@ -162,7 +162,7 @@ test "#111: closing a tab whose document is still arriving neither crashes nor l
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
     const page_url = try site.url(&url_buffer, "/page.html");
-    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();
     var path_buffer: [96]u8 = undefined;
@@ -177,7 +177,7 @@ test "#111: closing a tab whose document is still arriving neither crashes nor l
     // The document's body never ends (`/frame.html`): it commits, runs its
     // first part's fetches, and is still arriving when the tab closes.
     var frame_url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, tab, try site.url(&frame_url_buffer, "/frame.html"), .{ .wait = .none, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&frame_url_buffer, "/frame.html"), .{ .wait = .none }));
     try awaitRequests(site, &.{ "/frame.html", "/stream", "/hang?font-frame", "/hang?use-frame" });
 
     var params_buffer: [96]u8 = undefined;
@@ -229,7 +229,7 @@ test "#111: a keepalive fetch in flight when its tab closes goes on and reaches 
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
     const page_url = try site.url(&url_buffer, "/page.html");
-    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
     defer server.stop();
     var path_buffer: [96]u8 = undefined;
@@ -241,7 +241,7 @@ test "#111: a keepalive fetch in flight when its tab closes goes on and reaches 
     const enabled = try client.call("Network.enable", "{}", session);
     enabled.deinit();
 
-    const started = try host.evaluate(allocator, tab, "fetch('/keepalive-start', { keepalive: true }).catch(() => {}); fetch('/hang?fetch').catch(() => {}); 0", .{ .await_promise = true }, 20_000);
+    const started = try host.evaluate(allocator, tab, "fetch('/keepalive-start', { keepalive: true }).catch(() => {}); fetch('/hang?fetch').catch(() => {}); 0", .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     started.deinit(allocator);
     try awaitRequests(site, &.{ "/keepalive-start", "/hang?fetch" });
 
@@ -288,7 +288,7 @@ test "#111: the MCP server's close_page on a page with every kind of fetch in fl
 
 /// `source` evaluated in `tab`, its promise awaited: the remote value's JSON.
 fn evaluateIn(host: *BrowserHost, allocator: std.mem.Allocator, tab: browser_mod.Browser.TabId, source: []const u8) ![]u8 {
-    const result = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, 20_000);
+    const result = try host.evaluate(allocator, tab, source, .{ .await_promise = true }, give_up.hostCall(give_up.default_ms));
     defer result.deinit(allocator);
     return allocator.dupe(u8, result.json);
 }
@@ -309,10 +309,10 @@ test "#111 (ruling cdpworker1-22): after a tab closes, no task of its page runs 
     var url_buffer: [96]u8 = undefined;
     const closing = try host.createTab(.{});
     const page_url = try site.url(&url_buffer, "/page.html");
-    allocator.free(try host.navigate(allocator, closing, page_url, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, closing, page_url, .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     const listener = try host.createTab(.{});
     var listener_url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, listener, try site.url(&listener_url_buffer, "/page.html?listener"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, listener, try site.url(&listener_url_buffer, "/page.html?listener"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
     allocator.free(try evaluateIn(host, allocator, listener, "window.log = []; window.bc = new BroadcastChannel('closetab'); bc.onmessage = (e) => log.push(e.data); 0"));
 
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
@@ -353,7 +353,7 @@ test "#111 (ruling cdpworker1-22): an iframe removed while its document still lo
     defer host.stop();
     const tab = try host.createTab(.{});
     var url_buffer: [96]u8 = undefined;
-    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    allocator.free(try host.navigate(allocator, tab, try site.url(&url_buffer, "/page.html"), .{ .wait = .complete, .timeout_ms = give_up.hostCall(give_up.default_ms) }));
 
     allocator.free(try evaluateIn(host, allocator, tab,
         \\window.log = []; window.bc = new BroadcastChannel('closetab'); bc.onmessage = (e) => log.push(e.data);
